@@ -555,6 +555,7 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
             if (ri->header.hDevice == nullptr) {
                 if (m.ulExtraInformation == input_hook::kInjectedTag) break;  // our own
                 if (input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) break;
+                lastForeignTick_ = nowMs();
                 if (!config_.global.syntheticAsPointer) break;
                 d = syntheticDevice();
             } else {

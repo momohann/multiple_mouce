@@ -262,7 +262,6 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
         return;
     }
     if (!p->settings.enabled) return;
-    if (hasMove) lastMouseTick_ = nowMs();
 
     if (absolute) {
         RectI target;
@@ -456,7 +455,7 @@ void Engine::Impl::pollPenCursor() {
     uint64_t now = nowMs();
     if (injector_.cursorAt(cp.x, cp.y)) return;           // where we put it
     if (now - injector_.lastMoveTick() < 80) return;     // our own move may still be landing
-    if (now - lastMouseTick_ < 80) return;               // a mouse is driving the cursor
+    if (now - lastForeignTick_ < 100) return;            // other software / touchpad moved it
     for (const auto& [id, p] : pointers_) {
         // A pen parsed from its own reports is drawn from those.
         if (p->digitizer && !isNativePen(*p) && p->kind == DeviceKind::Pen && p->present && now - p->lastHidTick < 500) {
@@ -582,6 +581,10 @@ void Engine::Impl::arbitrateMove(Pointer& p) {
         return;
     }
     uint64_t now = nowMs();
+    // While the pen is in use the real cursor is the pen's: a mouse that merely
+    // moves must not pull the cursor away, or the pen's tap could land at the
+    // mouse. A click of the mouse still takes the cursor (pressLogical).
+    if (now - lastPenTick_ < 300) return;
     bool ownerGone = findPointer(hoverOwner_) == nullptr;
     if (hoverOwner_ == p.id || ownerGone ||
         now - hoverOwnerTick_ > static_cast<uint64_t>(config_.global.hoverStickyMs)) {
@@ -604,14 +607,6 @@ void Engine::Impl::arbitrateMove(Pointer& p) {
             }
         }
     }
-}
-
-void Engine::Impl::ensureRealCursor(Pointer& p) {
-    int x = roundi(p.pos.x);
-    int y = roundi(p.pos.y);
-    hoverOwner_ = p.id;
-    hoverOwnerTick_ = nowMs();
-    if (!injector_.cursorAt(x, y)) injector_.moveTo(x, y);
 }
 
 MouseButton Engine::Impl::toPhysicalInjected(MouseButton logical) const {
@@ -692,7 +687,8 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
     onPointerClick(p);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
     if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
-        ensureRealCursor(p);
+        hoverOwner_ = p.id;
+        hoverOwnerTick_ = now;
         int x = roundi(p.pos.x);
         int y = roundi(p.pos.y);
 
@@ -723,9 +719,10 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
             p.pressPos = p.pos;
             p.dragging = false;
         }
-        injector_.button(toPhysicalInjected(b), true);
+        injector_.buttonAt(toPhysicalInjected(b), true, x, y);
         p.logicalDown |= buttonBit(b);
         buttonOwner_ = p.id;
+        updatePromotionBlock();
         lastClick_ = {p.id, b, now, p.pos};
         if (p.settings.highlight.onClick) {
             startAnim(p, HighlightAnim::Ripple, static_cast<uint64_t>(p.settings.highlight.durationMs));
@@ -761,13 +758,13 @@ void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
     }
     if (p.logicalDown & buttonBit(b)) {
         if (buttonOwner_ == p.id) {
-            int x = roundi(p.pos.x);
-            int y = roundi(p.pos.y);
-            if (!injector_.cursorAt(x, y)) injector_.moveTo(x, y);
+            injector_.buttonAt(toPhysicalInjected(b), false, roundi(p.pos.x), roundi(p.pos.y));
+        } else {
+            injector_.button(toPhysicalInjected(b), false);
         }
-        injector_.button(toPhysicalInjected(b), false);
         p.logicalDown &= ~buttonBit(b);
         if (p.logicalDown == 0 && buttonOwner_ == p.id) buttonOwner_ = 0;
+        updatePromotionBlock();
     } else if (b == MouseButton::Left && p.touchContact >= 0) {
         injector_.touchUp(p.touchContact);
         p.touchContact = -1;
@@ -806,10 +803,26 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
     if (relayBlocked(p, WindowFromPoint(POINT{roundi(p.pos.x), roundi(p.pos.y)}))) return;
     if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
-        ensureRealCursor(p);
-        injector_.wheel(out, horizontal);
+        hoverOwner_ = p.id;
+        hoverOwnerTick_ = nowMs();
+        injector_.wheelAt(out, horizontal, roundi(p.pos.x), roundi(p.pos.y));
     } else {
         Injector::postWheel(roundi(p.pos.x), roundi(p.pos.y), out, horizontal);
+    }
+}
+
+// Pen / touch input that Windows turns into mouse input is held back while
+//  - our synthetic touch contacts are down (Windows would turn them into mouse
+//    input that moves the real cursor), and
+//  - a mouse holds a button of the real cursor: a pen moving the cursor in the
+//    middle would drag the mouse's press to the pen and release it there.
+void Engine::Impl::updatePromotionBlock() {
+    bool mouseHolding = false;
+    if (Pointer* o = findPointer(buttonOwner_)) mouseHolding = !o->digitizer && o->logicalDown != 0;
+    bool block = injector_.hasTouchContacts() || mouseHolding;
+    if (block != touchPromotionBlocked_) {
+        touchPromotionBlocked_ = block;
+        input_hook::setBlockTouchPromotion(block);
     }
 }
 
@@ -945,10 +958,7 @@ void Engine::Impl::animationTick() {
         }
     }
     bool touching = injector_.hasTouchContacts();
-    if (touching != touchPromotionBlocked_) {
-        touchPromotionBlocked_ = touching;
-        input_hook::setBlockTouchPromotion(touching);
-    }
+    updatePromotionBlock();
     if (touching) {
         keep = true;
         static uint64_t lastKeepAlive = 0;

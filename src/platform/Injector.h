@@ -34,6 +34,11 @@ public:
     void invalidatePosition() { hasPos_ = false; }
     void button(MouseButton b, bool down);  // physical button (system swap applies)
     void wheel(int delta, bool horizontal);
+    // Moves the real cursor to (x, y) and presses / releases / scrolls there in one
+    // SendInput call: nothing (the pen, another pointer) can move the cursor in
+    // between, so the click always lands where the pointer is.
+    void buttonAt(MouseButton b, bool down, int x, int y);
+    void wheelAt(int delta, bool horizontal, int x, int y);
     // Sends WM_MOUSEWHEEL directly to the window under (x, y), used while the real
     // cursor is held by another pointer.
     static void postWheel(int x, int y, int delta, bool horizontal);
@@ -50,6 +55,8 @@ public:
     void touchKeepAlive();
 
 private:
+    void fillMove(INPUT& in, int x, int y) const;
+    void noteMoved(int x, int y);
     struct Contact {
         int id;
         int x;

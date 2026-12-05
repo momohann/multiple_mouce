@@ -32,22 +32,8 @@ void Injector::shutdown() {
 
 // ---------------------------------------------------------------- real mouse
 
-void Injector::moveTo(int x, int y) {
-    INPUT in{};
-    in.type = INPUT_MOUSE;
-    in.mi.dx = toNormalizedAbsolute(x, vs_.left, vs_.width());
-    in.mi.dy = toNormalizedAbsolute(y, vs_.top, vs_.height());
-    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    in.mi.dwExtraInfo = input_hook::kInjectedTag;
-    SendInput(1, &in, sizeof(INPUT));
-    hasPos_ = true;
-    lastX_ = x;
-    lastY_ = y;
-    lastMoveTick_ = GetTickCount64();
-}
-
-void Injector::button(MouseButton b, bool down) {
-    INPUT in{};
+namespace {
+bool fillButton(INPUT& in, MouseButton b, bool down) {
     in.type = INPUT_MOUSE;
     in.mi.dwExtraInfo = input_hook::kInjectedTag;
     switch (b) {
@@ -62,19 +48,68 @@ void Injector::button(MouseButton b, bool down) {
             in.mi.dwFlags = down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP;
             in.mi.mouseData = XBUTTON2;
             break;
-        default: return;
+        default: return false;
     }
+    return true;
+}
+
+void fillWheel(INPUT& in, int delta, bool horizontal) {
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
+    in.mi.mouseData = static_cast<DWORD>(delta);
+    in.mi.dwExtraInfo = input_hook::kInjectedTag;
+}
+}  // namespace
+
+void Injector::fillMove(INPUT& in, int x, int y) const {
+    in.type = INPUT_MOUSE;
+    in.mi.dx = toNormalizedAbsolute(x, vs_.left, vs_.width());
+    in.mi.dy = toNormalizedAbsolute(y, vs_.top, vs_.height());
+    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    in.mi.dwExtraInfo = input_hook::kInjectedTag;
+}
+
+void Injector::noteMoved(int x, int y) {
+    hasPos_ = true;
+    lastX_ = x;
+    lastY_ = y;
+    lastMoveTick_ = GetTickCount64();
+}
+
+void Injector::moveTo(int x, int y) {
+    INPUT in{};
+    fillMove(in, x, y);
     SendInput(1, &in, sizeof(INPUT));
+    noteMoved(x, y);
+}
+
+void Injector::button(MouseButton b, bool down) {
+    INPUT in{};
+    if (fillButton(in, b, down)) SendInput(1, &in, sizeof(INPUT));
+}
+
+void Injector::buttonAt(MouseButton b, bool down, int x, int y) {
+    INPUT in[2] = {};
+    fillMove(in[0], x, y);
+    if (!fillButton(in[1], b, down)) return;
+    SendInput(2, in, sizeof(INPUT));
+    noteMoved(x, y);
 }
 
 void Injector::wheel(int delta, bool horizontal) {
     if (delta == 0) return;
     INPUT in{};
-    in.type = INPUT_MOUSE;
-    in.mi.dwFlags = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
-    in.mi.mouseData = static_cast<DWORD>(delta);
-    in.mi.dwExtraInfo = input_hook::kInjectedTag;
+    fillWheel(in, delta, horizontal);
     SendInput(1, &in, sizeof(INPUT));
+}
+
+void Injector::wheelAt(int delta, bool horizontal, int x, int y) {
+    if (delta == 0) return;
+    INPUT in[2] = {};
+    fillMove(in[0], x, y);
+    fillWheel(in[1], delta, horizontal);
+    SendInput(2, in, sizeof(INPUT));
+    noteMoved(x, y);
 }
 
 void Injector::postWheel(int x, int y, int delta, bool horizontal) {

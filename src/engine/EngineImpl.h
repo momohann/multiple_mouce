@@ -170,6 +170,7 @@ public:
     void onDigitizer(DeviceRuntime& d, const RAWHID& hid);
     void routeButtonsWithoutPointer(const RAWMOUSE& m);
     void pollPenCursor();
+    void updatePromotionBlock();
     bool penPossible() const;
     void onKeyboard(const RAWKEYBOARD& k);
     void onNativePen(int x, int y);
@@ -180,7 +181,6 @@ public:
     void pressLogical(Pointer& p, MouseButton b);
     void releaseLogical(Pointer& p, MouseButton b);
     void onWheel(Pointer& p, int delta, bool horizontal);
-    void ensureRealCursor(Pointer& p);
     void arbitrateMove(Pointer& p);
     void releaseAll();
     MouseButton toPhysicalInjected(MouseButton logical) const;
@@ -272,7 +272,7 @@ public:
     uint64_t ctrlDownTick_ = 0;
     uint64_t lastKeyTick_ = 0;
     uint64_t lastPenTick_ = 0;
-    uint64_t lastMouseTick_ = 0;  // last movement of a physical mouse
+    uint64_t lastForeignTick_ = 0;  // last mouse input without a device (software, touchpad)
     POINT lastPolledCursor_{LONG_MIN, LONG_MIN};
     bool penPollRunning_ = false;
     uint64_t lastRaise_ = 0;
