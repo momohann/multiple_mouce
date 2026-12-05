@@ -72,8 +72,11 @@ if(WIN32 AND MM_BUILD_APP)
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006
         MM_VERSION="${PROJECT_VERSION}")
+    # Version resource values come from the project version above.
+    configure_file(res/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" @ONLY)
+    target_include_directories(MultiMouse PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set_source_files_properties(res/app.rc PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/app.manifest")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/app.manifest;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
 
     if(MSVC)
         target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc)
