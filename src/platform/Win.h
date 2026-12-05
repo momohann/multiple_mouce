@@ -56,6 +56,7 @@ enum : UINT {
     WM_MM_TABS_LISTED,                  // ui: window / tab list ready (lParam = heap result)
     WM_MM_POINTER_INFO,                 // ui: a pointer's window / visibility info changed
     WM_MM_NATIVE_PEN,                   // engine: a pen moved the real cursor (wParam = x, lParam = y)
+    WM_MM_NATIVE_PEN_TIP,               // engine: pen tip down (wParam = 1) / up (0)
 };
 
 enum class NotifyCode : WPARAM {

@@ -338,6 +338,12 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
     }
     uint64_t now = nowMs();
     bool changed = false;
+    if (d.reportsLogged < 3) {
+        ++d.reportsLogged;
+        logf("digitizer report from %s: %u bytes, %zu contacts%s", d.info.product.c_str(),
+             static_cast<unsigned>(hid.dwSizeHid), contacts.size(),
+             contacts.empty() ? "" : (contacts[0].inRange ? " (in range)" : " (out of range)"));
+    }
     if (d.info.kind == DeviceKind::Pen && !contacts.empty()) lastPenTick_ = now;
     for (const auto& c : contacts) {
         bool present = d.info.kind == DeviceKind::Pen ? c.inRange : c.tip;
@@ -436,6 +442,7 @@ void Engine::Impl::onNativePen(int x, int y) {
 
 bool Engine::Impl::penPossible() const {
     if (nativePen_) return true;
+    if (systemHasPen_) return true;
     for (const auto& [h, d] : devices_) {
         if (d->info.kind == DeviceKind::Pen) return true;
     }
@@ -467,6 +474,7 @@ void Engine::Impl::pollPenCursor() {
 
 void Engine::Impl::expireContacts() {
     uint64_t now = nowMs();
+    if (penTipDown_ && now - lastPenTick_ > 3000) penTipDown_ = false;  // missed the tip-up
     // The native pen pointer stays where the pen left the real cursor until a mouse
     // takes the real cursor elsewhere, or the pen of a parsed device shows up.
     if (nativePen_) {
@@ -686,7 +694,10 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
     uint64_t now = nowMs();
     onPointerClick(p);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
-    if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
+    // While the pen is pressed, the real cursor (and its button) belongs to the pen:
+    // the mouse clicks through a synthetic touch instead, so both work at once.
+    bool penHolds = buttonOwner_ != p.id && penHoldsButton();
+    if ((buttonOwner_ == 0 || buttonOwner_ == p.id) && !penHolds) {
         hoverOwner_ = p.id;
         hoverOwnerTick_ = now;
         int x = roundi(p.pos.x);
@@ -730,7 +741,7 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         return;
     }
     // Someone else holds the real mouse.
-    if (b == MouseButton::Left && config_.global.interaction == InteractionMode::Hybrid &&
+    if (b == MouseButton::Left && (config_.global.interaction == InteractionMode::Hybrid || penHolds) &&
         injector_.touchAvailable() && p.touchContact < 0) {
         if (!touchPromotionBlocked_) {
             touchPromotionBlocked_ = true;
@@ -802,7 +813,7 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
     if (out == 0) return;
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
     if (relayBlocked(p, WindowFromPoint(POINT{roundi(p.pos.x), roundi(p.pos.y)}))) return;
-    if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
+    if ((buttonOwner_ == 0 || buttonOwner_ == p.id) && !penHoldsButton()) {
         hoverOwner_ = p.id;
         hoverOwnerTick_ = nowMs();
         injector_.wheelAt(out, horizontal, roundi(p.pos.x), roundi(p.pos.y));
@@ -819,11 +830,34 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
 void Engine::Impl::updatePromotionBlock() {
     bool mouseHolding = false;
     if (Pointer* o = findPointer(buttonOwner_)) mouseHolding = !o->digitizer && o->logicalDown != 0;
-    bool block = injector_.hasTouchContacts() || mouseHolding;
-    if (block != touchPromotionBlocked_) {
-        touchPromotionBlocked_ = block;
-        input_hook::setBlockTouchPromotion(block);
+    bool touching = injector_.hasTouchContacts();
+    if (touching != touchPromotionBlocked_) {
+        touchPromotionBlocked_ = touching;
+        input_hook::setBlockTouchPromotion(touching);
     }
+    if (mouseHolding != penPromotionBlocked_) {
+        penPromotionBlocked_ = mouseHolding;
+        input_hook::setBlockPenPromotion(mouseHolding);
+    }
+}
+
+// True while a pen presses on the screen: the native pen's tip (seen through the
+// mouse input Windows makes from it) or the tip of a pen we parse ourselves.
+bool Engine::Impl::penHoldsButton() const {
+    uint64_t now = nowMs();
+    if (penTipDown_ && now - lastPenTick_ < 3000) return true;
+    for (const auto& [id, p] : pointers_) {
+        if (p->kind == DeviceKind::Pen && p->digitizer && !isNativePen(*p) && p->digitizerTip && p->present &&
+            now - p->lastHidTick < 500) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Engine::Impl::onNativePenTip(bool down) {
+    penTipDown_ = down;
+    lastPenTick_ = nowMs();
 }
 
 void Engine::Impl::releaseAll() {
@@ -846,6 +880,8 @@ void Engine::Impl::releaseAll() {
     }
     injector_.touchCancelAll();
     buttonOwner_ = 0;
+    penTipDown_ = false;
+    updatePromotionBlock();
 }
 
 // ====================================================================== visuals

@@ -22,6 +22,7 @@ constexpr USHORT kPageGeneric = 0x01;
 constexpr USHORT kPageDigitizer = 0x0D;
 constexpr USHORT kUsageMouse = 0x02;
 constexpr USHORT kUsageKeyboard = 0x06;
+constexpr USHORT kUsageDigitizerGeneric = 0x01;  // external pen tablets often use this
 constexpr USHORT kUsagePen = 0x02;
 constexpr USHORT kUsageTouchScreen = 0x04;
 constexpr USHORT kUsageTouchPad = 0x05;
@@ -152,7 +153,7 @@ bool queryRawDevice(HANDLE handle, RawDeviceInfo& out) {
             out.usagePage = info.hid.usUsagePage;
             out.usage = info.hid.usUsage;
             if (out.usagePage != kPageDigitizer) return false;
-            if (out.usage == kUsagePen) out.kind = DeviceKind::Pen;
+            if (out.usage == kUsagePen || out.usage == kUsageDigitizerGeneric) out.kind = DeviceKind::Pen;
             else if (out.usage == kUsageTouchScreen) out.kind = DeviceKind::Touchscreen;
             else if (out.usage == kUsageTouchPad) out.kind = DeviceKind::Touchpad;
             else return false;
@@ -202,26 +203,28 @@ bool registerRawInput(HWND hwnd) {
     const DWORD flags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
     // Touch pads are deliberately not registered: their movement already arrives as
     // mouse input, and their contact coordinates are not screen positions.
-    RAWINPUTDEVICE rid[4] = {
+    RAWINPUTDEVICE rid[5] = {
         {kPageGeneric, kUsageMouse, flags, hwnd},
         {kPageGeneric, kUsageKeyboard, flags, hwnd},
         {kPageDigitizer, kUsagePen, flags, hwnd},
         {kPageDigitizer, kUsageTouchScreen, flags, hwnd},
+        {kPageDigitizer, kUsageDigitizerGeneric, flags, hwnd},
     };
-    if (RegisterRawInputDevices(rid, 4, sizeof(RAWINPUTDEVICE))) return true;
+    if (RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE))) return true;
     logf("RegisterRawInputDevices(all) failed: %lu; retrying without digitizers", GetLastError());
     // Mouse + keyboard are essential; digitizers are optional.
     return RegisterRawInputDevices(rid, 2, sizeof(RAWINPUTDEVICE)) != FALSE;
 }
 
 void unregisterRawInput() {
-    RAWINPUTDEVICE rid[4] = {
+    RAWINPUTDEVICE rid[5] = {
         {kPageGeneric, kUsageMouse, RIDEV_REMOVE, nullptr},
         {kPageGeneric, kUsageKeyboard, RIDEV_REMOVE, nullptr},
         {kPageDigitizer, kUsagePen, RIDEV_REMOVE, nullptr},
         {kPageDigitizer, kUsageTouchScreen, RIDEV_REMOVE, nullptr},
+        {kPageDigitizer, kUsageDigitizerGeneric, RIDEV_REMOVE, nullptr},
     };
-    RegisterRawInputDevices(rid, 4, sizeof(RAWINPUTDEVICE));
+    RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE));
 }
 
 }  // namespace mm

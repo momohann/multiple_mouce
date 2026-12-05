@@ -15,6 +15,7 @@ std::atomic<bool> g_blockForeign{true};
 std::atomic<uint64_t> g_lastHeartbeat{0};
 std::atomic<bool> g_tripped{false};
 std::atomic<bool> g_blockTouchPromotion{false};
+std::atomic<bool> g_blockPenPromotion{false};
 std::atomic<uint64_t> g_blockedCount{0};
 std::atomic<DWORD> g_threadId{0};
 std::atomic<HWND> g_notify{nullptr};
@@ -28,13 +29,18 @@ bool engineAlive() { return nowMs() - g_lastHeartbeat.load(std::memory_order_rel
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lp);
-        if (isPenPromoted(m->dwExtraInfo) && !g_blockTouchPromotion.load(std::memory_order_relaxed)) {
+        if (isPenPromoted(m->dwExtraInfo)) {
             HWND n = g_notify.load(std::memory_order_relaxed);
             if (n && (m->pt.x != g_lastPenX || m->pt.y != g_lastPenY || wp != WM_MOUSEMOVE)) {
                 g_lastPenX = m->pt.x;
                 g_lastPenY = m->pt.y;
                 PostMessageW(n, WM_MM_NATIVE_PEN, static_cast<WPARAM>(static_cast<LONG_PTR>(m->pt.x)),
                              static_cast<LPARAM>(m->pt.y));
+            }
+            // Only a tip that actually reaches the windows counts as "pen pressed".
+            if (n && !g_blockPenPromotion.load(std::memory_order_relaxed) &&
+                (wp == WM_LBUTTONDOWN || wp == WM_LBUTTONUP)) {
+                PostMessageW(n, WM_MM_NATIVE_PEN_TIP, wp == WM_LBUTTONDOWN ? 1 : 0, 0);
             }
         }
     }
@@ -43,8 +49,10 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
         bool pass = false;
         if (m->dwExtraInfo == kInjectedTag) {
             pass = true;  // our own injection
-        } else if (isPenOrTouchPromoted(m->dwExtraInfo)) {
+        } else if (isPenPromoted(m->dwExtraInfo)) {
             // Pen / touch are handled natively by Windows.
+            pass = !g_blockPenPromotion.load(std::memory_order_relaxed);
+        } else if (isPenOrTouchPromoted(m->dwExtraInfo)) {
             pass = !g_blockTouchPromotion.load(std::memory_order_relaxed);
         } else if ((m->flags & LLMHF_INJECTED) && !g_blockForeign.load(std::memory_order_relaxed)) {
             pass = true;
@@ -113,6 +121,7 @@ void setBlocking(bool b) {
 bool isBlocking() { return g_blocking.load(); }
 void setBlockForeignInjected(bool b) { g_blockForeign = b; }
 void setBlockTouchPromotion(bool b) { g_blockTouchPromotion = b; }
+void setBlockPenPromotion(bool b) { g_blockPenPromotion = b; }
 uint64_t blockedCount() { return g_blockedCount.load(); }
 
 void heartbeat() {

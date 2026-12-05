@@ -166,6 +166,9 @@ void Engine::Impl::sampleHiddenCursor() {
     // Text editors hide the cursor while you type and show it again on the next
     // mouse move; that is not an app that wants no pointer at all.
     if (hidden && now - lastKeyTick_ < 1500) return;
+    // While the pen is used Windows hides the cursor for the pen: that says nothing
+    // about the app (and used to hide the mouse pointers until the next click).
+    if (hidden && now - lastPenTick_ < 3000) return;
     if (hidden) hidingWindows_[w] = now;
     else hidingWindows_.erase(w);
 }

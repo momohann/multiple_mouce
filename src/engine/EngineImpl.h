@@ -40,6 +40,7 @@ struct DeviceRuntime {
         uint64_t lastSeen = 0;
     };
     std::map<uint32_t, Contact> contacts;  // HID contact id -> pointer slot
+    int reportsLogged = 0;                 // diagnostics: first reports of a digitizer
     bool targetValid = false;
     RectI windowsTarget;                   // Windows' own digitizer -> screen mapping
 };
@@ -171,6 +172,8 @@ public:
     void routeButtonsWithoutPointer(const RAWMOUSE& m);
     void pollPenCursor();
     void updatePromotionBlock();
+    bool penHoldsButton() const;
+    void onNativePenTip(bool down);
     bool penPossible() const;
     void onKeyboard(const RAWKEYBOARD& k);
     void onNativePen(int x, int y);
@@ -284,6 +287,10 @@ public:
 
     bool animTimer_ = false;
     bool touchPromotionBlocked_ = false;
+    bool penPromotionBlocked_ = false;
+    bool penTipDown_ = false;  // native pen tip pressed (from the hook)
+    bool systemHasPen_ = false;  // Windows knows a pen (GetPointerDevices)
+    void refreshSystemPen();
 
     // Raw Input sanity check (see input_hook::blockedCount).
     uint64_t rawMouseCount_ = 0;

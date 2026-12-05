@@ -31,7 +31,8 @@ bool start();
 void stop();
 
 // Receives WM_MM_NATIVE_PEN (wParam = x, lParam = y) whenever a pen moves the real
-// cursor (Windows Ink pens are handled natively; the engine only draws them).
+// cursor (Windows Ink pens are handled natively; the engine only draws them), and
+// WM_MM_NATIVE_PEN_TIP (wParam = 1 down / 0 up) when the pen tip touches / leaves.
 void setNotifyWindow(HWND hwnd);
 
 // Whether physical (and foreign injected, see below) mouse input is swallowed.
@@ -45,6 +46,9 @@ void setBlockForeignInjected(bool block);
 // promotes from touch are swallowed so they cannot move the real cursor away from
 // the pointer that is dragging with it.
 void setBlockTouchPromotion(bool block);
+// While a mouse holds a button of the real cursor, mouse messages promoted from the
+// pen are swallowed so the pen cannot drag the mouse's press somewhere else.
+void setBlockPenPromotion(bool block);
 
 // Number of events swallowed so far. The engine compares it with the Raw Input it
 // receives to detect systems where blocked input never reaches Raw Input.

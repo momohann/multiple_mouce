@@ -243,6 +243,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_INPUT_DEVICE_CHANGE:
             if (wp == GIDC_ARRIVAL) addDevice(reinterpret_cast<HANDLE>(lp));
             else if (wp == GIDC_REMOVAL) removeDevice(reinterpret_cast<HANDLE>(lp));
+            refreshSystemPen();
             publishStatuses();
             return 0;
         case WM_MM_CONFIG_CHANGED:
@@ -256,6 +257,9 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_MM_NATIVE_PEN:
             onNativePen(static_cast<int>(static_cast<LONG_PTR>(wp)), static_cast<int>(lp));
+            return 0;
+        case WM_MM_NATIVE_PEN_TIP:
+            onNativePenTip(wp != 0);
             return 0;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
@@ -395,7 +399,29 @@ std::unique_ptr<DeviceRuntime> Engine::Impl::makeDevice(RawDeviceInfo info) {
     return d;
 }
 
+// Whether Windows has a pen (Windows Ink) attached: then the pen pointer is followed
+// through the real cursor from the start, before the pen has produced any mouse
+// input we could see.
+void Engine::Impl::refreshSystemPen() {
+    UINT32 count = 0;
+    bool pen = false;
+    if (GetPointerDevices(&count, nullptr) && count > 0) {
+        std::vector<POINTER_DEVICE_INFO> list(count);
+        if (GetPointerDevices(&count, list.data())) {
+            for (UINT32 i = 0; i < count; ++i) {
+                if (list[i].pointerDeviceType == POINTER_DEVICE_TYPE_INTEGRATED_PEN ||
+                    list[i].pointerDeviceType == POINTER_DEVICE_TYPE_EXTERNAL_PEN) {
+                    pen = true;
+                }
+            }
+        }
+    }
+    if (pen != systemHasPen_) logf("Windows Ink pen device %s", pen ? "present" : "absent");
+    systemHasPen_ = pen;
+}
+
 void Engine::Impl::enumerateDevices() {
+    refreshSystemPen();
     for (auto& info : enumerateRawDevices()) {
         if (info.keyboard) continue;
         HANDLE h = info.handle;
