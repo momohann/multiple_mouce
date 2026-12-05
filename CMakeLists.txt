@@ -4,6 +4,9 @@ project(MultiMouse VERSION 0.3.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# Static MSVC runtime for every target: MultiMouse links mm_core, and mixing /MT
+# with /MD fails at link time (LNK2038).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(MM_BUILD_TESTS "Build unit tests for the platform independent core" ON)
 option(MM_BUILD_APP "Build the Windows application (Windows / MinGW only)" ON)
@@ -83,8 +86,6 @@ if(WIN32 AND MM_BUILD_APP)
         target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc)
         # The manifest is embedded through res/app.rc.
         target_link_options(MultiMouse PRIVATE /MANIFEST:NO)
-        set_property(TARGET MultiMouse PROPERTY
-            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     else()
         target_compile_options(MultiMouse PRIVATE -Wall -Wextra -municode)
         target_compile_definitions(MultiMouse PRIVATE __USE_MINGW_ANSI_STDIO=1)
