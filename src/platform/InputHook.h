@@ -1,0 +1,52 @@
+// Low level mouse hook that keeps the hardware from moving the real cursor.
+//
+// Raw Input still delivers every device's movement to the engine (blocking in a
+// WH_MOUSE_LL hook does not suppress WM_INPUT), so the engine can move each
+// pointer independently and inject the result. The hook runs on its own thread so
+// that a busy engine never stalls system wide input, and it contains a watchdog:
+// when the engine stops sending heartbeats the hook lets everything through and
+// restores the real cursor, so the user can never be left without a mouse.
+#pragma once
+
+#include <cstdint>
+
+#include "platform/Win.h"
+
+namespace mm::input_hook {
+
+// dwExtraInfo tag carried by every event the engine injects.
+inline constexpr ULONG_PTR kInjectedTag = 0x4D4D5054;  // 'MMPT'
+
+// Mouse messages Windows synthesizes from pen / touch input carry this signature.
+inline constexpr ULONG_PTR kPenTouchSignatureMask = 0xFFFFFF00;
+inline constexpr ULONG_PTR kPenTouchSignature = 0xFF515700;
+inline bool isPenOrTouchPromoted(ULONG_PTR extra) {
+    return (extra & kPenTouchSignatureMask) == kPenTouchSignature;
+}
+
+bool start();
+void stop();
+
+// Whether physical (and foreign injected, see below) mouse input is swallowed.
+void setBlocking(bool blocking);
+bool isBlocking();
+// When true, input injected by other programs is swallowed as well (it reaches the
+// engine through Raw Input as the "synthetic" device instead).
+void setBlockForeignInjected(bool block);
+
+// While the engine holds synthetic touch contacts, the mouse messages Windows
+// promotes from touch are swallowed so they cannot move the real cursor away from
+// the pointer that is dragging with it.
+void setBlockTouchPromotion(bool block);
+
+// Number of events swallowed so far. The engine compares it with the Raw Input it
+// receives to detect systems where blocked input never reaches Raw Input.
+uint64_t blockedCount();
+
+// Called by the engine regularly; missing heartbeats for kWatchdogMs => pass-through.
+void heartbeat();
+inline constexpr uint64_t kWatchdogMs = 2000;
+// True once the watchdog released the input since the last heartbeat.
+bool watchdogTripped();
+
+}  // namespace mm::input_hook

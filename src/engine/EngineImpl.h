@@ -1,0 +1,256 @@
+// Private engine state shared by Engine.cpp (thread, devices, activation) and
+// Pointers.cpp (pointer movement, arbitration of the real mouse, visuals).
+#pragma once
+
+#include <atomic>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "core/Acceleration.h"
+#include "core/DeviceId.h"
+#include "core/Settings.h"
+#include "engine/Engine.h"
+#include "platform/AppTabs.h"
+#include "platform/ConfigStore.h"
+#include "platform/CursorWindow.h"
+#include "platform/HidDigitizer.h"
+#include "platform/Injector.h"
+#include "platform/Monitors.h"
+#include "platform/RawDevices.h"
+#include "platform/SystemMouse.h"
+
+namespace mm {
+
+inline uint32_t buttonBit(MouseButton b) { return 1u << static_cast<int>(b); }
+
+struct DeviceRuntime {
+    RawDeviceInfo info;
+    std::string configKey;  // mice: settings key; digitizers: base of the slot keys
+    bool absolute = false;  // mouse class device seen reporting absolute coordinates
+    std::unique_ptr<HidDigitizerParser> digitizer;
+    struct Contact {
+        int slot = 0;
+        uint64_t lastSeen = 0;
+    };
+    std::map<uint32_t, Contact> contacts;  // HID contact id -> pointer slot
+    bool targetValid = false;
+    RectI windowsTarget;                   // Windows' own digitizer -> screen mapping
+};
+
+struct Pointer {
+    uint32_t id = 0;
+    std::string key;           // settings key
+    HANDLE device = nullptr;   // owning device (nullptr: synthetic)
+    int slot = -1;             // digitizer contact slot, -1 for mice
+    DeviceKind kind = DeviceKind::Mouse;
+    bool digitizer = false;    // visual only: Windows handles pen/touch natively
+
+    PointerSettings settings;
+    MouseValues mouse;         // resolved Windows mouse settings for this pointer
+    MotionParams motion;
+    std::vector<RectI> allowed;  // displays (and window) the pointer may move in
+
+    PointD pos;
+    bool moved = false;
+    bool present = true;        // digitizers: contact currently in range
+    bool digitizerTip = false;  // digitizers: touching the surface
+    bool hiddenByTyping = false;
+    uint64_t lastMoveTick = 0;
+
+    // Buttons (bit per MouseButton).
+    uint32_t logicalDown = 0;   // logical buttons pressed through the real mouse
+    uint32_t droppedDown = 0;   // presses that could not be delivered
+    int touchContact = -1;      // synthetic touch contact while pressing concurrently
+    bool clickLocked = false;
+    bool releaseOnNextUp = false;
+    uint64_t primaryDownTick = 0;
+    double wheelAccum = 0.0;
+    double hwheelAccum = 0.0;
+
+    // Window / tab this pointer uses (see WindowTargetSettings).
+    HWND usingWnd = nullptr;     // standard: app window clicked last; fixed: matched window
+    std::string usingText;       // description shown in the settings window
+    bool windowFound = true;     // fixed mode: a matching window exists
+    uint64_t lastWindowSearch = 0;
+    bool windowConfined = false; // fixed + confine: movement limited to windowRect
+    RectI windowRect;
+    bool hiddenByApp = false;    // a game / video hid the cursor (HiddenCursorRule)
+    uint32_t swallowed = 0;      // buttons whose press switched the tab instead
+    uint64_t lastTabSwitch = 0;
+    std::string tabSettledTitle; // window title when the tab question was last settled
+
+    // Visuals.
+    std::unique_ptr<CursorWindow> window;
+    bool visualDirty = true;
+    UINT dpi = 96;
+    HighlightAnim anim = HighlightAnim::None;
+    uint64_t animStart = 0;
+    uint64_t animDuration = 0;
+    std::deque<POINT> trail;
+};
+
+// Result of a background tab switch (posted with WM_MM_TAB_RESULT).
+struct TabResult {
+    uint32_t pointer = 0;
+    std::string title;  // window title after the attempt
+};
+
+class Engine::Impl {
+public:
+    Impl(ConfigStore& store, EngineOptions opts) : store_(store), opts_(std::move(opts)) {}
+
+    // ---- lifecycle (Engine.cpp)
+    bool start(HWND ui);
+    void stop();
+    void threadMain(HANDLE ready);
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
+    void drainAndFlush();
+
+    // ---- devices / config (Engine.cpp)
+    void enumerateDevices();
+    DeviceRuntime* deviceFor(HANDLE h);
+    DeviceRuntime* syntheticDevice();
+    void addDevice(HANDLE h);
+    void removeDevice(HANDLE h);
+    void resolveConfigKey(DeviceRuntime& d);
+    void refreshDigitizerTarget(DeviceRuntime& d);
+    void onRawInput(HRAWINPUT h);
+    void onConfigChanged();
+    void onDisplayChange();
+    void onSystemSettingsChanged();
+    void publishStatuses();
+    void publishSystemValues();
+    void updateActive();
+    void activate();
+    void deactivate();
+    bool inputDesktopIsOwn();
+    void processCommands();
+    bool useGuard() const { return !opts_.secureDesktop; }
+    bool imageAllowed(const std::string& path) const;
+
+    // ---- pointers (Pointers.cpp)
+    Pointer* pointerForDevice(DeviceRuntime& d, int slot, bool create);
+    PointerSettings settingsFor(const std::string& key, DeviceKind kind, const std::string& product);
+    void applySettings(Pointer& p, const PointerSettings& s);
+    std::vector<RectI> allowedRects(const PointerSettings& s) const;
+    void refreshAllowed(Pointer& p);
+    void removePointer(uint32_t id);
+    Pointer* findPointer(uint32_t id);
+
+    void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
+    void onDigitizer(DeviceRuntime& d, const RAWHID& hid);
+    void onKeyboard(const RAWKEYBOARD& k);
+    void expireContacts();
+
+    void setPosition(Pointer& p, PointD np);
+    void onButton(Pointer& p, int physical, bool down);
+    void pressLogical(Pointer& p, MouseButton b);
+    void releaseLogical(Pointer& p, MouseButton b);
+    void onWheel(Pointer& p, int delta, bool horizontal);
+    void ensureRealCursor(Pointer& p);
+    void arbitrateMove(Pointer& p);
+    void releaseAll();
+    MouseButton toPhysicalInjected(MouseButton logical) const;
+
+    void startAnim(Pointer& p, HighlightAnim a, uint64_t durationMs);
+    void renderPointer(Pointer& p);
+    void updateVisibility(Pointer& p);
+    void flushVisuals();
+    void animationTick();
+    void ensureAnimTimer();
+    bool shouldShow(const Pointer& p) const;
+    void triggerLocate();
+
+    // ---- windows / tabs (Windows.cpp)
+    void setUsingWindow(Pointer& p, HWND w);
+    void onPointerClick(Pointer& p);
+    void updateWindowTargets();
+    bool maybeSwitchTab(Pointer& p);
+    void onTabResult(TabResult* r);
+    void sampleHiddenCursor();
+    void refreshHiddenByApp();
+    void publishPointerInfo();
+
+    // ---- state
+    ConfigStore& store_;
+    EngineOptions opts_;
+    HWND ui_ = nullptr;
+    HWND hwnd_ = nullptr;
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> activeFlag_{false};
+    DWORD threadId_ = 0;
+    HWINEVENTHOOK desktopHook_ = nullptr;
+
+    AppConfig config_;
+    std::vector<MonitorInfo> monitors_;
+    RectI virtualScreen_;
+    SystemMouseGuard guard_;
+    WindowsCurve curve_ = WindowsCurve::defaults();
+    Injector injector_;
+
+    std::map<HANDLE, std::unique_ptr<DeviceRuntime>> devices_;
+    std::unique_ptr<DeviceRuntime> synthetic_;
+    std::map<uint32_t, std::unique_ptr<Pointer>> pointers_;
+    uint32_t nextPointerId_ = 1;
+
+    // Arbitration of the real mouse.
+    uint32_t buttonOwner_ = 0;
+    uint32_t hoverOwner_ = 0;
+    uint64_t hoverOwnerTick_ = 0;
+    struct LastClick {
+        uint32_t pointer = 0;
+        MouseButton button = MouseButton::Left;
+        uint64_t tick = 0;
+        PointD pos;
+    } lastClick_;
+
+    // Activation.
+    bool active_ = false;
+    bool sessionLocked_ = false;
+    bool foreignDesktop_ = false;   // the input desktop is not ours (lock screen for the user app)
+    uint64_t ownDesktopSince_ = 0;
+    uint64_t lastElevatedNotify_ = 0;
+
+    // Keyboard.
+    bool ctrlDown_ = false;
+    bool ctrlTap_ = false;
+    uint64_t ctrlDownTick_ = 0;
+
+    // Windows / tabs.
+    std::map<HWND, uint64_t> hidingWindows_;  // windows seen hiding the cursor -> when
+    app_tabs::ComWorker tabWorker_;
+
+    bool animTimer_ = false;
+    bool touchPromotionBlocked_ = false;
+
+    // Raw Input sanity check (see input_hook::blockedCount).
+    uint64_t rawMouseCount_ = 0;
+    uint64_t lastBlockedSample_ = 0;
+    uint64_t lastRawSample_ = 0;
+    int starvedSamples_ = 0;
+    bool rawInputBroken_ = false;
+    void checkRawInputHealth();
+    std::vector<BYTE> rawBuffer_;
+
+    // Cross-thread.
+    mutable std::mutex statusMutex_;
+    std::vector<DeviceStatus> statuses_;
+    std::vector<PointerInfo> pointerInfos_;
+    MouseValues systemValues_;  // copy of guard_.original() for other threads
+    std::mutex commandMutex_;
+    std::vector<std::vector<std::string>> highlightRequests_;
+};
+
+enum : UINT_PTR {
+    kTimerSlow = 1,     // 250 ms: heartbeat, contact expiry, desktop checks
+    kTimerTopmost = 2,  // 1 s: keep pointer windows on top
+    kTimerAnim = 3,     // 16 ms while animating / trails / touch contacts
+};
+
+}  // namespace mm

@@ -1,0 +1,39 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (MSVC x64)
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Upload MultiMouse.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiMouse-win64
+          path: build/Release/MultiMouse.exe
+
+  linux-core-and-mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchains
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-mingw-w64-x86-64-posix
+      - name: Core unit tests (native Linux)
+        run: |
+          cmake -S . -B build-linux -G Ninja
+          cmake --build build-linux
+          ctest --test-dir build-linux --output-on-failure
+      - name: Cross build with MinGW-w64
+        run: |
+          cmake -S . -B build-mingw -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release -DMM_BUILD_TESTS=OFF
+          cmake --build build-mingw
