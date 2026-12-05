@@ -16,11 +16,14 @@ class ConfigStore;
 
 struct DeviceStatus {
     std::string configKey;   // settings key (for digitizers: the device part of the slot keys)
+    std::string group;       // physical device; collections of one device share it
+    std::string groupName;   // name of the physical device
+    std::string pointerKey;  // settings key the device's pointer uses ("" = none yet)
     std::string product;
     std::string path;
     DeviceKind kind = DeviceKind::Unknown;
     bool connected = false;
-    int activePointers = 0;  // pointers currently shown for this device
+    int activePointers = 0;  // pointers currently shown for this physical device
 };
 
 struct PointerInfo {
@@ -56,6 +59,11 @@ public:
     // Empty = all pointers.
     void highlight(const std::vector<std::string>& keys);
     bool active() const;
+    // Shows every pointer's name for a few seconds (again: hide).
+    void identify();
+    // Lifts the display / window limits of every pointer until called with false.
+    void setConfinementSuspended(bool suspended);
+    bool confinementSuspended() const;
     // The user's Windows mouse settings (without the engine's temporary changes).
     MouseValues systemMouseValues() const;
 

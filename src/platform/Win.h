@@ -37,6 +37,11 @@ bool isProcessElevated();
 // True when the window belongs to a process with a higher integrity level than ours
 // (input we inject cannot reach it because of UIPI).
 bool isWindowHigherIntegrity(HWND hwnd);
+// The process token carries the UI Access flag (started by the MultiMouse service):
+// input reaches administrator windows and pointer windows go above the taskbar.
+bool hasUiAccess();
+// Executable file name of a process ("LockApp.exe"), empty when unknown.
+std::wstring processImageName(DWORD pid);
 
 // Our own private window messages.
 enum : UINT {
@@ -50,6 +55,7 @@ enum : UINT {
     WM_MM_TAB_RESULT,                   // engine: tab switch finished (lParam = TabResult*)
     WM_MM_TABS_LISTED,                  // ui: window / tab list ready (lParam = heap result)
     WM_MM_POINTER_INFO,                 // ui: a pointer's window / visibility info changed
+    WM_MM_NATIVE_PEN,                   // engine: a pen moved the real cursor (wParam = x, lParam = y)
 };
 
 enum class NotifyCode : WPARAM {
@@ -57,6 +63,7 @@ enum class NotifyCode : WPARAM {
     HookFailed,
     WatchdogTripped,
     RawInputUnavailable,
+    ElevatedYield,      // switched to the normal mouse for an administrator window
 };
 
 }  // namespace mm

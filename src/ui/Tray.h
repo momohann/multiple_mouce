@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "platform/Win.h"
 
@@ -12,6 +13,40 @@ enum : UINT {
     IDM_TRAY_TOGGLE,
     IDM_TRAY_HIGHLIGHT,
     IDM_TRAY_EXIT,
+    IDM_TRAY_IDENTIFY,
+    IDM_TRAY_UNCONFINE,
+    // Per pointer: IDM_TRAY_POINTER + index * kTrayPointerStride + TrayPointerAction.
+    IDM_TRAY_POINTER = 41000,
+};
+inline constexpr UINT kTrayPointerStride = 16;
+enum TrayPointerAction : UINT {
+    TrayStandard = 0,    // no fixed window / tab
+    TrayFixPrevious,     // fix to the window that was in front before the menu opened
+    TrayConfine,         // toggle "keep inside the window"
+    TrayAllDisplays,     // remove the display limit
+    TrayEnable,          // toggle shown / hidden
+    TraySettings,        // open the settings at this pointer's window / tab page
+};
+
+// One pointer in the tray menu (window / tab limits must be changeable even when
+// no pointer can reach the settings window).
+struct TrayPointerItem {
+    std::wstring name;
+    bool enabled = true;
+    bool connected = false;
+    bool fixed = false;          // window / tab fixed
+    std::wstring fixedText;      // what it is fixed to
+    bool confine = false;
+    bool displaysLimited = false;
+};
+
+struct TrayMenuModel {
+    bool enabled = true;
+    bool confineSuspended = false;
+    std::wstring toggleHotkey;
+    std::wstring identifyHotkey;
+    std::wstring previousWindow;  // title of the window in front before the menu ("" = none)
+    std::vector<TrayPointerItem> pointers;
 };
 
 // Generated at runtime (no binary resources needed). `active` selects the colour.
@@ -25,7 +60,8 @@ public:
     void recreate();  // after Explorer restarts ("TaskbarCreated")
     void setState(bool enabled, bool active);
     void balloon(const std::wstring& title, const std::wstring& text);
-    void showMenu(bool enabled, const std::wstring& toggleHotkey);
+    // Shows the menu at the cursor (or at the icon) and returns the command (0 = none).
+    UINT showMenu(const TrayMenuModel& m);
 
 private:
     HWND owner_ = nullptr;

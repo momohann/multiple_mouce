@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 
+#include "platform/CursorImages.h"
 #include "platform/GdiPlus.h"
 #include "platform/Log.h"
 
@@ -36,80 +37,18 @@ bool endsWithI(const std::wstring& s, const wchar_t* suffix) {
     return s.size() >= n && _wcsicmp(s.c_str() + s.size() - n, suffix) == 0;
 }
 
-std::unique_ptr<Gdiplus::Bitmap> bitmapFromIcon(HICON icon, int& hotX, int& hotY) {
-    ICONINFO ii{};
-    if (!GetIconInfo(icon, &ii)) return nullptr;
-    hotX = static_cast<int>(ii.xHotspot);
-    hotY = static_cast<int>(ii.yHotspot);
-    std::unique_ptr<Gdiplus::Bitmap> result;
-    HDC dc = GetDC(nullptr);
-
-    BITMAP bm{};
-    GetObjectW(ii.hbmMask, sizeof(bm), &bm);
-    int w = bm.bmWidth;
-    int h = ii.hbmColor ? bm.bmHeight : bm.bmHeight / 2;  // monochrome: AND + XOR stacked
-
-    auto readBits = [&](HBITMAP hb, int height, std::vector<uint32_t>& px) {
-        BITMAPINFO bi{};
-        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-        bi.bmiHeader.biWidth = w;
-        bi.bmiHeader.biHeight = -height;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        px.assign(static_cast<size_t>(w) * height, 0);
-        return GetDIBits(dc, hb, 0, static_cast<UINT>(height), px.data(), &bi, DIB_RGB_COLORS) != 0;
-    };
-
-    if (w > 0 && h > 0) {
-        std::vector<uint32_t> out(static_cast<size_t>(w) * h, 0);
-        std::vector<uint32_t> mask;
-        bool okMask = readBits(ii.hbmMask, ii.hbmColor ? h : h * 2, mask);
-        if (ii.hbmColor) {
-            std::vector<uint32_t> color;
-            if (readBits(ii.hbmColor, h, color) && okMask) {
-                bool hasAlpha = false;
-                for (uint32_t p : color) {
-                    if (p >> 24) {
-                        hasAlpha = true;
-                        break;
-                    }
-                }
-                for (size_t i = 0; i < out.size(); ++i) {
-                    uint32_t p = color[i];
-                    if (!hasAlpha) {
-                        bool transparent = (mask[i] & 0x00FFFFFF) != 0;
-                        p = transparent ? 0 : (p | 0xFF000000u);
-                    }
-                    out[i] = p;
-                }
-            }
-        } else if (okMask) {
-            size_t n = static_cast<size_t>(w) * h;
-            for (size_t i = 0; i < n; ++i) {
-                bool andBit = (mask[i] & 0x00FFFFFF) != 0;
-                bool xorBit = (mask[n + i] & 0x00FFFFFF) != 0;
-                if (andBit && !xorBit) out[i] = 0;                  // transparent
-                else if (!andBit && !xorBit) out[i] = 0xFF000000u;  // black
-                else if (!andBit && xorBit) out[i] = 0xFFFFFFFFu;   // white
-                else out[i] = 0xFF000000u;                           // inverted -> black
-            }
-        }
-        result = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppARGB);
-        Gdiplus::BitmapData data{};
-        Gdiplus::Rect r(0, 0, w, h);
-        if (result->LockBits(&r, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) == Gdiplus::Ok) {
-            for (int y = 0; y < h; ++y) {
-                memcpy(static_cast<BYTE*>(data.Scan0) + y * data.Stride, out.data() + static_cast<size_t>(y) * w,
-                       static_cast<size_t>(w) * 4);
-            }
-            result->UnlockBits(&data);
-        }
+std::unique_ptr<Gdiplus::Bitmap> toBitmap(const cursor_images::Image& img) {
+    if (!img.valid()) return nullptr;
+    auto bmp = std::make_unique<Gdiplus::Bitmap>(img.w, img.h, PixelFormat32bppARGB);
+    Gdiplus::BitmapData data{};
+    Gdiplus::Rect r(0, 0, img.w, img.h);
+    if (bmp->LockBits(&r, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) != Gdiplus::Ok) return nullptr;
+    for (int y = 0; y < img.h; ++y) {
+        memcpy(static_cast<BYTE*>(data.Scan0) + y * data.Stride, img.px.data() + static_cast<size_t>(y) * img.w,
+               static_cast<size_t>(img.w) * 4);
     }
-    ReleaseDC(nullptr, dc);
-    if (ii.hbmColor) DeleteObject(ii.hbmColor);
-    if (ii.hbmMask) DeleteObject(ii.hbmMask);
-    return result;
+    bmp->UnlockBits(&data);
+    return bmp;
 }
 
 const CachedImage* loadImage(const std::wstring& path) {
@@ -120,7 +59,12 @@ const CachedImage* loadImage(const std::wstring& path) {
         UINT type = endsWithI(path, L".ico") ? IMAGE_ICON : IMAGE_CURSOR;
         HANDLE h = LoadImageW(nullptr, path.c_str(), type, 0, 0, LR_LOADFROMFILE);
         if (h) {
-            img.bmp = bitmapFromIcon(static_cast<HICON>(h), img.hotX, img.hotY);
+            cursor_images::Image pixels;
+            if (cursor_images::iconToImage(static_cast<HICON>(h), pixels)) {
+                img.bmp = toBitmap(pixels);
+                img.hotX = pixels.hotX;
+                img.hotY = pixels.hotY;
+            }
             img.ownHotspot = type == IMAGE_CURSOR;
             if (type == IMAGE_CURSOR) DestroyCursor(static_cast<HCURSOR>(h));
             else DestroyIcon(static_cast<HICON>(h));
@@ -155,15 +99,57 @@ const Gdiplus::PointF kArrow[] = {{0.0f, 0.0f},   {0.0f, 17.0f},  {4.2f, 13.2f},
                                   {9.6f, 18.4f}, {6.9f, 12.3f}, {12.2f, 12.3f}};
 
 struct Glyph {
-    Gdiplus::RectF bounds;  // relative to hotspot
-    const CachedImage* image = nullptr;
-    float imageScale = 1.0f;
+    Gdiplus::RectF bounds;                     // relative to hotspot
+    CursorShape shape = CursorShape::Arrow;    // vector shape when there is no image
+    const CachedImage* image = nullptr;        // image chosen for the state
+    std::unique_ptr<Gdiplus::Bitmap> windows;  // Windows cursor in the pointer colour
 };
 
-Glyph measureGlyph(const CursorVisual& v, float s) {
+bool arrowLike(const Glyph& g) { return g.image || g.windows || g.shape == CursorShape::Arrow; }
+
+// `s`: scale of vector shapes and images (1 = Windows size at 96 DPI).
+Glyph measureGlyph(const CursorVisual& v, float s, float ds) {
     Glyph g;
+    const auto& a = v.appearance;
+    g.shape = a.shape;
+    int role = static_cast<int>(v.role);
+    if (role < 0 || role >= kCursorRoleCount) role = 0;
+
+    // 1. An image chosen for this state (Drag falls back to the Normal image).
+    const CursorImage* chosen = &a.images[role];
+    if (chosen->empty() && v.role == CursorRole::Drag) chosen = &a.images[static_cast<int>(CursorRole::Normal)];
+    if (!chosen->empty()) {
+        g.image = loadImage(widen(chosen->path));
+        if (g.image) {
+            // Cursor files are authored for 96 DPI at 32px; PNGs at their native size.
+            float hx = static_cast<float>(g.image->ownHotspot ? g.image->hotX : chosen->hotspotX);
+            float hy = static_cast<float>(g.image->ownHotspot ? g.image->hotY : chosen->hotspotY);
+            float w = static_cast<float>(g.image->bmp->GetWidth()) * s;
+            float h = static_cast<float>(g.image->bmp->GetHeight()) * s;
+            g.bounds = {-hx * s, -hy * s, w, h};
+            return g;
+        }
+    }
+    // 2. The Windows cursor for the state, drawn in the pointer's colours.
+    if (a.shape == CursorShape::Windows) {
+        float scale = static_cast<float>(a.size) * (a.scaleWithDpi ? ds : 1.0f);
+        int px = static_cast<int>(std::lround(v.baseSize * scale));
+        cursor_images::Image img;
+        if (cursor_images::windowsCursor(v.role, px, img)) {
+            cursor_images::tint(img, a.fill, a.outline);
+            g.windows = toBitmap(img);
+            if (g.windows) {
+                g.bounds = {static_cast<float>(-img.hotX), static_cast<float>(-img.hotY), static_cast<float>(img.w),
+                            static_cast<float>(img.h)};
+                return g;
+            }
+        }
+        g.shape = CursorShape::Arrow;  // scheme unavailable: the arrow looks closest
+    }
+    // 3. Vector shapes.
     float o = std::max(1.0f, 1.3f * s);
-    switch (v.appearance.shape) {
+    switch (g.shape) {
+        case CursorShape::Windows:
         case CursorShape::Arrow:
             g.bounds = {-o, -o, 12.2f * s + 2 * o, 19.5f * s + 2 * o};
             break;
@@ -182,22 +168,6 @@ Glyph measureGlyph(const CursorVisual& v, float s) {
             g.bounds = {-r, -r, 2 * r, 2 * r};
             break;
         }
-        case CursorShape::Image: {
-            std::wstring path = widen(v.appearance.imagePath);
-            g.image = path.empty() ? nullptr : loadImage(path);
-            if (!g.image) {  // fall back to the arrow
-                g.bounds = {-o, -o, 12.2f * s + 2 * o, 19.5f * s + 2 * o};
-                break;
-            }
-            // Cursor files are authored for 96 DPI at 32px; PNGs at their native size.
-            g.imageScale = s;
-            float hx = static_cast<float>(g.image->ownHotspot ? g.image->hotX : v.appearance.imageHotspotX);
-            float hy = static_cast<float>(g.image->ownHotspot ? g.image->hotY : v.appearance.imageHotspotY);
-            float w = static_cast<float>(g.image->bmp->GetWidth()) * s;
-            float h = static_cast<float>(g.image->bmp->GetHeight()) * s;
-            g.bounds = {-hx * s, -hy * s, w, h};
-            break;
-        }
     }
     return g;
 }
@@ -209,57 +179,61 @@ void drawGlyph(Gdiplus::Graphics& gr, const CursorVisual& v, float s, const Glyp
     Gdiplus::Pen outline(gp(a.outline), o);
     outline.SetLineJoin(Gdiplus::LineJoinRound);
 
-    CursorShape shape = a.shape;
-    if (shape == CursorShape::Image && !glyph.image) shape = CursorShape::Arrow;
-    switch (shape) {
-        case CursorShape::Arrow: {
-            Gdiplus::PointF pts[7];
-            for (int i = 0; i < 7; ++i) pts[i] = {kArrow[i].X * s, kArrow[i].Y * s};
-            gr.FillPolygon(&fill, pts, 7);
-            gr.DrawPolygon(&outline, pts, 7);
-            break;
-        }
-        case CursorShape::Circle: {
-            float r = 9.0f * s;
-            Gdiplus::SolidBrush inner(gp(a.fill, 0.3));
-            gr.FillEllipse(&inner, -r, -r, 2 * r, 2 * r);
-            Gdiplus::Pen outer(gp(a.outline), 1.0f * s + 1.0f);
-            gr.DrawEllipse(&outer, -r - 1.25f * s, -r - 1.25f * s, 2 * r + 2.5f * s, 2 * r + 2.5f * s);
-            Gdiplus::Pen ring(gp(a.fill), 2.5f * s);
-            gr.DrawEllipse(&ring, -r, -r, 2 * r, 2 * r);
-            Gdiplus::SolidBrush center(gp(a.fill));
-            gr.FillEllipse(&center, -1.5f * s, -1.5f * s, 3.0f * s, 3.0f * s);
-            break;
-        }
-        case CursorShape::Crosshair: {
-            float arm = 11.0f * s;
-            float gap = 3.0f * s;
-            float t = 2.0f * s;
-            Gdiplus::Pen back(gp(a.outline), t + 2.0f * o);
-            Gdiplus::Pen front(gp(a.fill), t);
-            for (Gdiplus::Pen* p : {&back, &front}) {
-                p->SetStartCap(Gdiplus::LineCapRound);
-                p->SetEndCap(Gdiplus::LineCapRound);
-                gr.DrawLine(p, -arm, 0.0f, -gap, 0.0f);
-                gr.DrawLine(p, gap, 0.0f, arm, 0.0f);
-                gr.DrawLine(p, 0.0f, -arm, 0.0f, -gap);
-                gr.DrawLine(p, 0.0f, gap, 0.0f, arm);
+    if (glyph.image) {
+        gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        gr.DrawImage(glyph.image->bmp.get(), glyph.bounds);
+    } else if (glyph.windows) {
+        // Already at its final pixel size: copy it pixel for pixel.
+        gr.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+        gr.DrawImage(glyph.windows.get(), static_cast<INT>(glyph.bounds.X), static_cast<INT>(glyph.bounds.Y),
+                     static_cast<INT>(glyph.bounds.Width), static_cast<INT>(glyph.bounds.Height));
+    } else {
+        switch (glyph.shape) {
+            case CursorShape::Windows:
+            case CursorShape::Arrow: {
+                Gdiplus::PointF pts[7];
+                for (int i = 0; i < 7; ++i) pts[i] = {kArrow[i].X * s, kArrow[i].Y * s};
+                gr.FillPolygon(&fill, pts, 7);
+                gr.DrawPolygon(&outline, pts, 7);
+                break;
             }
-            Gdiplus::SolidBrush dot(gp(a.fill));
-            gr.FillEllipse(&dot, -t * 0.6f, -t * 0.6f, t * 1.2f, t * 1.2f);
-            break;
-        }
-        case CursorShape::Dot: {
-            float r = 5.0f * s;
-            gr.FillEllipse(&fill, -r, -r, 2 * r, 2 * r);
-            Gdiplus::Pen p(gp(a.outline), 1.5f * s);
-            gr.DrawEllipse(&p, -r, -r, 2 * r, 2 * r);
-            break;
-        }
-        case CursorShape::Image: {
-            gr.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-            gr.DrawImage(glyph.image->bmp.get(), glyph.bounds);
-            break;
+            case CursorShape::Circle: {
+                float r = 9.0f * s;
+                Gdiplus::SolidBrush inner(gp(a.fill, 0.3));
+                gr.FillEllipse(&inner, -r, -r, 2 * r, 2 * r);
+                Gdiplus::Pen outer(gp(a.outline), 1.0f * s + 1.0f);
+                gr.DrawEllipse(&outer, -r - 1.25f * s, -r - 1.25f * s, 2 * r + 2.5f * s, 2 * r + 2.5f * s);
+                Gdiplus::Pen ring(gp(a.fill), 2.5f * s);
+                gr.DrawEllipse(&ring, -r, -r, 2 * r, 2 * r);
+                Gdiplus::SolidBrush center(gp(a.fill));
+                gr.FillEllipse(&center, -1.5f * s, -1.5f * s, 3.0f * s, 3.0f * s);
+                break;
+            }
+            case CursorShape::Crosshair: {
+                float arm = 11.0f * s;
+                float gap = 3.0f * s;
+                float t = 2.0f * s;
+                Gdiplus::Pen back(gp(a.outline), t + 2.0f * o);
+                Gdiplus::Pen front(gp(a.fill), t);
+                for (Gdiplus::Pen* p : {&back, &front}) {
+                    p->SetStartCap(Gdiplus::LineCapRound);
+                    p->SetEndCap(Gdiplus::LineCapRound);
+                    gr.DrawLine(p, -arm, 0.0f, -gap, 0.0f);
+                    gr.DrawLine(p, gap, 0.0f, arm, 0.0f);
+                    gr.DrawLine(p, 0.0f, -arm, 0.0f, -gap);
+                    gr.DrawLine(p, 0.0f, gap, 0.0f, arm);
+                }
+                Gdiplus::SolidBrush dot(gp(a.fill));
+                gr.FillEllipse(&dot, -t * 0.6f, -t * 0.6f, t * 1.2f, t * 1.2f);
+                break;
+            }
+            case CursorShape::Dot: {
+                float r = 5.0f * s;
+                gr.FillEllipse(&fill, -r, -r, 2 * r, 2 * r);
+                Gdiplus::Pen p(gp(a.outline), 1.5f * s);
+                gr.DrawEllipse(&p, -r, -r, 2 * r, 2 * r);
+                break;
+            }
         }
     }
     if (v.clickLocked) {
@@ -374,16 +348,32 @@ bool CursorWindow::Surface::ensure(int nw, int nh) {
 
 // ------------------------------------------------------------------ window
 
+namespace {
+ATOM g_classAtom = 0;
+bool g_bandTried = false;
+bool g_inBand = false;
+
+// CreateWindowInBand (user32, undocumented but stable since Windows 8) puts the window
+// into a z-order band. Only UI Access processes may use the UI Access band, which lies
+// above the taskbar, Start, Task Manager's "always on top" and the lock screen.
+using CreateWindowInBandFn = HWND(WINAPI*)(DWORD, ATOM, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE,
+                                           LPVOID, DWORD);
+constexpr DWORD kZbidUiAccess = 2;
+
+bool isPointerWindow(HWND h) {
+    wchar_t cls[64] = {};
+    return GetClassNameW(h, cls, 64) > 0 && wcscmp(cls, kClassName) == 0;
+}
+}  // namespace
+
 void CursorWindow::registerClass() {
-    static bool done = false;
-    if (done) return;
+    if (g_classAtom) return;
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kClassName;
-    RegisterClassExW(&wc);
-    done = true;
+    g_classAtom = RegisterClassExW(&wc);
 }
 
 void CursorWindow::clearImageCache() {
@@ -395,9 +385,33 @@ CursorWindow::CursorWindow() = default;
 CursorWindow::~CursorWindow() { destroy(); }
 
 static HWND createLayered() {
-    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                           kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr),
-                           nullptr);
+    const DWORD ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!g_bandTried || g_inBand) {
+        static auto createInBand = reinterpret_cast<CreateWindowInBandFn>(
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "CreateWindowInBand")));
+        if (createInBand && g_classAtom && hasUiAccess()) {
+            HWND h = createInBand(ex, g_classAtom, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr,
+                                  kZbidUiAccess);
+            if (!g_bandTried) {
+                g_bandTried = true;
+                g_inBand = h != nullptr;
+                logf("pointer windows: %s", h ? "UI Access band" : "normal top-most (CreateWindowInBand refused)");
+            }
+            if (h) return h;
+        }
+        g_bandTried = true;
+    }
+    return CreateWindowExW(ex, kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+}
+
+bool CursorWindow::inUiAccessBand() {
+    if (!g_bandTried && hasUiAccess()) {
+        // No pointer window yet: try once with a throw-away window.
+        registerClass();
+        if (HWND probe = createLayered()) DestroyWindow(probe);
+    }
+    return g_inBand;
 }
 
 bool CursorWindow::create() {
@@ -427,14 +441,15 @@ void CursorWindow::pushSurface(HWND hwnd, Surface& s, POINT topLeft, BYTE alpha)
 void CursorWindow::render(const CursorVisual& v) {
     if (!hwnd_) return;
     float ds = v.dpi / 96.0f;
-    float s = static_cast<float>(v.appearance.size) * (v.appearance.scaleWithDpi ? ds : 1.0f);
+    float s = static_cast<float>(v.appearance.size) * (v.appearance.scaleWithDpi ? ds : 1.0f) *
+              (static_cast<float>(std::max(v.baseSize, 16)) / 32.0f);
     std::lock_guard<std::mutex> lock(g_imageMutex);
-    Glyph glyph = measureGlyph(v, s);
+    Glyph glyph = measureGlyph(v, s, ds);
 
     // Label metrics.
     std::unique_ptr<Gdiplus::Font> font;
     Gdiplus::RectF labelRect;
-    bool label = v.appearance.showLabel && !v.label.empty();
+    bool label = v.showLabel && !v.label.empty();
     if (label) {
         font = makeFont(11.0f * ds);
         Gdiplus::Bitmap tmp(1, 1, PixelFormat32bppPARGB);
@@ -445,7 +460,7 @@ void CursorWindow::render(const CursorVisual& v) {
         float padY = 1.5f * ds;
         float w = measured.Width + 2 * padX;
         float h = measured.Height + 2 * padY;
-        bool below = v.appearance.shape == CursorShape::Arrow || v.appearance.shape == CursorShape::Image;
+        bool below = arrowLike(glyph);
         float x = glyph.bounds.X + glyph.bounds.Width + 2.0f * ds;
         float y = below ? glyph.bounds.Y + glyph.bounds.Height - h * 0.6f : -h / 2;
         labelRect = {x, y, w, h};
@@ -531,6 +546,7 @@ void CursorWindow::moveTo(int x, int y) {
     if (!hwnd_ || !hasContent_) return;
     SetWindowPos(hwnd_, nullptr, x - hot_.x, y - hot_.y, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    ensureTop();
 }
 
 void CursorWindow::setVisible(bool visible) {
@@ -544,10 +560,26 @@ void CursorWindow::setVisible(bool visible) {
 
 void CursorWindow::bringToTop() {
     if (!hwnd_ || !visible_) return;
-    for (HWND t : trails_) {
-        SetWindowPos(t, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
+    for (HWND t : trails_) SetWindowPos(t, HWND_TOPMOST, 0, 0, 0, 0, flags);
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, flags);
+    lastTopCheck_ = nowMs();
+}
+
+void CursorWindow::ensureTop(bool force) {
+    if (!hwnd_ || !visible_) return;
+    uint64_t now = nowMs();
+    if (!force && now - lastTopCheck_ < 100) return;
+    lastTopCheck_ = now;
+    // Is any visible window that is not one of our pointers above this one?
+    HWND above = GetWindow(hwnd_, GW_HWNDPREV);
+    for (int i = 0; above && i < 256; ++i) {
+        if (IsWindowVisible(above) && !isPointerWindow(above)) {
+            bringToTop();
+            return;
+        }
+        above = GetWindow(above, GW_HWNDPREV);
     }
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 void CursorWindow::setTrailCount(int count) {

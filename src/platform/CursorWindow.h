@@ -22,6 +22,9 @@ struct CursorVisual {
     AppearanceSettings appearance;
     HighlightSettings highlight;
     std::wstring label;
+    bool showLabel = false;               // draw `label` next to the pointer
+    CursorRole role = CursorRole::Normal; // state (text, link, resize, drag ...)
+    int baseSize = 32;                    // Windows pointer size at 96 DPI
     UINT dpi = 96;
     bool clickLocked = false;
     HighlightAnim anim = HighlightAnim::None;
@@ -45,6 +48,13 @@ public:
     void setVisible(bool visible);
     bool visible() const { return visible_; }
     void bringToTop();
+    // Puts the pointer back on top when another top-most window (the taskbar, a
+    // menu ...) got above it. Cheap; rate limited unless `force`.
+    void ensureTop(bool force = false);
+    HWND hwnd() const { return hwnd_; }
+    // True when the windows were created in the UI Access z-band (above the taskbar,
+    // Start, the lock screen ...).
+    static bool inUiAccessBand();
 
     // Pointer trails: ghost images at the given (older -> newer) hotspot positions.
     void setTrailCount(int count);
@@ -78,6 +88,7 @@ private:
     int y_ = 0;
     bool visible_ = false;
     bool hasContent_ = false;
+    uint64_t lastTopCheck_ = 0;
     std::vector<HWND> trails_;
 };
 

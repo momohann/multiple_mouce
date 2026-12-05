@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.2.0 LANGUAGES CXX)
+project(MultiMouse VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,6 +50,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/platform/InputHook.cpp
         src/platform/RawDevices.cpp
         src/platform/HidDigitizer.cpp
+        src/platform/CursorImages.cpp
         src/platform/Injector.cpp
         src/platform/CursorWindow.cpp
         src/platform/Autostart.cpp
@@ -67,7 +68,7 @@ if(WIN32 AND MM_BUILD_APP)
     )
     target_link_libraries(MultiMouse PRIVATE
         mm_core user32 gdi32 gdiplus hid setupapi comctl32 comdlg32 shell32 shlwapi
-        wtsapi32 advapi32 ole32 oleaut32 dwmapi uxtheme shcore cfgmgr32)
+        wtsapi32 userenv advapi32 ole32 oleaut32 dwmapi uxtheme shcore cfgmgr32)
     target_compile_definitions(MultiMouse PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006

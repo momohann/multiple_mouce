@@ -1,6 +1,7 @@
 #include "platform/InputHook.h"
 
 #include <atomic>
+#include <climits>
 #include <thread>
 
 #include "platform/Log.h"
@@ -16,12 +17,27 @@ std::atomic<bool> g_tripped{false};
 std::atomic<bool> g_blockTouchPromotion{false};
 std::atomic<uint64_t> g_blockedCount{0};
 std::atomic<DWORD> g_threadId{0};
+std::atomic<HWND> g_notify{nullptr};
+LONG g_lastPenX = LONG_MIN;
+LONG g_lastPenY = LONG_MIN;
 std::thread g_thread;
 HHOOK g_hook = nullptr;
 
 bool engineAlive() { return nowMs() - g_lastHeartbeat.load(std::memory_order_relaxed) < kWatchdogMs; }
 
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lp);
+        if (isPenPromoted(m->dwExtraInfo) && !g_blockTouchPromotion.load(std::memory_order_relaxed)) {
+            HWND n = g_notify.load(std::memory_order_relaxed);
+            if (n && (m->pt.x != g_lastPenX || m->pt.y != g_lastPenY || wp != WM_MOUSEMOVE)) {
+                g_lastPenX = m->pt.x;
+                g_lastPenY = m->pt.y;
+                PostMessageW(n, WM_MM_NATIVE_PEN, static_cast<WPARAM>(static_cast<LONG_PTR>(m->pt.x)),
+                             static_cast<LPARAM>(m->pt.y));
+            }
+        }
+    }
     if (code == HC_ACTION && g_blocking.load(std::memory_order_relaxed)) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lp);
         bool pass = false;
@@ -87,6 +103,8 @@ void stop() {
     PostThreadMessageW(g_threadId.load(), WM_QUIT, 0, 0);
     g_thread.join();
 }
+
+void setNotifyWindow(HWND hwnd) { g_notify = hwnd; }
 
 void setBlocking(bool b) {
     if (b) heartbeat();

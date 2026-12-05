@@ -186,6 +186,35 @@ TEST(slot_keys) {
     CHECK(!splitSlotKey("a@b", dev, slot));
 }
 
+TEST(physical_groups) {
+    // USB composite pen display: collections of two interfaces share the container.
+    std::vector<std::string> pen = {"HID\\VID_28BD&PID_094A&MI_01&COL02\\8&1&0&0001",
+                                    "USB\\VID_28BD&PID_094A&MI_01\\7&2&0&0001", "USB\\VID_28BD&PID_094A\\SN1",
+                                    "USB\\ROOT_HUB30\\4&3&0&0"};
+    std::vector<std::string> mouse = {"HID\\VID_28BD&PID_094A&MI_00\\8&4&0&0000",
+                                      "USB\\VID_28BD&PID_094A&MI_00\\7&2&0&0000", "USB\\VID_28BD&PID_094A\\SN1"};
+    PhysicalGroup a = physicalGroup("{5A0B3C1D-0000-1111-2222-333344445555}", pen);
+    PhysicalGroup b = physicalGroup("5a0b3c1d-0000-1111-2222-333344445555", mouse);
+    CHECK(!a.key.empty() && a.key == b.key);
+    CHECK(a.node == 2 && b.node == 2);
+    // Without a usable container the composite parent still groups them.
+    PhysicalGroup c = physicalGroup("{00000000-0000-0000-FFFF-FFFFFFFFFFFF}", pen);
+    PhysicalGroup d = physicalGroup("", mouse);
+    CHECK(c.key == d.key);
+    CHECK(c.key == "node#usb\\vid_28bd&pid_094a\\sn1");
+    // Internal devices (local machine container) stay apart.
+    PhysicalGroup tp = physicalGroup("{00000000-0000-0000-ffff-ffffffffffff}",
+                                     {"HID\\VEN_ELAN&DEV_0001&COL01\\5&1", "ACPI\\ELAN0001\\4&1"});
+    PhysicalGroup ts = physicalGroup("{00000000-0000-0000-ffff-ffffffffffff}",
+                                     {"HID\\VEN_WACF&DEV_2200&COL01\\5&2", "ACPI\\WACF2200\\4&2"});
+    CHECK(tp.key != ts.key);
+    // Bluetooth LE: services belong to the device node.
+    PhysicalGroup le = physicalGroup("", {"HID\\{00001812-0000}_DEV_VID&02046D_PID&B023&COL01\\9&1",
+                                          "BTHLEDEVICE\\{00001812-0000}_DEV_VID&02046D\\8&1", "BTHLE\\DEV_AABBCC\\7&1"});
+    CHECK(le.key == "node#bthle\\dev_aabbcc\\7&1");
+    CHECK(physicalGroup("", {}).key.empty());
+}
+
 // ------------------------------------------------------------------ settings
 
 TEST(settings_roundtrip) {
@@ -197,8 +226,9 @@ TEST(settings_roundtrip) {
     p.movement.mode = MovementMode::Custom;
     p.movement.sensitivity = 1.75;
     p.display.monitors = {"\\\\?\\DISPLAY#DEL1234#1"};
-    p.appearance.shape = CursorShape::Image;
-    p.appearance.imagePath = "C:\\cursors\\a.png";
+    p.appearance.shape = CursorShape::Dot;
+    p.appearance.images[static_cast<int>(CursorRole::Text)] = {"C:\\cursors\\beam.png", 4, 9};
+    p.appearance.images[static_cast<int>(CursorRole::Drag)] = {"C:\\cursors\\drag.cur", 0, 0};
     p.highlight.always = true;
     p.windows.swapButtons = true;
     p.windows.wheelScrollLines = -1;
@@ -217,8 +247,10 @@ TEST(settings_roundtrip) {
     CHECK(q.movement.mode == MovementMode::Custom);
     CHECK_NEAR(q.movement.sensitivity, 1.75, 1e-12);
     CHECK(q.display.monitors == p.display.monitors);
-    CHECK(q.appearance.shape == CursorShape::Image);
-    CHECK(q.appearance.imagePath == p.appearance.imagePath);
+    CHECK(q.appearance.shape == CursorShape::Dot);
+    for (int i = 0; i < kCursorRoleCount; ++i) CHECK(q.appearance.images[i] == p.appearance.images[i]);
+    CHECK(q.appearance.images[static_cast<int>(CursorRole::Text)].hotspotY == 9);
+    CHECK(q.appearance.images[static_cast<int>(CursorRole::Normal)].empty());
     CHECK(q.appearance.fill == p.appearance.fill);
     CHECK(q.highlight.always);
     CHECK(q.windows.swapButtons && *q.windows.swapButtons);
@@ -226,6 +258,52 @@ TEST(settings_roundtrip) {
     CHECK(!q.windows.doubleClickTime);
     // Same output again (stable serialization).
     CHECK(json::serialize(toJson(d)) == text);
+}
+
+TEST(settings_defaults_like_windows) {
+    // Only the colour differs from Windows: Windows pointer shapes, no name, no ripple.
+    PointerSettings p = makeDefaultPointer(0, DeviceKind::Mouse, "m");
+    CHECK(p.appearance.shape == CursorShape::Windows);
+    CHECK(!p.appearance.showLabel);
+    CHECK(!p.highlight.onClick);
+    CHECK(!p.highlight.always);
+    CHECK(!p.highlight.onMoveAfterIdle);
+    CHECK(p.movement.mode == MovementMode::Windows);
+    CHECK(!p.windows.trails && !p.windows.pointerSpeed && !p.windows.swapButtons);
+    AppConfig c;
+    CHECK(!c.global.alwaysShowNames);
+    CHECK(c.version == kConfigVersion);
+    for (int i = 0; i < kCursorRoleCount; ++i) {
+        CursorRole back;
+        CHECK(cursorRoleFromString(toString(static_cast<CursorRole>(i)), back));
+        CHECK(static_cast<int>(back) == i);
+    }
+    CHECK(std::string(registryName(CursorRole::Text)) == "IBeam");
+    CHECK(std::string(registryName(CursorRole::Drag)).empty());
+}
+
+TEST(settings_migrate_v1) {
+    auto r = json::parse(R"({"version":1,"pointers":{
+        "a":{"appearance":{"shape":"arrow","showLabel":true},"highlight":{"onClick":true}},
+        "b":{"appearance":{"shape":"image","imagePath":"C:\\x.png","imageHotspotX":3,"imageHotspotY":5}},
+        "c":{"appearance":{"shape":"circle"}}}})");
+    CHECK(r.ok);
+    AppConfig c = configFromJson(r.value);
+    CHECK(c.version == kConfigVersion);
+    CHECK(c.pointers["a"].appearance.shape == CursorShape::Windows);
+    CHECK(!c.pointers["a"].appearance.showLabel);
+    CHECK(!c.pointers["a"].highlight.onClick);
+    const CursorImage& img = c.pointers["b"].appearance.images[static_cast<int>(CursorRole::Normal)];
+    CHECK(c.pointers["b"].appearance.shape == CursorShape::Windows);
+    CHECK(img.path == "C:\\x.png" && img.hotspotX == 3 && img.hotspotY == 5);
+    CHECK(c.pointers["c"].appearance.shape == CursorShape::Circle);
+    // A current file keeps explicit choices.
+    auto r2 = json::parse(R"({"version":2,"pointers":{"a":{"appearance":{"shape":"arrow","showLabel":true},
+        "highlight":{"onClick":true}}}})");
+    AppConfig c2 = configFromJson(r2.value);
+    CHECK(c2.pointers["a"].appearance.shape == CursorShape::Arrow);
+    CHECK(c2.pointers["a"].appearance.showLabel);
+    CHECK(c2.pointers["a"].highlight.onClick);
 }
 
 TEST(settings_tolerant) {

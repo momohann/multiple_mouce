@@ -22,6 +22,7 @@ const DWORD kCursorIds[] = {
     32514,  // OCR_WAIT
     32515,  // OCR_CROSS
     32516,  // OCR_UP
+    32631,  // IDC_PEN (handwriting)
     32642,  // OCR_SIZENWSE
     32643,  // OCR_SIZENESW
     32644,  // OCR_SIZEWE

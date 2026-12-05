@@ -557,65 +557,167 @@ void MainWindow::buildDisplayPage(HWND p) {
           540, 36);
 }
 
+namespace {
+// Names as in Windows' mouse pointer settings (Mouse properties > Pointers).
+const wchar_t* roleLabel(CursorRole r) {
+    switch (r) {
+        case CursorRole::Normal: return L"通常の選択";
+        case CursorRole::Help: return L"ヘルプの選択";
+        case CursorRole::Working: return L"バックグラウンドで作業中";
+        case CursorRole::Busy: return L"待ち状態";
+        case CursorRole::Precision: return L"領域選択";
+        case CursorRole::Text: return L"テキスト選択";
+        case CursorRole::Handwriting: return L"手書き";
+        case CursorRole::Unavailable: return L"利用不可";
+        case CursorRole::SizeNS: return L"上下に拡大/縮小";
+        case CursorRole::SizeWE: return L"左右に拡大/縮小";
+        case CursorRole::SizeNWSE: return L"斜めに拡大/縮小 1";
+        case CursorRole::SizeNESW: return L"斜めに拡大/縮小 2";
+        case CursorRole::Move: return L"移動";
+        case CursorRole::Alternate: return L"代替選択";
+        case CursorRole::Link: return L"リンクの選択";
+        case CursorRole::Location: return L"場所の選択";
+        case CursorRole::Person: return L"人の選択";
+        case CursorRole::Drag: return L"ドラッグ中";
+        default: return L"";
+    }
+}
+
+std::wstring fileName(const std::string& path) {
+    std::wstring w = widen(path);
+    size_t slash = w.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? w : w.substr(slash + 1);
+}
+}  // namespace
+
+void MainWindow::fillRoleList() {
+    if (!roleList_) return;
+    for (int i = 0; i < kCursorRoleCount; ++i) {
+        const CursorImage& img = current_.appearance.images[i];
+        std::wstring file = img.empty() ? std::wstring(i == static_cast<int>(CursorRole::Drag) ? L"（通常の選択と同じ）"
+                                                                                              : L"（標準）")
+                                        : fileName(img.path);
+        ListView_SetItemText(roleList_, i, 1, file.data());
+    }
+}
+
+void MainWindow::loadRoleHotspot() {
+    if (selectedRole_ < 0 || selectedRole_ >= kCursorRoleCount) return;
+    bool old = loading_;
+    loading_ = true;
+    const CursorImage& img = current_.appearance.images[selectedRole_];
+    setText(roleHotX_, std::to_wstring(img.hotspotX));
+    setText(roleHotY_, std::to_wstring(img.hotspotY));
+    loading_ = old;
+}
+
 void MainWindow::buildAppearancePage(HWND p) {
     auto& B = pointerBindings_;
     label(p, L"形状", 12, 12, 120);
-    bindCombo(B, combo(p, 140, 12, 200, {L"矢印", L"円", L"十字", L"点", L"画像ファイル"}),
+    bindCombo(B, combo(p, 140, 12, 220, {L"Windows のポインター", L"矢印", L"円", L"十字", L"点"}),
               [](auto& s) -> auto& { return s.appearance.shape; },
-              std::vector<CursorShape>{CursorShape::Arrow, CursorShape::Circle, CursorShape::Crosshair, CursorShape::Dot,
-                                       CursorShape::Image});
+              std::vector<CursorShape>{CursorShape::Windows, CursorShape::Arrow, CursorShape::Circle,
+                                       CursorShape::Crosshair, CursorShape::Dot});
 
-    label(p, L"塗りの色", 12, 48, 120);
-    swatch(p, 140, 48, [this] { return current_.appearance.fill; });
-    HWND fillBtn = button(p, L"変更...", 188, 47, 80);
+    label(p, L"塗りの色", 12, 46, 120);
+    swatch(p, 140, 46, [this] { return current_.appearance.fill; });
+    HWND fillBtn = button(p, L"変更...", 188, 45, 80);
     actions_[fillBtn] = [this] {
         chooseColor(current_.appearance.fill);
         commitPointer();
         refreshControls();
     };
-    label(p, L"縁取りの色", 290, 48, 90);
-    swatch(p, 380, 48, [this] { return current_.appearance.outline; });
-    HWND outBtn = button(p, L"変更...", 428, 47, 80);
+    label(p, L"縁取りの色", 290, 46, 90);
+    swatch(p, 380, 46, [this] { return current_.appearance.outline; });
+    HWND outBtn = button(p, L"変更...", 428, 45, 80);
     actions_[outBtn] = [this] {
         chooseColor(current_.appearance.outline);
         commitPointer();
         refreshControls();
     };
 
-    label(p, L"サイズ", 12, 86, 120);
-    HWND size = slider(p, 140, 86, 320, 25, 400);
-    bindSlider(B, size, label(p, L"", 468, 86, 90), [](auto& s) -> auto& { return s.appearance.size; }, 100.0,
+    label(p, L"サイズ", 12, 80, 120);
+    HWND size = slider(p, 140, 80, 320, 25, 400);
+    bindSlider(B, size, label(p, L"", 468, 80, 90), [](auto& s) -> auto& { return s.appearance.size; }, 100.0,
                [](double v) { return fmt(L"%.0f %%", v * 100); });
-    label(p, L"不透明度", 12, 120, 120);
-    HWND op = slider(p, 140, 120, 320, 10, 100);
-    bindSlider(B, op, label(p, L"", 468, 120, 90), [](auto& s) -> auto& { return s.appearance.opacity; }, 100.0,
+    label(p, L"不透明度", 12, 112, 120);
+    HWND op = slider(p, 140, 112, 320, 10, 100);
+    bindSlider(B, op, label(p, L"", 468, 112, 90), [](auto& s) -> auto& { return s.appearance.opacity; }, 100.0,
                [](double v) { return fmt(L"%.0f %%", v * 100); });
 
-    bindCheck(B, check(p, L"ポインタの横に名前を表示する", 12, 156, 300), [](auto& s) -> auto& { return s.appearance.showLabel; });
-    bindCheck(B, check(p, L"高DPIのディスプレイでは大きく表示する", 12, 182, 300),
+    bindCheck(B, check(p, L"このポインタの名前を常に表示する（ふだんは「識別」で表示）", 12, 144, 540),
+              [](auto& s) -> auto& { return s.appearance.showLabel; });
+    bindCheck(B, check(p, L"高DPIのディスプレイでは大きく表示する", 12, 168, 300),
               [](auto& s) -> auto& { return s.appearance.scaleWithDpi; });
 
-    HWND hdr = label(p, L"独自の画像", 12, 220, 200);
+    HWND hdr = label(p, L"状態ごとの画像", 12, 200, 200);
     layout_.setBold(hdr);
-    label(p, L"ファイル", 12, 246, 120);
-    bindText(B, edit(p, 140, 246, 250), [](auto& s) -> auto& { return s.appearance.imagePath; });
-    HWND browse = button(p, L"参照...", 396, 245, 76);
-    actions_[browse] = [this] { browseImage(); };
-    HWND clear = button(p, L"クリア", 478, 245, 70);
+    roleList_ = layout_.add(p, WC_LISTVIEWW, L"",
+                            WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                            WS_EX_CLIENTEDGE, 12, 224, 540, 196, nextId_++);
+    ListView_SetExtendedListViewStyle(roleList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    {
+        LVCOLUMNW c{};
+        c.mask = LVCF_TEXT | LVCF_WIDTH;
+        c.pszText = const_cast<wchar_t*>(L"状態");
+        c.cx = layout_.px(190);
+        ListView_InsertColumn(roleList_, 0, &c);
+        c.pszText = const_cast<wchar_t*>(L"画像");
+        c.cx = layout_.px(320);
+        ListView_InsertColumn(roleList_, 1, &c);
+        for (int i = 0; i < kCursorRoleCount; ++i) {
+            LVITEMW it{};
+            it.mask = LVIF_TEXT | LVIF_PARAM;
+            it.iItem = i;
+            it.pszText = const_cast<wchar_t*>(roleLabel(static_cast<CursorRole>(i)));
+            it.lParam = i;
+            ListView_InsertItem(roleList_, &it);
+        }
+        ListView_SetItemState(roleList_, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    B.items.push_back({roleList_, [this](const PointerSettings&) {
+                           fillRoleList();
+                           loadRoleHotspot();
+                       },
+                       nullptr, nullptr});
+
+    HWND browse = button(p, L"画像を選択...", 12, 428, 110);
+    actions_[browse] = [this] { browseRoleImage(); };
+    HWND clear = button(p, L"標準に戻す", 128, 428, 96);
     actions_[clear] = [this] {
-        current_.appearance.imagePath.clear();
-        if (current_.appearance.shape == CursorShape::Image) current_.appearance.shape = CursorShape::Arrow;
+        if (selectedRole_ < 0 || selectedRole_ >= kCursorRoleCount) return;
+        current_.appearance.images[selectedRole_] = CursorImage{};
         commitPointer();
         loadCurrent();
     };
-    label(p, L"ホットスポット X", 12, 280, 120);
-    bindInt(B, edit(p, 140, 280, 60, 24, ES_NUMBER), [](auto& s) -> auto& { return s.appearance.imageHotspotX; });
-    label(p, L"Y", 212, 280, 20);
-    bindInt(B, edit(p, 232, 280, 60, 24, ES_NUMBER), [](auto& s) -> auto& { return s.appearance.imageHotspotY; });
-    label(p, L"対応形式: .cur / .ani(1コマ目) / .ico / .png / .bmp / .gif\n.cur/.ani はファイル内のホットスポットを使います。"
-             L"PNG等はクリック位置(ホットスポット)を画像の左上からのピクセルで指定します。",
-          12, 314, 540, 54);
-    label(p, L"※ 変更はすぐに画面上のポインタへ反映されます。", 12, 380, 540);
+    HWND clearAll = button(p, L"すべて標準に戻す", 230, 428, 130);
+    actions_[clearAll] = [this] {
+        for (auto& img : current_.appearance.images) img = CursorImage{};
+        commitPointer();
+        loadCurrent();
+    };
+    label(p, L"ホットスポット X", 370, 430, 100);
+    roleHotX_ = edit(p, 470, 428, 36, 24, ES_NUMBER);
+    label(p, L"Y", 510, 430, 12);
+    roleHotY_ = edit(p, 522, 428, 30, 24, ES_NUMBER);
+    B.items.push_back({roleHotX_, nullptr,
+                       [this](PointerSettings& s) {
+                           if (selectedRole_ >= 0 && selectedRole_ < kCursorRoleCount) {
+                               s.appearance.images[selectedRole_].hotspotX = _wtoi(getText(roleHotX_).c_str());
+                           }
+                       },
+                       nullptr});
+    B.items.push_back({roleHotY_, nullptr,
+                       [this](PointerSettings& s) {
+                           if (selectedRole_ >= 0 && selectedRole_ < kCursorRoleCount) {
+                               s.appearance.images[selectedRole_].hotspotY = _wtoi(getText(roleHotY_).c_str());
+                           }
+                       },
+                       nullptr});
+    label(p, L"画像を選んでいない状態は、上の「形状」で表示します（「Windows のポインター」なら Windows の標準の画像を"
+             L"このポインタの色で表示）。対応形式: .cur / .ani(1コマ目) / .ico / .png / .bmp / .gif。.cur/.ani はファイル内の"
+             L"ホットスポットを使い、PNG 等はクリック位置を画像の左上からのピクセルで指定します。",
+          12, 460, 540, 72);
 }
 
 void MainWindow::buildHighlightPage(HWND p) {
@@ -758,6 +860,8 @@ void MainWindow::buildGlobalPage(HWND p) {
     };
     chk(L"マルチポインタを有効にする", [](auto& g) -> auto& { return g.enabled; });
     chk(L"Windowsの実カーソルを隠す（推奨）", [](auto& g) -> auto& { return g.hideSystemCursor; });
+    chk(L"すべてのポインタの名前を常に表示する（オフ: 「識別」ボタン・キーで数秒表示）",
+        [](auto& g) -> auto& { return g.alwaysShowNames; });
 
     label(p, L"同時操作", 16, y, 140);
     bindCombo(G,
@@ -771,9 +875,8 @@ void MainWindow::buildGlobalPage(HWND p) {
     bindSlider(G, hover, label(p, L"", 486, y, 90), [](auto& g) -> auto& { return g.hoverStickyMs; }, 0.1,
                [](double v) { return fmt(L"%.0f ms", v); });
     y += 28;
-    label(p, L"複数のポインタを同時に動かしたとき、直前に動かしたポインタがこの時間だけマウスオーバー(ホバー)を持ち続けます。",
-          36, y, 540, 36);
-    y += 40;
+    label(p, L"同時に動かしたとき、直前に動かしたポインタがこの時間だけホバーを保持します。", 36, y, 540);
+    y += 22;
     chk(L"別のポインタ同士の素早いクリックをダブルクリックにしない",
         [](auto& g) -> auto& { return g.crossPointerDoubleClickGuard; });
     chk(L"デバイスのない入力（タッチパッド・リモート操作・他ソフト）を専用ポインタにする",
@@ -793,17 +896,20 @@ void MainWindow::buildGlobalPage(HWND p) {
     y += 28;
     chk(L"起動時は設定画面を開かずにトレイに常駐する", [](auto& g) -> auto& { return g.startMinimized; });
 
-    y += 6;
-    label(p, L"有効/無効の切替キー", 16, y, 140);
-    bindText(G, edit(p, 160, y, 200), [](auto& g) -> auto& { return g.toggleHotkey; });
-    label(p, L"(緊急時もこのキーで通常のマウスに戻せます)", 370, y, 210);
+    y += 4;
+    // Hotkeys, two per row.
+    auto hotkey = [&](const wchar_t* text, int x, auto get) {
+        label(p, text, x, y, 132);
+        bindText(G, edit(p, x + 132, y, 150), get);
+    };
+    hotkey(L"有効/無効の切替", 16, [](auto& g) -> auto& { return g.toggleHotkey; });
+    hotkey(L"全ポインタをハイライト", 300, [](auto& g) -> auto& { return g.highlightHotkey; });
+    y += 30;
+    hotkey(L"名前を表示 (識別)", 16, [](auto& g) -> auto& { return g.identifyHotkey; });
+    hotkey(L"メニューを開く", 300, [](auto& g) -> auto& { return g.menuHotkey; });
     y += 32;
-    label(p, L"全ポインタをハイライト", 16, y, 140);
-    bindText(G, edit(p, 160, y, 200), [](auto& g) -> auto& { return g.highlightHotkey; });
-    label(p, L"例: Ctrl+Alt+Shift+F11", 370, y, 210);
-    y += 34;
 
-    HWND shdr = label(p, L"ロック画面・サインイン画面", 16, y, 300);
+    HWND shdr = label(p, L"補助サービス（ロック画面・管理者のウィンドウ・タスクバー）", 16, y, 560);
     layout_.setBold(shdr);
     y += 24;
     secureStatus_ = label(p, L"", 16, y, 300);
@@ -812,14 +918,15 @@ void MainWindow::buildGlobalPage(HWND p) {
     secureOff_ = button(p, L"オフにする", 478, y - 3, 98);
     actions_[secureOff_] = [this] { runSecureCommand(false); };
     y += 28;
-    label(p, L"サインイン前の画面・ロック画面・UACの画面にも、ここでの設定でポインタを表示します（管理者の確認が"
-             L"必要です）。設定を変えたら「設定を反映」を押してください。",
+    label(p, L"ロック画面・サインイン画面・UAC、タスクマネージャーなど管理者のウィンドウ、タスクバーの上でもポインタを"
+             L"表示・操作できるようにします（管理者の確認が必要）。設定を変えたら「設定を反映」を押してください。",
           16, y, 560, 36);
     y += 40;
 
-    std::wstring adminText = std::wstring(L"管理者権限: ") +
-                             (isProcessElevated() ? L"あり（管理者のウィンドウも操作できます）"
-                                                  : L"なし（管理者として実行中のウィンドウはクリックできません）");
+    std::wstring adminText = std::wstring(L"権限: ") +
+                             (isProcessElevated() ? L"管理者（管理者のウィンドウも操作できます）"
+                              : hasUiAccess()     ? L"UI Access（管理者のウィンドウも操作できます）"
+                                                  : L"標準（管理者のウィンドウの上では通常のマウスに戻ります）");
     label(p, adminText.c_str(), 16, y, 420);
     HWND elevate = button(p, L"管理者として再起動", 440, y - 3, 136);
     EnableWindow(elevate, !isProcessElevated());

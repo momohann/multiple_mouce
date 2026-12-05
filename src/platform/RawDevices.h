@@ -15,7 +15,9 @@ struct RawDeviceInfo {
     std::string path;          // device interface path (UTF-8)
     DeviceIdentity identity;   // identity.key is the settings key
     DeviceKind kind = DeviceKind::Unknown;
-    std::string product;       // human readable name
+    std::string product;       // human readable name (of this collection)
+    std::string group;         // physical device (see core/DeviceId physicalGroup); never empty
+    std::string groupName;     // name of the physical device
     bool keyboard = false;
     USHORT usagePage = 0;
     USHORT usage = 0;

@@ -17,7 +17,10 @@ constexpr USAGE kPageGeneric = 0x01;
 constexpr USAGE kPageDigitizer = 0x0D;
 constexpr USAGE kUsageX = 0x30;
 constexpr USAGE kUsageY = 0x31;
+constexpr USAGE kUsageStylus = 0x20;
+constexpr USAGE kUsageFinger = 0x22;
 constexpr USAGE kUsageInRange = 0x32;
+constexpr USAGE kUsageInvert = 0x3C;
 constexpr USAGE kUsageTip = 0x42;
 constexpr USAGE kUsageBarrel = 0x44;
 constexpr USAGE kUsageEraser = 0x45;
@@ -84,10 +87,25 @@ bool HidDigitizerParser::init(HANDLE device) {
         bcaps.resize(nb);
         for (const auto& b : bcaps) {
             if (b.UsagePage != kPageDigitizer) continue;
+            if (rangeContains(b, kUsageBarrel) || rangeContains(b, kUsageEraser) || rangeContains(b, kUsageInvert)) {
+                penButtons_ = true;
+            }
             for (auto& c : collections_) {
                 if (c.link != b.LinkCollection) continue;
                 if (rangeContains(b, kUsageTip)) c.hasTip = true;
                 if (rangeContains(b, kUsageInRange)) c.hasInRange = true;
+            }
+        }
+    }
+
+    ULONG nodes = caps.NumberLinkCollectionNodes;
+    if (nodes > 0) {
+        std::vector<HIDP_LINK_COLLECTION_NODE> list(nodes);
+        if (HidP_GetLinkCollectionNodes(list.data(), &nodes, pp) == HIDP_STATUS_SUCCESS) {
+            for (ULONG i = 0; i < nodes; ++i) {
+                if (list[i].LinkUsagePage != kPageDigitizer) continue;
+                if (list[i].LinkUsage == kUsageStylus) stylus_ = true;
+                if (list[i].LinkUsage == kUsageFinger) finger_ = true;
             }
         }
     }
@@ -98,7 +116,8 @@ bool HidDigitizerParser::init(HANDLE device) {
                                                  c.y.max <= c.y.min;
                                       }),
                        collections_.end());
-    logf("digitizer: %zu contact collection(s), contactCount=%d", collections_.size(), hasContactCount_);
+    logf("digitizer: %zu contact collection(s), contactCount=%d, stylus=%d finger=%d penButtons=%d",
+         collections_.size(), hasContactCount_, stylus_, finger_, penButtons_);
     return valid();
 }
 

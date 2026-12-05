@@ -130,6 +130,36 @@ bool splitSlotKey(const std::string& key, std::string& deviceKey, int& slot) {
     return true;
 }
 
+namespace {
+std::string enumeratorOf(const std::string& instanceId) {
+    return toLowerAscii(instanceId.substr(0, instanceId.find('\\')));
+}
+}  // namespace
+
+PhysicalGroup physicalGroup(const std::string& containerId, const std::vector<std::string>& chain) {
+    PhysicalGroup g;
+    // Node naming the physical device: skip the HID collection, a USB interface
+    // ("&MI_xx") goes to its composite parent, Bluetooth LE services to the device.
+    if (!chain.empty()) {
+        size_t i = 0;
+        while (i + 1 < chain.size() && enumeratorOf(chain[i]) == "hid") ++i;
+        if (toLowerAscii(chain[i]).find("&mi_") != std::string::npos && i + 1 < chain.size()) ++i;
+        while (enumeratorOf(chain[i]) == "bthledevice" && i + 1 < chain.size()) ++i;
+        g.node = static_cast<int>(i);
+    }
+    std::string c = toLowerAscii(containerId);
+    if (!c.empty() && c.front() == '{') c.erase(0, 1);
+    if (!c.empty() && c.back() == '}') c.pop_back();
+    bool meaningful = c.size() == 36 && c != "00000000-0000-0000-ffff-ffffffffffff" &&
+                      c != "00000000-0000-0000-0000-000000000000";
+    if (meaningful) {
+        g.key = "container#" + c;
+    } else if (g.node >= 0) {
+        g.key = "node#" + toLowerAscii(chain[static_cast<size_t>(g.node)]);
+    }
+    return g;
+}
+
 std::string formatVidPid(const DeviceIdentity& id) {
     if (!id.hasVidPid()) return {};
     char buf[32];

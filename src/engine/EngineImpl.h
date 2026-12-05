@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -29,6 +30,7 @@ inline uint32_t buttonBit(MouseButton b) { return 1u << static_cast<int>(b); }
 
 struct DeviceRuntime {
     RawDeviceInfo info;
+    std::string group;      // physical device: its collections share one pointer
     std::string configKey;  // mice: settings key; digitizers: base of the slot keys
     bool absolute = false;  // mouse class device seen reporting absolute coordinates
     std::unique_ptr<HidDigitizerParser> digitizer;
@@ -44,7 +46,8 @@ struct DeviceRuntime {
 struct Pointer {
     uint32_t id = 0;
     std::string key;           // settings key
-    HANDLE device = nullptr;   // owning device (nullptr: synthetic)
+    std::string group;         // physical device (DeviceRuntime::group)
+    HANDLE device = nullptr;   // a device of that group (nullptr: synthetic / native pen)
     int slot = -1;             // digitizer contact slot, -1 for mice
     DeviceKind kind = DeviceKind::Mouse;
     bool digitizer = false;    // visual only: Windows handles pen/touch natively
@@ -60,6 +63,14 @@ struct Pointer {
     bool digitizerTip = false;  // digitizers: touching the surface
     bool hiddenByTyping = false;
     uint64_t lastMoveTick = 0;
+    uint64_t lastHidTick = 0;   // digitizers: last position from the device's own reports
+    uint64_t nativeTick = 0;    // pens: last position taken from the real cursor (Windows Ink)
+
+    // State shown by the pointer (text, link, resize ...), see sampleCursorShape.
+    CursorRole role = CursorRole::Normal;
+    HWND roleWnd = nullptr;     // window the role was seen over
+    PointD pressPos;            // where the primary button went down
+    bool dragging = false;      // primary button held and moved beyond the drag distance
 
     // Buttons (bit per MouseButton).
     uint32_t logicalDown = 0;   // logical buttons pressed through the real mouse
@@ -113,8 +124,11 @@ public:
 
     // ---- devices / config (Engine.cpp)
     void enumerateDevices();
+    std::unique_ptr<DeviceRuntime> makeDevice(RawDeviceInfo info);
     DeviceRuntime* deviceFor(HANDLE h);
     DeviceRuntime* syntheticDevice();
+    DeviceRuntime* nativePenDevice();
+    std::string groupConfigKey(const DeviceRuntime& d) const;
     void addDevice(HANDLE h);
     void removeDevice(HANDLE h);
     void resolveConfigKey(DeviceRuntime& d);
@@ -132,6 +146,14 @@ public:
     void processCommands();
     bool useGuard() const { return !opts_.secureDesktop; }
     bool imageAllowed(const std::string& path) const;
+    bool lockScreenCovers();
+    void raiseAll(bool force);
+
+    // ---- administrator windows without UI Access (Engine.cpp)
+    bool higherIntegrity(HWND w);
+    void checkElevated();
+    void startYield(const char* why);
+    void endYield();
 
     // ---- pointers (Pointers.cpp)
     Pointer* pointerForDevice(DeviceRuntime& d, int slot, bool create);
@@ -145,6 +167,7 @@ public:
     void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
     void onDigitizer(DeviceRuntime& d, const RAWHID& hid);
     void onKeyboard(const RAWKEYBOARD& k);
+    void onNativePen(int x, int y);
     void expireContacts();
 
     void setPosition(Pointer& p, PointD np);
@@ -156,6 +179,7 @@ public:
     void arbitrateMove(Pointer& p);
     void releaseAll();
     MouseButton toPhysicalInjected(MouseButton logical) const;
+    bool relayBlocked(const Pointer& p, HWND target);
 
     void startAnim(Pointer& p, HighlightAnim a, uint64_t durationMs);
     void renderPointer(Pointer& p);
@@ -165,8 +189,14 @@ public:
     void ensureAnimTimer();
     bool shouldShow(const Pointer& p) const;
     void triggerLocate();
+    CursorRole effectiveRole(const Pointer& p) const;
+    void setRole(Pointer& p, CursorRole r, HWND over);
+    void sampleCursorShape();
+    void expireRoles();
+    bool identifying() const { return identifyUntil_ != 0; }
+    void setIdentify(bool on);
 
-    // ---- windows / tabs (Windows.cpp)
+    // ---- windows / tabs (WindowTargets.cpp)
     void setUsingWindow(Pointer& p, HWND w);
     void onPointerClick(Pointer& p);
     void updateWindowTargets();
@@ -196,6 +226,7 @@ public:
 
     std::map<HANDLE, std::unique_ptr<DeviceRuntime>> devices_;
     std::unique_ptr<DeviceRuntime> synthetic_;
+    std::unique_ptr<DeviceRuntime> nativePen_;  // pens seen only through the real cursor
     std::map<uint32_t, std::unique_ptr<Pointer>> pointers_;
     uint32_t nextPointerId_ = 1;
 
@@ -216,6 +247,19 @@ public:
     bool foreignDesktop_ = false;   // the input desktop is not ours (lock screen for the user app)
     uint64_t ownDesktopSince_ = 0;
     uint64_t lastElevatedNotify_ = 0;
+    bool lockCovered_ = false;      // the lock screen was found above our pointers
+
+    // Administrator windows (UIPI) when we have neither UI Access nor elevation.
+    bool canDriveElevated_ = false;
+    bool yielding_ = false;         // normal Windows mouse while such a window is in use
+    uint64_t lastElevatedCheck_ = 0;
+    std::map<HWND, std::pair<bool, uint64_t>> integrityCache_;
+    HWINEVENTHOOK foregroundHook_ = nullptr;
+
+    // Appearance.
+    int baseSize_ = 32;             // Windows pointer size (96 DPI)
+    uint64_t identifyUntil_ = 0;    // names shown until then (0 = not identifying)
+    bool confineSuspended_ = false; // displays / window limits lifted from the tray menu
 
     // Keyboard.
     bool ctrlDown_ = false;
@@ -244,13 +288,18 @@ public:
     std::vector<PointerInfo> pointerInfos_;
     MouseValues systemValues_;  // copy of guard_.original() for other threads
     std::mutex commandMutex_;
-    std::vector<std::vector<std::string>> highlightRequests_;
+    std::vector<std::function<void()>> commands_;  // run on the engine thread
+    std::atomic<bool> confineSuspendedFlag_{false};
 };
 
 enum : UINT_PTR {
-    kTimerSlow = 1,     // 250 ms: heartbeat, contact expiry, desktop checks
-    kTimerTopmost = 2,  // 1 s: keep pointer windows on top
-    kTimerAnim = 3,     // 16 ms while animating / trails / touch contacts
+    kTimerSlow = 1,      // 250 ms: heartbeat, contact expiry, desktop checks
+    kTimerTopmost = 2,   // 250 ms: keep pointer windows on top
+    kTimerAnim = 3,      // 16 ms while animating / trails / touch contacts
+    kTimerShape = 4,     // 50 ms while active: cursor state of the pointer at the real cursor
+    kTimerYield = 5,     // 100 ms while yielding to an administrator window
+    kTimerIdentify = 6,  // end of "identify" (names shown)
 };
+inline constexpr uint64_t kIdentifyMs = 5000;
 
 }  // namespace mm

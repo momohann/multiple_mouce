@@ -39,10 +39,36 @@ const std::pair<MovementMode, const char*> kMovementModes[] = {
     {MovementMode::Custom, "custom"},
 };
 const std::pair<CursorShape, const char*> kShapes[] = {
-    {CursorShape::Arrow, "arrow"},         {CursorShape::Circle, "circle"},
-    {CursorShape::Crosshair, "crosshair"}, {CursorShape::Dot, "dot"},
-    {CursorShape::Image, "image"},
+    {CursorShape::Windows, "windows"},     {CursorShape::Arrow, "arrow"},
+    {CursorShape::Circle, "circle"},       {CursorShape::Crosshair, "crosshair"},
+    {CursorShape::Dot, "dot"},
 };
+struct RoleName {
+    CursorRole role;
+    const char* json;
+    const char* registry;
+};
+const RoleName kRoles[] = {
+    {CursorRole::Normal, "normal", "Arrow"},
+    {CursorRole::Help, "help", "Help"},
+    {CursorRole::Working, "working", "AppStarting"},
+    {CursorRole::Busy, "busy", "Wait"},
+    {CursorRole::Precision, "precision", "Crosshair"},
+    {CursorRole::Text, "text", "IBeam"},
+    {CursorRole::Handwriting, "handwriting", "NWPen"},
+    {CursorRole::Unavailable, "unavailable", "No"},
+    {CursorRole::SizeNS, "size-ns", "SizeNS"},
+    {CursorRole::SizeWE, "size-we", "SizeWE"},
+    {CursorRole::SizeNWSE, "size-nwse", "SizeNWSE"},
+    {CursorRole::SizeNESW, "size-nesw", "SizeNESW"},
+    {CursorRole::Move, "move", "SizeAll"},
+    {CursorRole::Alternate, "alternate", "UpArrow"},
+    {CursorRole::Link, "link", "Hand"},
+    {CursorRole::Location, "location", "Pin"},
+    {CursorRole::Person, "person", "Person"},
+    {CursorRole::Drag, "drag", ""},
+};
+static_assert(sizeof(kRoles) / sizeof(kRoles[0]) == static_cast<size_t>(kCursorRoleCount), "role table");
 const std::pair<HighlightStyle, const char*> kHighlightStyles[] = {
     {HighlightStyle::Ring, "ring"},
     {HighlightStyle::Halo, "halo"},
@@ -73,7 +99,24 @@ MovementMode movementModeFromString(const std::string& s) {
 }
 const char* toString(CursorShape s) { return enumToString(s, kShapes); }
 CursorShape cursorShapeFromString(const std::string& s) {
-    return enumFromString(s, kShapes, CursorShape::Arrow);
+    return enumFromString(s, kShapes, CursorShape::Windows);
+}
+const char* toString(CursorRole r) {
+    int i = static_cast<int>(r);
+    return i >= 0 && i < kCursorRoleCount ? kRoles[i].json : "normal";
+}
+bool cursorRoleFromString(const std::string& s, CursorRole& out) {
+    for (const auto& r : kRoles) {
+        if (s == r.json) {
+            out = r.role;
+            return true;
+        }
+    }
+    return false;
+}
+const char* registryName(CursorRole r) {
+    int i = static_cast<int>(r);
+    return i >= 0 && i < kCursorRoleCount ? kRoles[i].registry : "";
 }
 const char* toString(HighlightStyle s) { return enumToString(s, kHighlightStyles); }
 HighlightStyle highlightStyleFromString(const std::string& s) {
@@ -381,9 +424,17 @@ json::Value toJson(const PointerSettings& p) {
     av.set("outline", colorJson(a.outline));
     av.set("size", a.size);
     av.set("opacity", a.opacity);
-    av.set("imagePath", a.imagePath);
-    av.set("imageHotspotX", a.imageHotspotX);
-    av.set("imageHotspotY", a.imageHotspotY);
+    json::Value images = json::Value::object();
+    for (int i = 0; i < kCursorRoleCount; ++i) {
+        const CursorImage& img = a.images[i];
+        if (img.empty()) continue;
+        json::Value iv = json::Value::object();
+        iv.set("path", img.path);
+        iv.set("hotspotX", img.hotspotX);
+        iv.set("hotspotY", img.hotspotY);
+        images.set(toString(static_cast<CursorRole>(i)), iv);
+    }
+    av.set("images", images);
     av.set("showLabel", a.showLabel);
     av.set("scaleWithDpi", a.scaleWithDpi);
     o.set("appearance", av);
@@ -418,7 +469,10 @@ json::Value toJson(const PointerSettings& p) {
     return o;
 }
 
-PointerSettings pointerFromJson(const json::Value& o) {
+namespace {
+// `version` is the settings file version; older files get the old defaults mapped
+// onto the current ones (see configFromJson).
+PointerSettings pointerFromJsonV(const json::Value& o, int version) {
     PointerSettings p;
     p.name = o["name"].asString();
     for (const auto& t : o["tags"].asArray()) {
@@ -458,16 +512,35 @@ PointerSettings pointerFromJson(const json::Value& o) {
 
     const json::Value& av = o["appearance"];
     auto& a = p.appearance;
-    a.shape = cursorShapeFromString(av["shape"].asString("arrow"));
+    std::string shape = av["shape"].asString("windows");
+    a.shape = cursorShapeFromString(shape);
     a.fill = colorFrom(av["fill"], a.fill);
     a.outline = colorFrom(av["outline"], a.outline);
     a.size = std::clamp(num(av, "size", 1.0), 0.25, 8.0);
     a.opacity = std::clamp(num(av, "opacity", 1.0), 0.1, 1.0);
-    a.imagePath = av["imagePath"].asString();
-    a.imageHotspotX = inum(av, "imageHotspotX", 0);
-    a.imageHotspotY = inum(av, "imageHotspotY", 0);
-    a.showLabel = boolean(av, "showLabel", true);
+    for (const auto& [name, iv] : av["images"].asObject()) {
+        CursorRole role;
+        if (!cursorRoleFromString(name, role) || !iv.isObject()) continue;
+        CursorImage& img = a.images[static_cast<int>(role)];
+        img.path = iv["path"].asString();
+        img.hotspotX = std::clamp(inum(iv, "hotspotX", 0), 0, 1024);
+        img.hotspotY = std::clamp(inum(iv, "hotspotY", 0), 0, 1024);
+    }
+    a.showLabel = boolean(av, "showLabel", false);
     a.scaleWithDpi = boolean(av, "scaleWithDpi", true);
+    if (version < 2) {
+        // Version 1: one image for every state, a vector arrow and the name always
+        // shown by default, ripple on click. The defaults now look like Windows.
+        std::string legacy = av["imagePath"].asString();
+        if (shape == "image" && !legacy.empty()) {
+            CursorImage& img = a.images[static_cast<int>(CursorRole::Normal)];
+            img.path = legacy;
+            img.hotspotX = std::clamp(inum(av, "imageHotspotX", 0), 0, 1024);
+            img.hotspotY = std::clamp(inum(av, "imageHotspotY", 0), 0, 1024);
+        }
+        if (shape == "image" || shape == "arrow") a.shape = CursorShape::Windows;
+        a.showLabel = false;
+    }
 
     const json::Value& hv = o["highlight"];
     auto& h = p.highlight;
@@ -476,7 +549,7 @@ PointerSettings pointerFromJson(const json::Value& o) {
     h.radius = std::clamp(inum(hv, "radius", 26), 4, 300);
     h.thickness = std::clamp(inum(hv, "thickness", 3), 1, 50);
     h.always = boolean(hv, "always", false);
-    h.onClick = boolean(hv, "onClick", true);
+    h.onClick = version < 2 ? false : boolean(hv, "onClick", false);
     h.onMoveAfterIdle = boolean(hv, "onMoveAfterIdle", false);
     h.idleMs = std::clamp(inum(hv, "idleMs", 3000), 200, 600000);
     h.durationMs = std::clamp(inum(hv, "durationMs", 700), 100, 10000);
@@ -496,6 +569,9 @@ PointerSettings pointerFromJson(const json::Value& o) {
     w.showLocationOnCtrl = optBool(wv, "showLocationOnCtrl");
     return p;
 }
+}  // namespace
+
+PointerSettings pointerFromJson(const json::Value& o) { return pointerFromJsonV(o, kConfigVersion); }
 
 json::Value toJson(const AppConfig& c) {
     json::Value root = json::Value::object();
@@ -513,6 +589,11 @@ json::Value toJson(const AppConfig& c) {
     gv.set("startMinimized", g.startMinimized);
     gv.set("toggleHotkey", g.toggleHotkey);
     gv.set("highlightHotkey", g.highlightHotkey);
+    gv.set("alwaysShowNames", g.alwaysShowNames);
+    gv.set("identifyHotkey", g.identifyHotkey);
+    gv.set("menuHotkey", g.menuHotkey);
+    gv.set("showUnusedDevices", g.showUnusedDevices);
+    gv.set("servicePrompted", g.servicePrompted);
     root.set("global", gv);
 
     json::Value pv = json::Value::object();
@@ -523,7 +604,8 @@ json::Value toJson(const AppConfig& c) {
 
 AppConfig configFromJson(const json::Value& root) {
     AppConfig c;
-    c.version = root["version"].asInt(1);
+    int version = root["version"].asInt(1);
+    c.version = kConfigVersion;
     const json::Value& gv = root["global"];
     auto& g = c.global;
     g.enabled = boolean(gv, "enabled", true);
@@ -537,10 +619,15 @@ AppConfig configFromJson(const json::Value& root) {
     g.startMinimized = boolean(gv, "startMinimized", true);
     g.toggleHotkey = gv["toggleHotkey"].asString(g.toggleHotkey);
     g.highlightHotkey = gv["highlightHotkey"].asString(g.highlightHotkey);
+    g.alwaysShowNames = boolean(gv, "alwaysShowNames", false);
+    g.identifyHotkey = gv["identifyHotkey"].asString(g.identifyHotkey);
+    g.menuHotkey = gv["menuHotkey"].asString(g.menuHotkey);
+    g.showUnusedDevices = boolean(gv, "showUnusedDevices", false);
+    g.servicePrompted = boolean(gv, "servicePrompted", false);
 
     for (const auto& [key, v] : root["pointers"].asObject()) {
         if (key.empty() || !v.isObject()) continue;
-        c.pointers[key] = pointerFromJson(v);
+        c.pointers[key] = pointerFromJsonV(v, version);
     }
     return c;
 }

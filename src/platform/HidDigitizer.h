@@ -25,6 +25,10 @@ class HidDigitizerParser {
 public:
     bool init(HANDLE device);
     bool valid() const { return !collections_.empty(); }
+    // Pen displays often report themselves as "touch screen" (usage 0x0D/0x04) to be
+    // accepted by Windows without a driver. Stylus collections or pen buttons (barrel,
+    // eraser, invert) reveal a pen; it then hovers (In Range) like one.
+    bool looksLikePen() const { return (stylus_ || penButtons_) && !finger_; }
 
     // Parses one HID input report. Appends the contacts present in the report.
     // Keeps state between calls to follow "hybrid mode" frames that are split over
@@ -48,6 +52,9 @@ private:
 
     std::vector<BYTE> preparsed_;
     std::vector<Collection> collections_;
+    bool stylus_ = false;
+    bool finger_ = false;
+    bool penButtons_ = false;
     bool hasContactCount_ = false;
     USHORT contactCountLink_ = 0;
     ULONG remainingInFrame_ = 0;

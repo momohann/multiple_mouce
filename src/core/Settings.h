@@ -71,20 +71,65 @@ struct DisplaySettings {
     std::string absoluteMonitor;
 };
 
-enum class CursorShape { Arrow, Circle, Crosshair, Dot, Image };
+// What a pointer looks like.
+//  * Windows: the Windows pointer scheme (the user's current one), drawn in the
+//    pointer's colour; it follows the state (text, link, resize, busy ...) like the
+//    real Windows cursor.
+//  * Arrow / Circle / Crosshair / Dot: simple shapes that do not change with state.
+// Images chosen per state (AppearanceSettings::images) replace either.
+enum class CursorShape { Windows, Arrow, Circle, Crosshair, Dot };
 const char* toString(CursorShape s);
 CursorShape cursorShapeFromString(const std::string& s);
 
+// Pointer states. The first 17 are the roles of the Windows pointer scheme
+// (Mouse properties > Pointers), Drag is MultiMouse's own (button held while moving).
+enum class CursorRole : int {
+    Normal,       // 通常の選択 (Arrow)
+    Help,         // ヘルプの選択
+    Working,      // バックグラウンドで作業中 (AppStarting)
+    Busy,         // 待ち状態 (Wait)
+    Precision,    // 領域選択 (Crosshair)
+    Text,         // テキスト選択 (IBeam)
+    Handwriting,  // 手書き (NWPen)
+    Unavailable,  // 利用不可 (No)
+    SizeNS,       // 上下に拡大/縮小
+    SizeWE,       // 左右に拡大/縮小
+    SizeNWSE,     // 斜めに拡大/縮小 1
+    SizeNESW,     // 斜めに拡大/縮小 2
+    Move,         // 移動 (SizeAll)
+    Alternate,    // 代替選択 (UpArrow)
+    Link,         // リンクの選択 (Hand)
+    Location,     // 場所の選択 (Pin)
+    Person,       // 人の選択 (Person)
+    Drag,         // ドラッグ中 (MultiMouse)
+    Count
+};
+inline constexpr int kCursorRoleCount = static_cast<int>(CursorRole::Count);
+const char* toString(CursorRole r);
+// Returns false when the name is unknown.
+bool cursorRoleFromString(const std::string& s, CursorRole& out);
+// Value name under HKCU\Control Panel\Cursors ("" for Drag).
+const char* registryName(CursorRole r);
+
+struct CursorImage {
+    std::string path;      // PNG / BMP / GIF / CUR / ICO / ANI (first frame); empty = standard
+    int hotspotX = 0;      // hotspot for PNG/BMP/GIF images (CUR/ANI carry their own)
+    int hotspotY = 0;
+    bool empty() const { return path.empty(); }
+    bool operator==(const CursorImage& o) const {
+        return path == o.path && hotspotX == o.hotspotX && hotspotY == o.hotspotY;
+    }
+};
+
 struct AppearanceSettings {
-    CursorShape shape = CursorShape::Arrow;
-    Color fill{255, 64, 64, 255};
-    Color outline{0, 0, 0, 255};
-    double size = 1.0;        // scale factor (1.0 = Windows default size)
+    CursorShape shape = CursorShape::Windows;
+    Color fill{255, 64, 64, 255};   // Windows shape: replaces the white parts of the cursor
+    Color outline{0, 0, 0, 255};    // Windows shape: replaces the black parts of the cursor
+    double size = 1.0;        // scale factor (1.0 = the Windows pointer size)
     double opacity = 1.0;     // 0.1 .. 1.0
-    std::string imagePath;    // PNG / BMP / GIF / CUR / ICO / ANI (first frame)
-    int imageHotspotX = 0;    // hotspot for PNG/BMP images (CUR files carry their own)
-    int imageHotspotY = 0;
-    bool showLabel = true;    // draw the pointer name next to it
+    // Image per state; an empty entry uses the standard look (the shape above).
+    CursorImage images[kCursorRoleCount];
+    bool showLabel = false;   // always draw the pointer name (otherwise only when identifying)
     bool scaleWithDpi = true; // grow on high-DPI monitors like the system cursor
 };
 
@@ -98,7 +143,7 @@ struct HighlightSettings {
     int radius = 26;          // px at 96 DPI
     int thickness = 3;        // ring thickness px at 96 DPI
     bool always = false;      // permanent highlight
-    bool onClick = true;      // ripple on button press
+    bool onClick = false;     // ripple on button press (Windows has none: off by default)
     bool onMoveAfterIdle = false;  // flash when the pointer starts moving after being idle
     int idleMs = 3000;
     int durationMs = 700;     // animation length
@@ -205,10 +250,21 @@ struct GlobalSettings {
     bool startMinimized = true;
     std::string toggleHotkey = "Ctrl+Alt+Shift+F12";
     std::string highlightHotkey = "Ctrl+Alt+Shift+F11";
+    // Pointer names are shown only while identifying (hotkey / button in the settings
+    // window) unless this is on or the pointer's own showLabel is set.
+    bool alwaysShowNames = false;
+    std::string identifyHotkey = "Ctrl+Alt+Shift+F10";
+    // Opens the notification area menu at the cursor (keyboard navigable), for when no
+    // pointer can reach the taskbar.
+    std::string menuHotkey = "Ctrl+Alt+Shift+M";
+    bool showUnusedDevices = false;      // list devices that never produced input
+    bool servicePrompted = false;        // asked once whether to enable the service
 };
 
+inline constexpr int kConfigVersion = 2;
+
 struct AppConfig {
-    int version = 1;
+    int version = kConfigVersion;
     GlobalSettings global;
     std::map<std::string, PointerSettings> pointers;  // key: device key or slot key
 };

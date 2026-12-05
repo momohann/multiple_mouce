@@ -19,8 +19,10 @@ namespace mm {
 
 namespace {
 constexpr wchar_t kMutexName[] = L"Local\\MultiMouse.SingleInstance";
-constexpr int kHotkeyToggle = 1;
-constexpr int kHotkeyHighlight = 2;
+constexpr int kHotkeyToggle = ui::MainWindow::kHotkeyToggle;
+constexpr int kHotkeyHighlight = ui::MainWindow::kHotkeyHighlight;
+constexpr int kHotkeyIdentify = ui::MainWindow::kHotkeyIdentify;
+constexpr int kHotkeyMenu = ui::MainWindow::kHotkeyMenu;
 
 LONG WINAPI crashFilter(EXCEPTION_POINTERS*) {
     // Never leave the user with an invisible cursor or changed mouse settings.
@@ -101,8 +103,22 @@ int App::run(const std::wstring& cmdLine) {
         return 0;
     }
 
+    // With the helper service installed, run as the copy it starts with UI Access
+    // (pointers above the taskbar / lock screen, administrator windows usable).
+    if (!argPresent(args, L"--ui-access-child") && !argPresent(args, L"--no-ui-access") && relaunchWithUiAccess(cmdLine)) {
+        return 0;
+    }
+
     mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    bool already = GetLastError() == ERROR_ALREADY_EXISTS;
+    // Started by the service: the copy that asked for us may still be exiting.
+    for (int i = 0; already && argPresent(args, L"--ui-access-child") && i < 50; ++i) {
+        CloseHandle(mutex_);
+        Sleep(100);
+        mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
+        already = GetLastError() == ERROR_ALREADY_EXISTS;
+    }
+    if (already) {
         if (HWND other = FindWindowW(ui::MainWindow::kClassName, nullptr)) {
             AllowSetForegroundWindow(ASFW_ANY);
             PostMessageW(other, WM_MM_SHOW_SETTINGS, 0, 0);
@@ -111,7 +127,8 @@ int App::run(const std::wstring& cmdLine) {
     }
 
     logInit(localDataDir() + L"\\multimouse.log");
-    logf("MultiMouse %s starting (elevated=%d)", MM_VERSION, isProcessElevated());
+    logf("MultiMouse %s starting (elevated=%d, uiAccess=%d%s)", MM_VERSION, isProcessElevated(), hasUiAccess(),
+         argPresent(args, L"--ui-access-child") ? ", started by the service" : "");
     SetUnhandledExceptionFilter(crashFilter);
     restore_record::recoverFromPreviousRun();
 
@@ -130,6 +147,7 @@ int App::run(const std::wstring& cmdLine) {
     window_->onExit = [this] { exit(); };
     window_->onHotkeysChanged = [this] { registerHotkeys(); };
     window_->onRestartElevated = [this] { restartElevated(); };
+    window_->onRestartUiAccess = [this] { restartWithUiAccess(); };
     if (!window_->create()) {
         logf("main window creation failed");
         return 1;
@@ -142,6 +160,7 @@ int App::run(const std::wstring& cmdLine) {
     AppConfig cfg = store_->snapshot();
     bool show = firstRun || hasArg(cmdLine, L"--show") || (!cfg.global.startMinimized && !hasArg(cmdLine, L"--autostart"));
     if (show) window_->showWindow();
+    window_->maybeOfferService();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -295,12 +314,61 @@ void App::registerHotkeys() {
     };
     reg(kHotkeyToggle, cfg.global.toggleHotkey);
     reg(kHotkeyHighlight, cfg.global.highlightHotkey);
+    reg(kHotkeyIdentify, cfg.global.identifyHotkey);
+    reg(kHotkeyMenu, cfg.global.menuHotkey);
 }
 
 void App::unregisterHotkeys() {
     if (!window_ || !window_->hwnd()) return;
     UnregisterHotKey(window_->hwnd(), kHotkeyToggle);
     UnregisterHotKey(window_->hwnd(), kHotkeyHighlight);
+    UnregisterHotKey(window_->hwnd(), kHotkeyIdentify);
+    UnregisterHotKey(window_->hwnd(), kHotkeyMenu);
+}
+
+bool App::relaunchWithUiAccess(const std::wstring& cmdLine) {
+    if (hasUiAccess() || isProcessElevated()) return false;
+    // Another MultiMouse runs already: just show it (below).
+    if (HANDLE other = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName)) {
+        CloseHandle(other);
+        return false;
+    }
+    secure_desktop::State st = secure_desktop::queryState();
+    if (st == secure_desktop::State::NotInstalled || st == secure_desktop::State::Unknown) return false;
+    logInit(localDataDir() + L"\\launch.log");
+    bool ok = false;
+    if (!secure_desktop::installedCopyMatches()) {
+        logf("ui access: the service's copy differs from this program - not used (update it in the settings)");
+    } else {
+        std::wstring mode = hasArg(cmdLine, L"--autostart") ? L"autostart" : hasArg(cmdLine, L"--show") ? L"show" : L"";
+        // At sign-in the service may still be starting.
+        int attempts = mode == L"autostart" ? 15 : 2;
+        for (int i = 0; i < attempts && !ok; ++i) {
+            if (i > 0) Sleep(1000);
+            ok = secure_desktop::requestUiAccessLaunch(mode);
+        }
+        logf("ui access: %s", ok ? "started by the service" : "not available, running without it");
+    }
+    logShutdown();
+    return ok;
+}
+
+void App::restartWithUiAccess() {
+    store_->saveIfDirty();
+    engine_->stop();
+    if (mutex_) {
+        CloseHandle(mutex_);
+        mutex_ = nullptr;
+    }
+    if (secure_desktop::installedCopyMatches() && secure_desktop::requestUiAccessLaunch(L"show")) {
+        exit();
+        return;
+    }
+    mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
+    engine_->start(window_->hwnd());
+    MessageBoxW(window_->hwnd(),
+                L"補助サービスから再起動できませんでした。MultiMouse を終了してもう一度起動してください。",
+                L"MultiMouse", MB_ICONWARNING);
 }
 
 void App::restartElevated() {

@@ -1,8 +1,10 @@
 // Pointer movement, real-mouse arbitration and visuals.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "engine/EngineImpl.h"
+#include "platform/CursorImages.h"
 #include "platform/InputHook.h"
 #include "platform/Log.h"
 
@@ -10,6 +12,9 @@ namespace mm {
 
 namespace {
 int roundi(double v) { return static_cast<int>(std::lround(v)); }
+
+constexpr const char* kNativePenGroup = "native-pen";
+bool isNativePen(const Pointer& p) { return p.group == kNativePenGroup; }
 
 bool isModifierKey(USHORT vk) {
     switch (vk) {
@@ -54,7 +59,8 @@ PointerSettings Engine::Impl::settingsFor(const std::string& key, DeviceKind kin
 
 std::vector<RectI> Engine::Impl::allowedRects(const PointerSettings& s) const {
     std::vector<RectI> rects;
-    for (const auto& id : s.display.monitors) {
+    // Limits lifted from the tray menu: every display.
+    if (!confineSuspended_) for (const auto& id : s.display.monitors) {
         if (const MonitorInfo* m = findMonitorById(monitors_, id)) rects.push_back(m->rect);
     }
     if (rects.empty()) {
@@ -72,7 +78,7 @@ bool sameTarget(const WindowTargetSettings& a, const WindowTargetSettings& b) {
 
 void Engine::Impl::refreshAllowed(Pointer& p) {
     std::vector<RectI> rects = allowedRects(p.settings);
-    if (p.windowConfined && !p.windowRect.empty() && !p.digitizer) {
+    if (p.windowConfined && !p.windowRect.empty() && !p.digitizer && !confineSuspended_) {
         // Fixed window: the part of the allowed displays covered by the window.
         std::vector<RectI> clipped;
         for (const auto& r : rects) {
@@ -91,10 +97,9 @@ void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
     bool trailsBefore = p.mouse.trails > 1;
     bool targetChanged = !sameTarget(p.settings.target, s.target);
     p.settings = s;
-    if (!imageAllowed(s.appearance.imagePath)) {
+    for (auto& img : p.settings.appearance.images) {
         // Secure desktop: only images copied into the protected folder are drawn.
-        p.settings.appearance.imagePath.clear();
-        if (p.settings.appearance.shape == CursorShape::Image) p.settings.appearance.shape = CursorShape::Arrow;
+        if (!img.empty() && !imageAllowed(img.path)) img = CursorImage{};
     }
     p.mouse = resolve(s.windows, guard_.original());
     p.motion.movement = s.movement;
@@ -144,20 +149,36 @@ Pointer* Engine::Impl::findPointer(uint32_t id) {
     return it == pointers_.end() ? nullptr : it->second.get();
 }
 
+// One pointer per physical device (group): the collections of a pen display or a
+// gaming mouse share it. Mouse-class collections and digitizer collections of the
+// same device still get separate pointers (they behave differently).
 Pointer* Engine::Impl::pointerForDevice(DeviceRuntime& d, int slot, bool create) {
+    bool synthetic = d.info.kind == DeviceKind::Synthetic;
+    bool digitizer = isDigitizer(d.info.kind);
     for (auto& [id, p] : pointers_) {
-        if (p->device == d.info.handle && p->slot == slot && p->kind != DeviceKind::Synthetic) return p.get();
-        if (d.info.kind == DeviceKind::Synthetic && p->kind == DeviceKind::Synthetic) return p.get();
+        if (synthetic) {
+            if (p->kind == DeviceKind::Synthetic) return p.get();
+            continue;
+        }
+        if (p->kind == DeviceKind::Synthetic || p->group != d.group || p->digitizer != digitizer || p->slot != slot) continue;
+        if (digitizer && p->kind != d.info.kind) continue;  // pen and touch of one display
+        if (p->device != d.info.handle && p->device != nullptr) {
+            // Input now arrives through this collection.
+            p->device = d.info.handle;
+        }
+        return p.get();
     }
     if (!create) return nullptr;
 
     auto p = std::make_unique<Pointer>();
     p->id = nextPointerId_++;
     p->device = d.info.handle;
+    p->group = d.group;
     p->slot = slot;
     p->kind = d.info.kind == DeviceKind::Mouse && d.absolute ? DeviceKind::AbsoluteMouse : d.info.kind;
-    p->digitizer = isDigitizer(d.info.kind);
-    p->key = slot >= 0 ? makeSlotKey(d.configKey, slot) : d.configKey;
+    p->digitizer = digitizer;
+    std::string base = synthetic ? d.configKey : groupConfigKey(d);
+    p->key = slot >= 0 ? makeSlotKey(base, slot) : base;
     PointerSettings s = settingsFor(p->key, p->kind, d.info.product);
 
     // Start where the real cursor is so the first pointer continues seamlessly.
@@ -289,16 +310,63 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
         PointD np{target.left + c.x * (target.width() - 1), target.top + c.y * (target.height() - 1)};
         bool wasPresent = p->present;
         p->present = true;
+        p->lastHidTick = now;
         setPosition(*p, np);
-        if (c.tip && !p->digitizerTip) onPointerClick(*p);  // pen / finger touched a window
+        if (c.tip && !p->digitizerTip) {
+            onPointerClick(*p);  // pen / finger touched a window
+            p->pressPos = np;
+        }
+        if (!c.tip && p->dragging) {
+            p->dragging = false;
+            p->visualDirty = true;
+        }
         p->digitizerTip = c.tip;
         if (!wasPresent) updateVisibility(*p);
     }
     if (changed) publishStatuses();
 }
 
+// A pen moved the real cursor through Windows Ink (pen-promoted mouse input). Pens
+// whose own reports we can read are drawn from those; for the others (vendor drivers,
+// pens we cannot parse) the pointer follows the real cursor.
+void Engine::Impl::onNativePen(int x, int y) {
+    if (!active_ || yielding_) return;
+    uint64_t now = nowMs();
+    for (auto& [id, p] : pointers_) {
+        if (p->digitizer && !isNativePen(*p) && p->kind == DeviceKind::Pen && p->present && now - p->lastHidTick < 500) {
+            return;
+        }
+    }
+    DeviceRuntime* d = nativePenDevice();
+    Pointer* p = pointerForDevice(*d, 0, true);
+    if (!p) return;
+    bool wasPresent = p->present;
+    p->present = true;
+    p->nativeTick = now;
+    setPosition(*p, PointD{static_cast<double>(x), static_cast<double>(y)});
+    if (!wasPresent) {
+        updateVisibility(*p);
+        publishStatuses();
+    }
+    // The pen moved the real cursor: the next injected move must not be skipped.
+    injector_.invalidatePosition();
+}
+
 void Engine::Impl::expireContacts() {
     uint64_t now = nowMs();
+    // The native pen pointer stays where the pen left the real cursor until a mouse
+    // takes the real cursor elsewhere, or the pen of a parsed device shows up.
+    if (nativePen_) {
+        if (Pointer* p = pointerForDevice(*nativePen_, 0, false); p && p->present && now - p->nativeTick > 300) {
+            POINT cp{};
+            bool away = GetCursorPos(&cp) && (std::abs(cp.x - roundi(p->pos.x)) > 2 || std::abs(cp.y - roundi(p->pos.y)) > 2);
+            if (away) {
+                p->present = false;
+                updateVisibility(*p);
+                publishStatuses();
+            }
+        }
+    }
     for (auto& [h, d] : devices_) {
         bool changed = false;
         for (auto it = d->contacts.begin(); it != d->contacts.end();) {
@@ -366,6 +434,13 @@ void Engine::Impl::setPosition(Pointer& p, PointD np) {
     p.pos = np;
     p.moved = true;
     p.lastMoveTick = now;
+    bool held = (p.logicalDown & buttonBit(MouseButton::Left)) || p.touchContact >= 0 || p.digitizerTip;
+    if (held && !p.dragging &&
+        (std::abs(np.x - p.pressPos.x) > GetSystemMetrics(SM_CXDRAG) ||
+         std::abs(np.y - p.pressPos.y) > GetSystemMetrics(SM_CYDRAG))) {
+        p.dragging = true;
+        p.visualDirty = true;
+    }
     if (p.hiddenByTyping) {
         p.hiddenByTyping = false;
         updateVisibility(p);
@@ -401,7 +476,16 @@ void Engine::Impl::arbitrateMove(Pointer& p) {
         }
         hoverOwner_ = p.id;
         hoverOwnerTick_ = now;
-        if (!injector_.cursorAt(x, y)) injector_.moveTo(x, y);
+        if (!injector_.cursorAt(x, y)) {
+            injector_.moveTo(x, y);
+            // The real cursor left the pen: its pointer goes (like a pen out of range).
+            if (nativePen_) {
+                if (Pointer* pen = pointerForDevice(*nativePen_, 0, false); pen && pen->present && now - pen->nativeTick > 100) {
+                    pen->present = false;
+                    updateVisibility(*pen);
+                }
+            }
+        }
     }
 }
 
@@ -425,6 +509,13 @@ MouseButton Engine::Impl::toPhysicalInjected(MouseButton logical) const {
 }
 
 // ====================================================================== buttons
+
+// Input from software (no device) must not reach administrator windows through the
+// UI Access right the service gave us: another program could otherwise click there.
+bool Engine::Impl::relayBlocked(const Pointer& p, HWND target) {
+    if (p.kind != DeviceKind::Synthetic || isProcessElevated() || !hasUiAccess()) return false;
+    return higherIntegrity(target);
+}
 
 void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
     MouseButton logical = static_cast<MouseButton>(physical);
@@ -500,13 +591,21 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         }
         if (useGuard()) guard_.applyDoubleClickTime(dbl);
 
-        if (!isProcessElevated() && now - lastElevatedNotify_ > 30000) {
-            if (isWindowHigherIntegrity(WindowFromPoint(POINT{x, y}))) {
-                lastElevatedNotify_ = now;
-                if (ui_) PostMessageW(ui_, WM_MM_NOTIFY, static_cast<WPARAM>(NotifyCode::ElevatedWindow), 0);
-            }
+        if (!canDriveElevated_ && higherIntegrity(WindowFromPoint(POINT{x, y}))) {
+            // Windows would drop our click on an administrator window: hand the mouse
+            // back to Windows instead (the next click reaches the window).
+            startYield("click");
+            return;
+        }
+        if (relayBlocked(p, WindowFromPoint(POINT{x, y}))) {
+            p.droppedDown |= buttonBit(b);
+            return;
         }
 
+        if (b == MouseButton::Left) {
+            p.pressPos = p.pos;
+            p.dragging = false;
+        }
         injector_.button(toPhysicalInjected(b), true);
         p.logicalDown |= buttonBit(b);
         buttonOwner_ = p.id;
@@ -525,6 +624,8 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         }
         p.touchContact = injector_.touchDown(roundi(p.pos.x), roundi(p.pos.y));
         if (p.touchContact >= 0) {
+            p.pressPos = p.pos;
+            p.dragging = false;
             ensureAnimTimer();  // keeps the contact alive
             if (p.settings.highlight.onClick) {
                 startAnim(p, HighlightAnim::Ripple, static_cast<uint64_t>(p.settings.highlight.durationMs));
@@ -536,6 +637,11 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
 }
 
 void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
+    if (b == MouseButton::Left && p.dragging) {
+        p.dragging = false;
+        p.visualDirty = true;
+        if (p.window && p.window->visible()) renderPointer(p);
+    }
     if (p.logicalDown & buttonBit(b)) {
         if (buttonOwner_ == p.id) {
             int x = roundi(p.pos.x);
@@ -581,6 +687,7 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
     }
     if (out == 0) return;
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
+    if (relayBlocked(p, WindowFromPoint(POINT{roundi(p.pos.x), roundi(p.pos.y)}))) return;
     if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
         ensureRealCursor(p);
         injector_.wheel(out, horizontal);
@@ -602,6 +709,10 @@ void Engine::Impl::releaseAll() {
         p->clickLocked = false;
         p->releaseOnNextUp = false;
         p->swallowed = 0;
+        if (p->dragging) {
+            p->dragging = false;
+            p->visualDirty = true;
+        }
     }
     injector_.touchCancelAll();
     buttonOwner_ = 0;
@@ -610,7 +721,7 @@ void Engine::Impl::releaseAll() {
 // ====================================================================== visuals
 
 bool Engine::Impl::shouldShow(const Pointer& p) const {
-    if (!active_ || !p.settings.enabled || p.hiddenByTyping) return false;
+    if (!active_ || yielding_ || !p.settings.enabled || p.hiddenByTyping) return false;
     if (p.digitizer && (!p.present || !config_.global.showDigitizerPointers)) return false;
     if (p.hiddenByApp) return false;  // a game / video hid the cursor (HiddenCursorRule)
     return true;
@@ -633,6 +744,9 @@ void Engine::Impl::renderPointer(Pointer& p) {
     v.appearance = p.settings.appearance;
     v.highlight = p.settings.highlight;
     v.label = widen(p.settings.name);
+    v.showLabel = config_.global.alwaysShowNames || p.settings.appearance.showLabel || identifying();
+    v.role = effectiveRole(p);
+    v.baseSize = baseSize_;
     v.dpi = p.dpi;
     v.clickLocked = p.clickLocked;
     v.anim = p.anim;
@@ -728,6 +842,85 @@ void Engine::Impl::animationTick() {
     if (!keep) {
         KillTimer(hwnd_, kTimerAnim);
         animTimer_ = false;
+    }
+}
+
+// ====================================================================== cursor state
+
+CursorRole Engine::Impl::effectiveRole(const Pointer& p) const {
+    // Dragging something with the normal arrow: the drag image (if one was chosen).
+    if (p.dragging && p.role == CursorRole::Normal) return CursorRole::Drag;
+    return p.role;
+}
+
+void Engine::Impl::setRole(Pointer& p, CursorRole r, HWND over) {
+    p.roleWnd = over;
+    if (p.role == r) return;
+    p.role = r;
+    p.visualDirty = true;
+    if (p.window && p.window->visible()) renderPointer(p);
+}
+
+// The real (hidden) cursor shows what the application under it asks for: text
+// I-beam, link hand, resize arrows ... That shape belongs to the pointer at the
+// real cursor, and it keeps it while it stays over that window.
+void Engine::Impl::sampleCursorShape() {
+    if (!active_ || yielding_ || pointers_.empty()) return;
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci)) return;
+    uint64_t now = nowMs();
+
+    Pointer* holder = nullptr;
+    uint64_t newest = 0;
+    // A pen that moved the real cursor more recently than any mouse.
+    for (auto& [id, p] : pointers_) {
+        if (p->kind != DeviceKind::Pen || !p->present) continue;
+        uint64_t t = std::max(p->nativeTick, p->lastHidTick);
+        if (t > hoverOwnerTick_ && t > newest && now - t < 2000) {
+            holder = p.get();
+            newest = t;
+        }
+    }
+    if (!holder) holder = findPointer(buttonOwner_ != 0 ? buttonOwner_ : hoverOwner_);
+    if (!holder) return;
+    if (std::abs(ci.ptScreenPos.x - roundi(holder->pos.x)) > 2 || std::abs(ci.ptScreenPos.y - roundi(holder->pos.y)) > 2) {
+        return;  // the real cursor is somewhere else (just moving, or another program moved it)
+    }
+    CursorRole r = ci.hCursor ? cursor_images::roleOf(ci.hCursor) : CursorRole::Normal;
+    setRole(*holder, r, WindowFromPoint(ci.ptScreenPos));
+}
+
+// Pointers away from the real cursor cannot know the shape: back to normal once
+// they leave the window the shape was seen over.
+void Engine::Impl::expireRoles() {
+    for (auto& [id, p] : pointers_) {
+        if (p->role == CursorRole::Normal) continue;
+        if (p->id == hoverOwner_ || p->id == buttonOwner_) continue;
+        HWND w = WindowFromPoint(POINT{roundi(p->pos.x), roundi(p->pos.y)});
+        if (w != p->roleWnd) setRole(*p, CursorRole::Normal, nullptr);
+    }
+}
+
+// ====================================================================== identify
+
+void Engine::Impl::setIdentify(bool on) {
+    if (on == identifying()) {
+        if (!on) return;
+    }
+    if (on) {
+        identifyUntil_ = nowMs() + kIdentifyMs;
+        SetTimer(hwnd_, kTimerIdentify, static_cast<UINT>(kIdentifyMs), nullptr);
+    } else {
+        identifyUntil_ = 0;
+        KillTimer(hwnd_, kTimerIdentify);
+    }
+    for (auto& [id, p] : pointers_) {
+        p->visualDirty = true;
+        if (p->window && p->window->visible()) {
+            renderPointer(*p);
+            if (on) startAnim(*p, HighlightAnim::Flash, static_cast<uint64_t>(p->settings.highlight.durationMs));
+        }
     }
 }
 

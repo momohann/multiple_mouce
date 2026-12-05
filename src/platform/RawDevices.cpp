@@ -10,6 +10,8 @@ extern "C" {
 }
 #include <setupapi.h>
 
+#include <cstdio>
+
 #include "platform/Log.h"
 
 namespace mm {
@@ -61,12 +63,39 @@ std::wstring devNodeString(DEVINST inst, const DEVPROPKEY& key) {
     return s;
 }
 
-// Device manager name of the device that owns the interface, preferring the
-// "bus reported" product name of the parent USB/Bluetooth device.
-std::wstring deviceManagerName(const std::wstring& path) {
+std::string devNodeGuid(DEVINST inst, const DEVPROPKEY& key) {
+    DEVPROPTYPE type = 0;
+    GUID g{};
+    ULONG size = sizeof(g);
+    if (CM_Get_DevNode_PropertyW(inst, &key, &type, reinterpret_cast<PBYTE>(&g), &size, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_GUID) {
+        return {};
+    }
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  static_cast<unsigned long>(g.Data1), g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3],
+                  g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]);
+    return buf;
+}
+
+std::string instanceId(DEVINST inst) {
+    wchar_t buf[MAX_DEVICE_ID_LEN + 1] = {};
+    if (CM_Get_Device_IDW(inst, buf, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return {};
+    return narrow(std::wstring(buf));
+}
+
+// What Device Manager knows about the device that owns the interface.
+struct DevNodeFacts {
+    std::wstring name;       // "bus reported" product name of the parent USB/Bluetooth device
+    std::string container;   // DEVPKEY_Device_ContainerId
+    std::vector<std::string> chain;  // instance ids, collection first
+    std::vector<DEVINST> nodes;
+};
+
+DevNodeFacts devNodeFacts(const std::wstring& path) {
+    DevNodeFacts f;
     HDEVINFO set = SetupDiCreateDeviceInfoList(nullptr, nullptr);
-    if (set == INVALID_HANDLE_VALUE) return {};
-    std::wstring result;
+    if (set == INVALID_HANDLE_VALUE) return f;
     SP_DEVICE_INTERFACE_DATA ifd{};
     ifd.cbSize = sizeof(ifd);
     if (SetupDiOpenDeviceInterfaceW(set, path.c_str(), 0, &ifd)) {
@@ -77,14 +106,25 @@ std::wstring deviceManagerName(const std::wstring& path) {
         if (dev.DevInst) {
             DEVINST parent = 0;
             if (CM_Get_Parent(&parent, dev.DevInst, 0) == CR_SUCCESS) {
-                result = devNodeString(parent, DEVPKEY_Device_BusReportedDeviceDesc);
+                f.name = devNodeString(parent, DEVPKEY_Device_BusReportedDeviceDesc);
             }
-            if (result.empty()) result = devNodeString(dev.DevInst, DEVPKEY_Device_BusReportedDeviceDesc);
-            if (result.empty()) result = devNodeString(dev.DevInst, DEVPKEY_NAME);
+            if (f.name.empty()) f.name = devNodeString(dev.DevInst, DEVPKEY_Device_BusReportedDeviceDesc);
+            if (f.name.empty()) f.name = devNodeString(dev.DevInst, DEVPKEY_NAME);
+            f.container = devNodeGuid(dev.DevInst, DEVPKEY_Device_ContainerId);
+            DEVINST cur = dev.DevInst;
+            for (int depth = 0; depth < 8 && cur; ++depth) {
+                std::string id = instanceId(cur);
+                if (id.empty()) break;
+                f.chain.push_back(id);
+                f.nodes.push_back(cur);
+                DEVINST up = 0;
+                if (CM_Get_Parent(&up, cur, 0) != CR_SUCCESS) break;
+                cur = up;
+            }
         }
     }
     SetupDiDestroyDeviceInfoList(set);
-    return result;
+    return f;
 }
 
 }  // namespace
@@ -125,13 +165,20 @@ bool queryRawDevice(HANDLE handle, RawDeviceInfo& out) {
     out.path = narrow(wpath);
     out.identity = parseDeviceIdentity(out.path.empty() ? std::string("unknown") : out.path);
     if (!out.keyboard) {
+        DevNodeFacts facts = devNodeFacts(wpath);
         std::wstring name = hidProductString(wpath);
-        if (name.empty()) name = deviceManagerName(wpath);
+        if (name.empty()) name = facts.name;
         out.product = narrow(name);
         if (out.product.empty()) {
             out.product = formatVidPid(out.identity);
             if (out.product.empty()) out.product = toString(out.kind);
         }
+        PhysicalGroup g = physicalGroup(facts.container, facts.chain);
+        out.group = g.key.empty() ? out.identity.key : g.key;
+        if (g.node >= 0 && static_cast<size_t>(g.node) < facts.nodes.size()) {
+            out.groupName = narrow(devNodeString(facts.nodes[static_cast<size_t>(g.node)], DEVPKEY_Device_BusReportedDeviceDesc));
+        }
+        if (out.groupName.empty()) out.groupName = out.product;
     }
     return true;
 }

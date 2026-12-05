@@ -24,8 +24,15 @@ inline bool isPenOrTouchPromoted(ULONG_PTR extra) {
     return (extra & kPenTouchSignatureMask) == kPenTouchSignature;
 }
 
+// Pen-generated mouse messages (bit 0x80 clear; set means touch).
+inline bool isPenPromoted(ULONG_PTR extra) { return isPenOrTouchPromoted(extra) && (extra & 0x80) == 0; }
+
 bool start();
 void stop();
+
+// Receives WM_MM_NATIVE_PEN (wParam = x, lParam = y) whenever a pen moves the real
+// cursor (Windows Ink pens are handled natively; the engine only draws them).
+void setNotifyWindow(HWND hwnd);
 
 // Whether physical (and foreign injected, see below) mouse input is swallowed.
 void setBlocking(bool blocking);

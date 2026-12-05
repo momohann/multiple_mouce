@@ -3,9 +3,12 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <userenv.h>
 #include <wtsapi32.h>
 
+#include <atomic>
 #include <deque>
+#include <thread>
 #include <vector>
 
 #include "core/Json.h"
@@ -22,6 +25,8 @@ constexpr wchar_t kDescription[] =
     L"ロック画面・サインイン画面・UAC の画面に、入力デバイスごとの MultiMouse のポインタを表示します。";
 constexpr wchar_t kMarkerFile[] = L"installed-by-multimouse.txt";
 constexpr wchar_t kHelperDesktop[] = L"winsta0\\Winlogon";
+constexpr wchar_t kUserDesktop[] = L"winsta0\\default";
+constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\MultiMouse.UiAccess";
 
 std::wstring knownFolder(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
@@ -87,19 +92,20 @@ bool exportConfig(const std::wstring& source) {
     // Cursor images are copied next to the settings; the helper refuses any other path.
     int n = 0;
     for (auto& [key, p] : cfg.pointers) {
-        std::string& img = p.appearance.imagePath;
-        if (img.empty()) continue;
-        std::wstring src = widen(img);
-        std::wstring ext = lowerExt(src);
-        bool allowed = ext == L".cur" || ext == L".ani" || ext == L".ico" || ext == L".png" || ext == L".bmp" ||
-                       ext == L".gif";
-        std::wstring dst = imageDir() + L"\\image" + std::to_wstring(++n) + ext;
-        if (allowed && CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
-            img = narrow(dst);
-        } else {
-            logf("secure: image for %s not copied", key.c_str());
-            img.clear();
-            if (p.appearance.shape == CursorShape::Image) p.appearance.shape = CursorShape::Arrow;
+        for (int r = 0; r < kCursorRoleCount; ++r) {
+            CursorImage& ci = p.appearance.images[r];
+            if (ci.empty()) continue;
+            std::wstring src = widen(ci.path);
+            std::wstring ext = lowerExt(src);
+            bool allowed = ext == L".cur" || ext == L".ani" || ext == L".ico" || ext == L".png" || ext == L".bmp" ||
+                           ext == L".gif";
+            std::wstring dst = imageDir() + L"\\image" + std::to_wstring(++n) + ext;
+            if (allowed && CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
+                ci.path = narrow(dst);
+            } else {
+                logf("secure: %s image for %s not copied", toString(static_cast<CursorRole>(r)), key.c_str());
+                ci = CursorImage{};
+            }
         }
     }
     // Settings that only make sense for the user's own session.
@@ -189,6 +195,57 @@ const wchar_t* describe(State s) {
         case State::Running: return L"オン（サービス実行中）";
         default: return L"不明";
     }
+}
+
+// ====================================================================== UI Access (client)
+
+bool installedCopyMatches() {
+    std::wstring self = exePath();
+    std::wstring inst = installedExe();
+    if (_wcsicmp(self.c_str(), inst.c_str()) == 0) return true;
+    WIN32_FILE_ATTRIBUTE_DATA a{}, b{};
+    if (!GetFileAttributesExW(self.c_str(), GetFileExInfoStandard, &a) ||
+        !GetFileAttributesExW(inst.c_str(), GetFileExInfoStandard, &b)) {
+        return false;
+    }
+    if (a.nFileSizeHigh != b.nFileSizeHigh || a.nFileSizeLow != b.nFileSizeLow) return false;
+    std::string x, y;
+    return readWholeFile(self, x) && readWholeFile(inst, y) && x == y;
+}
+
+bool requestUiAccessLaunch(const std::wstring& mode) {
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 3 && pipe == INVALID_HANDLE_VALUE; ++i) {
+        pipe = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (pipe == INVALID_HANDLE_VALUE) {
+            if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(kPipeName, 2000)) break;
+        }
+    }
+    if (pipe == INVALID_HANDLE_VALUE) {
+        logf("ui access: service pipe not available (%lu)", GetLastError());
+        return false;
+    }
+    // Only the service (session 0) may answer; anything else is an impostor.
+    ULONG serverPid = 0;
+    DWORD serverSession = 1;
+    if (!GetNamedPipeServerProcessId(pipe, &serverPid) || !ProcessIdToSessionId(serverPid, &serverSession) ||
+        serverSession != 0) {
+        logf("ui access: pipe server is not the service");
+        CloseHandle(pipe);
+        return false;
+    }
+    DWORD readMode = PIPE_READMODE_MESSAGE;
+    SetNamedPipeHandleState(pipe, &readMode, nullptr, nullptr);
+    std::string req = "launch " + narrow(mode);
+    DWORD n = 0;
+    bool ok = WriteFile(pipe, req.data(), static_cast<DWORD>(req.size()), &n, nullptr) != FALSE;
+    char reply[64] = {};
+    ok = ok && ReadFile(pipe, reply, sizeof(reply) - 1, &n, nullptr) != FALSE;
+    CloseHandle(pipe);
+    std::string r(reply, ok ? n : 0);
+    logf("ui access: service replied \"%s\"", r.c_str());
+    return ok && r.rfind("ok", 0) == 0;
 }
 
 const wchar_t* describeExitCode(DWORD code) {
@@ -365,6 +422,11 @@ HANDLE launchInSession(DWORD session, const std::wstring& args) {
         CloseHandle(primary);
         return nullptr;
     }
+    // UI Access: the helper's pointers go into the z-band above the sign-in screen.
+    DWORD uiAccess = 1;
+    if (!SetTokenInformation(primary, TokenUIAccess, &uiAccess, sizeof(uiAccess))) {
+        logf("service: TokenUIAccess for the helper failed (%lu)", GetLastError());
+    }
     std::wstring exe = exePath();
     std::wstring cmd = L"\"" + exe + L"\" " + args;
     STARTUPINFOW si{};
@@ -382,6 +444,136 @@ HANDLE launchInSession(DWORD session, const std::wstring& args) {
     }
     CloseHandle(pi.hThread);
     return pi.hProcess;
+}
+
+// Starts the installed MultiMouse as the user signed in to `session`, on that
+// user's own desktop, with UI Access. Never elevated: the user's (filtered) token.
+DWORD launchUiAccess(DWORD session, const std::wstring& mode) {
+    HANDLE user = nullptr;
+    if (!WTSQueryUserToken(session, &user)) {
+        DWORD e = GetLastError();
+        logf("service: WTSQueryUserToken(%lu) failed (%lu)", session, e);
+        return 0;
+    }
+    HANDLE primary = nullptr;
+    BOOL ok = DuplicateTokenEx(user, MAXIMUM_ALLOWED, nullptr, SecurityIdentification, TokenPrimary, &primary);
+    CloseHandle(user);
+    if (!ok) return 0;
+    DWORD uiAccess = 1;
+    if (!SetTokenInformation(primary, TokenUIAccess, &uiAccess, sizeof(uiAccess))) {
+        logf("service: TokenUIAccess failed (%lu)", GetLastError());
+        CloseHandle(primary);
+        return 0;
+    }
+    LPVOID env = nullptr;
+    if (!CreateEnvironmentBlock(&env, primary, FALSE)) env = nullptr;
+    std::wstring exe = installedExe();
+    std::wstring cmd = L"\"" + exe + L"\" --ui-access-child";
+    if (mode == L"show") cmd += L" --show";
+    else if (mode == L"autostart") cmd += L" --autostart";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.lpDesktop = const_cast<LPWSTR>(kUserDesktop);
+    PROCESS_INFORMATION pi{};
+    std::wstring dir = installDir();
+    ok = CreateProcessAsUserW(primary, exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                              NORMAL_PRIORITY_CLASS | CREATE_UNICODE_ENVIRONMENT, env, dir.c_str(), &si, &pi);
+    DWORD err = GetLastError();
+    if (env) DestroyEnvironmentBlock(env);
+    CloseHandle(primary);
+    if (!ok) {
+        logf("service: starting MultiMouse with UI Access failed (%lu)", err);
+        return 0;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    logf("service: MultiMouse started with UI Access in session %lu (pid %lu)", session, pi.dwProcessId);
+    return pi.dwProcessId;
+}
+
+// One request per connection: "launch <mode>" -> "ok <pid>" / "fail".
+void servePipe(HANDLE stop) {
+    // Signed-in users may connect (read / write, but not create pipe instances).
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;IU)", SDDL_REVISION_1,
+                                                              &sd, nullptr)) {
+        logf("service: pipe security descriptor failed (%lu)", GetLastError());
+        return;
+    }
+    sa.lpSecurityDescriptor = sd;
+    HANDLE pipe = CreateNamedPipeW(kPipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1,
+                                   256, 256, 0, &sa);
+    LocalFree(sd);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        logf("service: CreateNamedPipe failed (%lu)", GetLastError());
+        return;
+    }
+    HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::deque<uint64_t> recent;  // rate limit
+    for (;;) {
+        OVERLAPPED ov{};
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        BOOL connected = ConnectNamedPipe(pipe, &ov);
+        DWORD err = connected ? ERROR_PIPE_CONNECTED : GetLastError();
+        if (err == ERROR_IO_PENDING) {
+            HANDLE waits[2] = {stop, ev};
+            DWORD r = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+            if (r != WAIT_OBJECT_0 + 1) {
+                CancelIo(pipe);
+                break;
+            }
+            DWORD n = 0;
+            err = GetOverlappedResult(pipe, &ov, &n, FALSE) ? ERROR_PIPE_CONNECTED : GetLastError();
+        }
+        if (err != ERROR_PIPE_CONNECTED) {
+            DisconnectNamedPipe(pipe);
+            if (WaitForSingleObject(stop, 200) == WAIT_OBJECT_0) break;
+            continue;
+        }
+        char buf[128] = {};
+        DWORD n = 0;
+        OVERLAPPED rov{};
+        rov.hEvent = ev;
+        ResetEvent(ev);
+        bool got = ReadFile(pipe, buf, sizeof(buf) - 1, &n, &rov) != FALSE;
+        if (!got && GetLastError() == ERROR_IO_PENDING) {
+            if (WaitForSingleObject(ev, 2000) == WAIT_OBJECT_0) got = GetOverlappedResult(pipe, &rov, &n, FALSE) != FALSE;
+            else CancelIo(pipe);
+        }
+        std::string reply = "fail";
+        ULONG pid = 0;
+        DWORD session = 0;
+        uint64_t now = nowMs();
+        while (!recent.empty() && now - recent.front() > 60000) recent.pop_front();
+        if (got && GetNamedPipeClientProcessId(pipe, &pid) && ProcessIdToSessionId(pid, &session) && session != 0 &&
+            recent.size() < 10) {
+            std::string req(buf, n);
+            std::wstring mode;
+            if (req == "launch show") mode = L"show";
+            else if (req == "launch autostart") mode = L"autostart";
+            if (req.rfind("launch", 0) == 0) {
+                recent.push_back(now);
+                logf("service: UI Access requested by pid %lu (session %lu, \"%s\")", pid, session, req.c_str());
+                if (DWORD child = launchUiAccess(session, mode)) reply = "ok " + std::to_string(child);
+            }
+        }
+        DWORD w = 0;
+        OVERLAPPED wov{};
+        wov.hEvent = ev;
+        ResetEvent(ev);
+        if (!WriteFile(pipe, reply.data(), static_cast<DWORD>(reply.size()), &w, &wov) &&
+            GetLastError() == ERROR_IO_PENDING) {
+            if (WaitForSingleObject(ev, 2000) != WAIT_OBJECT_0) CancelIo(pipe);
+        }
+        FlushFileBuffers(pipe);
+        DisconnectNamedPipe(pipe);
+    }
+    CloseHandle(ev);
+    CloseHandle(pipe);
 }
 
 struct Helper {
@@ -429,6 +621,7 @@ void WINAPI serviceMain(DWORD, LPWSTR*) {
     g_wakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     report(SERVICE_RUNNING);
     logf("service: running");
+    std::thread pipeThread(servePipe, g_stopEvent);
 
     Helper helper;
     std::deque<uint64_t> launches;  // crash loop protection
@@ -474,6 +667,7 @@ void WINAPI serviceMain(DWORD, LPWSTR*) {
         if (r == WAIT_OBJECT_0) break;
     }
     stopHelper(helper);
+    if (pipeThread.joinable()) pipeThread.join();
     logf("service: stopped");
     report(SERVICE_STOPPED);
 }

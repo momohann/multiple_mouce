@@ -26,6 +26,10 @@ private:
     void registerHotkeys();
     void unregisterHotkeys();
     void restartElevated();
+    // Asks the helper service to start the installed copy with UI Access; true when
+    // it did (this process then exits).
+    bool relaunchWithUiAccess(const std::wstring& cmdLine);
+    void restartWithUiAccess();
     void exit();
 
     HANDLE mutex_ = nullptr;

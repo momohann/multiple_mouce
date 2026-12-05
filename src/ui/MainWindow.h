@@ -62,6 +62,17 @@ public:
     std::function<void()> onExit;
     std::function<void()> onHotkeysChanged;
     std::function<void()> onRestartElevated;
+    std::function<void()> onRestartUiAccess;  // restart through the service with UI Access
+
+    // Hotkey ids registered by App on this window.
+    static constexpr int kHotkeyToggle = 1;
+    static constexpr int kHotkeyHighlight = 2;
+    static constexpr int kHotkeyIdentify = 3;
+    static constexpr int kHotkeyMenu = 4;
+
+    // Once, on the first start: offer the helper service (lock screen, administrator
+    // windows, above the taskbar).
+    void maybeOfferService();
 
 private:
     enum Page {
@@ -87,6 +98,7 @@ private:
         std::string product;
         std::string path;
         std::vector<std::string> tags;
+        bool unused = false;  // device without a pointer of its own (shown on request)
     };
 
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
@@ -111,7 +123,14 @@ private:
     void highlightTag();
     void deleteSelected();
     void chooseColor(Color& c);
-    void browseImage();
+    void browseRoleImage();
+    void fillRoleList();
+    void loadRoleHotspot();
+    void showTrayMenu();
+    void onTrayCommand(UINT cmd);
+    void openPointerPage(const std::string& key, int page);
+    void modifyPointer(const std::string& key, const std::function<void(PointerSettings&)>& fn);
+    static void CALLBACK foregroundProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
     void refreshMonitorList();
     void refreshTargetList();
     void onTargetListed(TargetListing* listing);
@@ -169,6 +188,16 @@ private:
     HWND secureStatus_ = nullptr;
     HWND secureOn_ = nullptr;
     HWND secureOff_ = nullptr;
+    HWND roleList_ = nullptr;     // per state images (appearance page)
+    HWND roleHotX_ = nullptr;
+    HWND roleHotY_ = nullptr;
+    int selectedRole_ = 0;
+    HWND showUnused_ = nullptr;   // "show unused devices" check box under the list
+    HWINEVENTHOOK foregroundHook_ = nullptr;
+    HWND lastForeground_ = nullptr;      // last window of another program in front
+    std::vector<std::string> trayKeys_;  // pointers of the last tray menu
+    std::string trayFixExe_;             // window offered by the last tray menu
+    std::string trayFixTitle_;
 
     std::vector<Row> rows_;
     std::string selectedKey_;

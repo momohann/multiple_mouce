@@ -94,6 +94,34 @@ bool isProcessElevated() {
     return elevated;
 }
 
+bool hasUiAccess() {
+    static const bool uiAccess = [] {
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+        DWORD v = 0;
+        DWORD len = 0;
+        BOOL ok = GetTokenInformation(token, TokenUIAccess, &v, sizeof(v), &len);
+        CloseHandle(token);
+        return ok && v != 0;
+    }();
+    return uiAccess;
+}
+
+std::wstring processImageName(DWORD pid) {
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return {};
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD n = MAX_PATH * 2;
+    std::wstring name;
+    if (QueryFullProcessImageNameW(proc, 0, buf, &n)) {
+        name.assign(buf, n);
+        size_t slash = name.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) name.erase(0, slash + 1);
+    }
+    CloseHandle(proc);
+    return name;
+}
+
 bool isWindowHigherIntegrity(HWND hwnd) {
     if (!hwnd) return false;
     DWORD pid = 0;

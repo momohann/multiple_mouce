@@ -107,22 +107,62 @@ void Tray::balloon(const std::wstring& title, const std::wstring& text) {
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-void Tray::showMenu(bool enabled, const std::wstring& toggleHotkey) {
+UINT Tray::showMenu(const TrayMenuModel& m) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, IDM_TRAY_SETTINGS, L"設定を開く(&S)");
     std::wstring toggle = L"有効(&E)";
-    if (!toggleHotkey.empty()) toggle += L"\t" + toggleHotkey;
-    AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : 0), IDM_TRAY_TOGGLE, toggle.c_str());
+    if (!m.toggleHotkey.empty()) toggle += L"\t" + m.toggleHotkey;
+    AppendMenuW(menu, MF_STRING | (m.enabled ? MF_CHECKED : 0), IDM_TRAY_TOGGLE, toggle.c_str());
+    std::wstring identify = L"ポインタの名前を表示(&N)";
+    if (!m.identifyHotkey.empty()) identify += L"\t" + m.identifyHotkey;
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_IDENTIFY, identify.c_str());
     AppendMenuW(menu, MF_STRING, IDM_TRAY_HIGHLIGHT, L"すべてのポインタをハイライト(&H)");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    // Window / tab / display limits per pointer.
+    AppendMenuW(menu, MF_STRING | (m.confineSuspended ? MF_CHECKED : 0), IDM_TRAY_UNCONFINE,
+                L"ウィンドウ・ディスプレイの制限を一時的に解除(&U)");
+    HMENU pointersMenu = CreatePopupMenu();
+    if (m.pointers.empty()) AppendMenuW(pointersMenu, MF_STRING | MF_GRAYED, 0, L"(ポインタがありません)");
+    for (size_t i = 0; i < m.pointers.size(); ++i) {
+        const TrayPointerItem& p = m.pointers[i];
+        UINT base = IDM_TRAY_POINTER + static_cast<UINT>(i) * kTrayPointerStride;
+        HMENU sub = CreatePopupMenu();
+        std::wstring fixedLabel = L"使用するウィンドウ・タブ: " + (p.fixed ? p.fixedText : std::wstring(L"標準（固定しない）"));
+        AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, fixedLabel.c_str());
+        AppendMenuW(sub, MF_STRING | (!p.fixed ? MF_CHECKED : 0), base + TrayStandard,
+                    L"固定しない（どのウィンドウでも使える）(&S)");
+        if (!m.previousWindow.empty()) {
+            std::wstring t = m.previousWindow;
+            if (t.size() > 40) t = t.substr(0, 40) + L"…";
+            std::wstring fix = L"「" + t + L"」に固定(&F)";
+            AppendMenuW(sub, MF_STRING, base + TrayFixPrevious, fix.c_str());
+        }
+        AppendMenuW(sub, MF_STRING | (p.fixed ? 0 : MF_GRAYED) | (p.fixed && p.confine ? MF_CHECKED : 0), base + TrayConfine,
+                    L"ウィンドウの外に出さない(&C)");
+        AppendMenuW(sub, MF_STRING | (p.displaysLimited ? 0 : MF_GRAYED), base + TrayAllDisplays,
+                    L"すべてのディスプレイで使えるようにする(&D)");
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sub, MF_STRING | (p.enabled ? MF_CHECKED : 0), base + TrayEnable, L"このポインタを使う(&E)");
+        AppendMenuW(sub, MF_STRING, base + TraySettings, L"ウィンドウ・タブの設定を開く(&O)...");
+        std::wstring title = p.name + (p.connected ? L"" : L"（未接続）");
+        if (p.fixed) title += L" ― " + p.fixedText;
+        if (title.size() > 60) title = title.substr(0, 60) + L"…";
+        AppendMenuW(pointersMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title.c_str());
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pointersMenu), L"ポインタごとのウィンドウ・タブ(&W)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, L"終了(&X)");
     SetMenuDefaultItem(menu, IDM_TRAY_SETTINGS, FALSE);
+
     POINT pt;
     GetCursorPos(&pt);
     SetForegroundWindow(owner_);
-    TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, owner_, nullptr);
+    UINT cmd = static_cast<UINT>(
+        TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, owner_, nullptr));
     PostMessageW(owner_, WM_NULL, 0, 0);
-    DestroyMenu(menu);
+    DestroyMenu(menu);  // destroys the submenus too
+    return cmd;
 }
 
 }  // namespace mm::ui
