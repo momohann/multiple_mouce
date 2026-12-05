@@ -1,0 +1,52 @@
+// The engine owns everything that happens per input event. It runs on its own
+// thread with a hidden window that receives Raw Input, moves the pointers, draws
+// them and injects the resulting actions.
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/Settings.h"
+#include "platform/Win.h"
+
+namespace mm {
+
+class ConfigStore;
+
+struct DeviceStatus {
+    std::string configKey;   // settings key (for digitizers: the device part of the slot keys)
+    std::string product;
+    std::string path;
+    DeviceKind kind = DeviceKind::Unknown;
+    bool connected = false;
+    int activePointers = 0;  // pointers currently shown for this device
+};
+
+class Engine {
+public:
+    explicit Engine(ConfigStore& store);
+    ~Engine();
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+
+    // `ui` receives WM_MM_DEVICES_CHANGED / WM_MM_NOTIFY / WM_MM_ENGINE_STATE.
+    bool start(HWND ui);
+    void stop();
+
+    // ---- thread safe
+    std::vector<DeviceStatus> deviceStatuses() const;
+    // Flash the given pointers (settings keys; a device key also matches its slots).
+    // Empty = all pointers.
+    void highlight(const std::vector<std::string>& keys);
+    bool active() const;
+    // The user's Windows mouse settings (without the engine's temporary changes).
+    MouseValues systemMouseValues() const;
+
+    class Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace mm

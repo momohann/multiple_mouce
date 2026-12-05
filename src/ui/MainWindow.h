@@ -1,0 +1,151 @@
+// Settings window: pointer list on the left, per pointer settings tabs on the right.
+// Every change is applied immediately (live) and saved shortly afterwards.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/Settings.h"
+#include "engine/Engine.h"
+#include "platform/ConfigStore.h"
+#include "ui/Tray.h"
+#include "ui/UiKit.h"
+
+namespace mm::ui {
+
+// A set of two-way bindings between controls and a settings struct T.
+template <class T>
+struct BindingSet {
+    struct Item {
+        HWND ctrl = nullptr;
+        std::function<void(const T&)> load;     // settings -> control
+        std::function<void(T&)> store;          // control -> settings
+        std::function<void(const T&)> refresh;  // enable states / value labels
+    };
+    std::vector<Item> items;
+    Item* find(HWND h) {
+        for (auto& i : items) {
+            if (i.ctrl == h) return &i;
+        }
+        return nullptr;
+    }
+};
+
+class MainWindow {
+public:
+    static constexpr const wchar_t* kClassName = L"MultiMouseMain";
+
+    MainWindow(ConfigStore& store, Engine& engine);
+    ~MainWindow();
+
+    bool create();
+    HWND hwnd() const { return hwnd_; }
+    void showWindow();
+    bool preTranslate(MSG* msg);
+
+    std::function<void()> onExit;
+    std::function<void()> onHotkeysChanged;
+    std::function<void()> onRestartElevated;
+
+private:
+    enum Page { PageGeneral, PageMovement, PageDisplay, PageAppearance, PageHighlight, PageWindows, PageCount };
+
+    struct Row {
+        std::string key;
+        bool global = false;
+        bool editable = true;
+        bool configured = false;
+        bool connected = false;
+        int activePointers = 0;
+        DeviceKind kind = DeviceKind::Unknown;
+        std::string name;
+        std::string product;
+        std::string path;
+        std::vector<std::string> tags;
+    };
+
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
+
+    // MainWindow.cpp
+    void buildFrame();
+    void refreshList();
+    void fillTagCombo();
+    void onSelectionChanged();
+    void showPageFor(const Row* row);
+    void loadCurrent();
+    void refreshControls();
+    void onControl(HWND ctrl);
+    void commitPointer();
+    void commitGlobal();
+    void scheduleSave();
+    void updateStatusText();
+    void onNotify(NotifyCode code);
+    void toggleEnabled();
+    void highlightSelected();
+    void highlightTag();
+    void deleteSelected();
+    void chooseColor(Color& c);
+    void browseImage();
+    void refreshMonitorList();
+    LRESULT onCtlColor(HDC dc, HWND ctrl);
+    const Row* currentRow() const;
+
+    // MainWindowPages.cpp
+    void buildPages();
+    void buildGeneralPage(HWND page);
+    void buildMovementPage(HWND page);
+    void buildDisplayPage(HWND page);
+    void buildAppearancePage(HWND page);
+    void buildHighlightPage(HWND page);
+    void buildWindowsPage(HWND page);
+    void buildGlobalPage(HWND page);
+
+    // Control factories (design units inside a page).
+    HWND label(HWND page, const wchar_t* text, int x, int y, int w, int h = 20);
+    HWND edit(HWND page, int x, int y, int w, int h = 24, DWORD extraStyle = 0);
+    HWND check(HWND page, const wchar_t* text, int x, int y, int w, bool triState = false);
+    HWND radio(HWND page, const wchar_t* text, int x, int y, int w, bool group);
+    HWND combo(HWND page, int x, int y, int w, std::initializer_list<const wchar_t*> items);
+    HWND slider(HWND page, int x, int y, int w, int minV, int maxV);
+    HWND button(HWND page, const wchar_t* text, int x, int y, int w, int h = 26);
+    HWND swatch(HWND page, int x, int y, std::function<Color()> color);
+
+    ConfigStore& store_;
+    Engine& engine_;
+    HWND hwnd_ = nullptr;
+    Layout layout_;
+    Tray tray_;
+    UINT taskbarCreated_ = 0;
+    int nextId_ = 1000;
+    bool loading_ = false;
+
+    HWND list_ = nullptr;
+    HWND filter_ = nullptr;
+    HWND tab_ = nullptr;
+    HWND tagCombo_ = nullptr;
+    HWND status_ = nullptr;
+    HWND infoLabel_ = nullptr;
+    HWND pages_[PageCount] = {};
+    HWND globalPage_ = nullptr;
+    HWND monitorList_ = nullptr;
+    HWND absMonitorCombo_ = nullptr;
+    HWND kindNote_ = nullptr;
+
+    std::vector<Row> rows_;
+    std::string selectedKey_;
+    PointerSettings current_;
+    GlobalSettings global_;
+    AppConfig snapshot_;
+
+    BindingSet<PointerSettings> pointerBindings_;
+    BindingSet<GlobalSettings> globalBindings_;
+    std::map<HWND, std::function<void()>> actions_;
+    std::map<HWND, std::function<Color()>> swatches_;
+    std::map<COLORREF, HBRUSH> brushes_;
+    std::vector<std::string> monitorIds_;  // rows of monitorList_ / absMonitorCombo_ (index 0 = Windows)
+};
+
+}  // namespace mm::ui

@@ -1,0 +1,31 @@
+#include <windows.h>
+
+// Application manifest (common controls v6, per-monitor DPI v2, asInvoker).
+1 24 "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "MultiMouse - one pointer per input device"
+            VALUE "FileVersion", "0.1.0"
+            VALUE "InternalName", "MultiMouse"
+            VALUE "OriginalFilename", "MultiMouse.exe"
+            VALUE "ProductName", "MultiMouse"
+            VALUE "ProductVersion", "0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
