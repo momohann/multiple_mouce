@@ -144,8 +144,14 @@ void Engine::Impl::onTabResult(TabResult* r) {
 
 void Engine::Impl::sampleHiddenCursor() {
     uint64_t now = nowMs();
+    POINT cur{};
+    HWND atCursor = GetCursorPos(&cur) ? cursorWindowAt(cur.x, cur.y) : nullptr;
     for (auto it = hidingWindows_.begin(); it != hidingWindows_.end();) {
-        if (!app_windows::isShown(it->first)) it = hidingWindows_.erase(it);
+        // A record that the real cursor has not re-confirmed for a while is stale:
+        // otherwise a pointer that ended up hidden could never be shown again by
+        // moving it.
+        bool stale = it->first != atCursor && now - it->second > 4000;
+        if (!app_windows::isShown(it->first) || stale) it = hidingWindows_.erase(it);
         else ++it;
     }
     // Right after we moved the real cursor the window under it may not have set
@@ -157,6 +163,9 @@ void Engine::Impl::sampleHiddenCursor() {
     bool hidden = !(ci.flags & CURSOR_SHOWING) || ci.hCursor == nullptr;
     HWND w = cursorWindowAt(ci.ptScreenPos.x, ci.ptScreenPos.y);
     if (!w || app_windows::isOwnWindow(w)) return;
+    // Text editors hide the cursor while you type and show it again on the next
+    // mouse move; that is not an app that wants no pointer at all.
+    if (hidden && now - lastKeyTick_ < 1500) return;
     if (hidden) hidingWindows_[w] = now;
     else hidingWindows_.erase(w);
 }

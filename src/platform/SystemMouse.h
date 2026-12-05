@@ -22,7 +22,7 @@ void remove(const wchar_t* name);
 void recoverFromPreviousRun();
 }  // namespace restore_record
 
-// While active, ClickLock / pointer trails / Ctrl "show location" are disabled
+// While active, ClickLock / pointer trails / Ctrl "show location" / hide-while-typing are disabled
 // system-wide because the engine emulates them per pointer, and the double-click
 // time / wheel lines are switched to the values of the pointer that is acting.
 class SystemMouseGuard {

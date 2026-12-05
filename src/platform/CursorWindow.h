@@ -48,13 +48,16 @@ public:
     void setVisible(bool visible);
     bool visible() const { return visible_; }
     void bringToTop();
-    // Puts the pointer back on top when another top-most window (the taskbar, a
-    // menu ...) got above it. Cheap; rate limited unless `force`.
-    void ensureTop(bool force = false);
+    // True when a visible window that is not one of our pointers (the taskbar, a
+    // menu ...) is above this pointer. The engine then raises all pointers in a
+    // fixed order, so overlapping pointers never swap places.
+    bool coveredByOther() const;
     HWND hwnd() const { return hwnd_; }
     // True when the windows were created in the UI Access z-band (above the taskbar,
     // Start, the lock screen ...).
     static bool inUiAccessBand();
+    // True for the windows of our pointers (and their trails).
+    static bool isPointer(HWND h);
 
     // Pointer trails: ghost images at the given (older -> newer) hotspot positions.
     void setTrailCount(int count);
@@ -88,7 +91,6 @@ private:
     int y_ = 0;
     bool visible_ = false;
     bool hasContent_ = false;
-    uint64_t lastTopCheck_ = 0;
     std::vector<HWND> trails_;
 };
 

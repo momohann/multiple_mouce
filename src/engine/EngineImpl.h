@@ -2,6 +2,7 @@
 // Pointers.cpp (pointer movement, arbitration of the real mouse, visuals).
 #pragma once
 
+#include <climits>
 #include <atomic>
 #include <deque>
 #include <functional>
@@ -147,6 +148,7 @@ public:
     bool useGuard() const { return !opts_.secureDesktop; }
     bool imageAllowed(const std::string& path) const;
     bool lockScreenCovers();
+    void logTopWindows(const char* why);
     void raiseAll(bool force);
 
     // ---- administrator windows without UI Access (Engine.cpp)
@@ -166,6 +168,9 @@ public:
 
     void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
     void onDigitizer(DeviceRuntime& d, const RAWHID& hid);
+    void routeButtonsWithoutPointer(const RAWMOUSE& m);
+    void pollPenCursor();
+    bool penPossible() const;
     void onKeyboard(const RAWKEYBOARD& k);
     void onNativePen(int x, int y);
     void expireContacts();
@@ -265,6 +270,13 @@ public:
     bool ctrlDown_ = false;
     bool ctrlTap_ = false;
     uint64_t ctrlDownTick_ = 0;
+    uint64_t lastKeyTick_ = 0;
+    uint64_t lastPenTick_ = 0;
+    uint64_t lastMouseTick_ = 0;  // last movement of a physical mouse
+    POINT lastPolledCursor_{LONG_MIN, LONG_MIN};
+    bool penPollRunning_ = false;
+    uint64_t lastRaise_ = 0;
+    bool lockLogPending_ = false;  // last pen input (parsed HID pen or the native pen)  // last non-modifier key press
 
     // Windows / tabs.
     std::map<HWND, uint64_t> hidingWindows_;  // windows seen hiding the cursor -> when
@@ -299,6 +311,8 @@ enum : UINT_PTR {
     kTimerShape = 4,     // 50 ms while active: cursor state of the pointer at the real cursor
     kTimerYield = 5,     // 100 ms while yielding to an administrator window
     kTimerIdentify = 6,  // end of "identify" (names shown)
+    kTimerLockLog = 8,   // once, shortly after locking: diagnostics
+    kTimerPenPoll = 7,   // 15 ms while active and a pen exists: real cursor moved by the pen
 };
 inline constexpr uint64_t kIdentifyMs = 5000;
 

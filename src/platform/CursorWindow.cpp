@@ -405,6 +405,8 @@ static HWND createLayered() {
     return CreateWindowExW(ex, kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
 }
 
+bool CursorWindow::isPointer(HWND h) { return isPointerWindow(h); }
+
 bool CursorWindow::inUiAccessBand() {
     if (!g_bandTried && hasUiAccess()) {
         // No pointer window yet: try once with a throw-away window.
@@ -546,7 +548,6 @@ void CursorWindow::moveTo(int x, int y) {
     if (!hwnd_ || !hasContent_) return;
     SetWindowPos(hwnd_, nullptr, x - hot_.x, y - hot_.y, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-    ensureTop();
 }
 
 void CursorWindow::setVisible(bool visible) {
@@ -563,23 +564,17 @@ void CursorWindow::bringToTop() {
     const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
     for (HWND t : trails_) SetWindowPos(t, HWND_TOPMOST, 0, 0, 0, 0, flags);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, flags);
-    lastTopCheck_ = nowMs();
 }
 
-void CursorWindow::ensureTop(bool force) {
-    if (!hwnd_ || !visible_) return;
-    uint64_t now = nowMs();
-    if (!force && now - lastTopCheck_ < 100) return;
-    lastTopCheck_ = now;
+bool CursorWindow::coveredByOther() const {
+    if (!hwnd_ || !visible_) return false;
     // Is any visible window that is not one of our pointers above this one?
     HWND above = GetWindow(hwnd_, GW_HWNDPREV);
     for (int i = 0; above && i < 256; ++i) {
-        if (IsWindowVisible(above) && !isPointerWindow(above)) {
-            bringToTop();
-            return;
-        }
+        if (IsWindowVisible(above) && !isPointerWindow(above)) return true;
         above = GetWindow(above, GW_HWNDPREV);
     }
+    return false;
 }
 
 void CursorWindow::setTrailCount(int count) {

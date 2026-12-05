@@ -26,6 +26,27 @@ bool isModifierKey(USHORT vk) {
             return false;
     }
 }
+// Keys that type text. Enter, Tab, Esc, arrows, function keys, shortcuts and the
+// like do not count as "typing" for hide-while-typing (Windows itself hides the
+// pointer on any key, which is what made it vanish on Enter).
+bool isTypingKey(USHORT vk) {
+    if (vk == VK_SPACE || vk == VK_BACK) return true;
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) return true;
+    if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) return true;
+    if ((vk >= VK_OEM_1 && vk <= VK_OEM_3) || (vk >= VK_OEM_4 && vk <= VK_OEM_8) || vk == VK_OEM_102) return true;
+    return false;
+}
+
+// True when the foreground window has a text caret, i.e. the user is typing into a
+// text field rather than e.g. pressing keys in a game or a file list.
+bool foregroundHasCaret() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(fg, nullptr), &gti)) return false;
+    return gti.hwndCaret != nullptr || (gti.flags & GUI_CARETBLINKING) != 0;
+}
 }  // namespace
 
 // ====================================================================== settings
@@ -135,8 +156,10 @@ void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
         p.window->setTrailCount(trails);
         if (!trailsBefore || trails == 0) p.trail.clear();
     }
+    // Visual refresh only: flagging the pointer as moved would run the hover
+    // arbitration for every pointer and pull the real cursor over to another pointer
+    // (e.g. in the middle of dragging a slider in the settings window).
     p.visualDirty = true;
-    p.moved = true;
     updateVisibility(p);
     ensureAnimTimer();
 }
@@ -226,8 +249,20 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
         d.absolute = true;
         publishStatuses();
     }
-    Pointer* p = pointerForDevice(d, -1, true);
-    if (!p || !p->settings.enabled) return;
+    if (m.usButtonFlags & (RI_MOUSE_BUTTON_1_DOWN | RI_MOUSE_BUTTON_2_DOWN | RI_MOUSE_BUTTON_3_DOWN |
+                           RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN | RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)) {
+        ctrlTap_ = false;  // Ctrl+click / Ctrl+wheel is not a "show location" tap
+    }
+    // A collection that only ever sends buttons or the wheel (the side / macro
+    // buttons of a pen or tablet, a keyboard's mouse keys...) gets no pointer of its
+    // own: it acts on the pointer the user is working with.
+    Pointer* p = pointerForDevice(d, -1, hasMove);
+    if (!p) {
+        routeButtonsWithoutPointer(m);
+        return;
+    }
+    if (!p->settings.enabled) return;
+    if (hasMove) lastMouseTick_ = nowMs();
 
     if (absolute) {
         RectI target;
@@ -263,6 +298,40 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
     }
 }
 
+void Engine::Impl::routeButtonsWithoutPointer(const RAWMOUSE& m) {
+    USHORT f = m.usButtonFlags;
+    if (!f) return;
+    static const USHORT kDown[5] = {RI_MOUSE_BUTTON_1_DOWN, RI_MOUSE_BUTTON_2_DOWN, RI_MOUSE_BUTTON_3_DOWN,
+                                    RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_5_DOWN};
+    static const USHORT kUp[5] = {RI_MOUSE_BUTTON_1_UP, RI_MOUSE_BUTTON_2_UP, RI_MOUSE_BUTTON_3_UP,
+                                  RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP};
+    uint64_t now = nowMs();
+    // Right after the pen was used the real cursor is where the pen is: press there.
+    if (now - lastPenTick_ < 3000) {
+        for (int b = 0; b < 5; ++b) {
+            if (f & kDown[b]) injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), true);
+            if (f & kUp[b]) injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), false);
+        }
+        if (f & RI_MOUSE_WHEEL) injector_.wheel(static_cast<short>(m.usButtonData), false);
+        if (f & RI_MOUSE_HWHEEL) injector_.wheel(static_cast<short>(m.usButtonData), true);
+        return;
+    }
+    Pointer* p = findPointer(hoverOwner_);
+    if (!p) {
+        for (auto& [id, q] : pointers_) {
+            if (q->settings.enabled && shouldShow(*q) && (!p || q->lastMoveTick > p->lastMoveTick)) p = q.get();
+        }
+    }
+    if (!p || !p->settings.enabled) return;
+    if (p->moved) arbitrateMove(*p);
+    for (int b = 0; b < 5; ++b) {
+        if (f & kDown[b]) onButton(*p, b, true);
+        if (f & kUp[b]) onButton(*p, b, false);
+    }
+    if (f & RI_MOUSE_WHEEL) onWheel(*p, static_cast<short>(m.usButtonData), false);
+    if (f & RI_MOUSE_HWHEEL) onWheel(*p, static_cast<short>(m.usButtonData), true);
+}
+
 void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
     std::vector<DigitizerContact> contacts;
     for (DWORD i = 0; i < hid.dwCount; ++i) {
@@ -270,6 +339,7 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
     }
     uint64_t now = nowMs();
     bool changed = false;
+    if (d.info.kind == DeviceKind::Pen && !contacts.empty()) lastPenTick_ = now;
     for (const auto& c : contacts) {
         bool present = d.info.kind == DeviceKind::Pen ? c.inRange : c.tip;
         auto it = d.contacts.find(c.id);
@@ -284,6 +354,18 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
                 changed = true;
             }
             continue;
+        }
+        if (it == d.contacts.end() && d.info.kind == DeviceKind::Pen) {
+            // A pen has one pointer: the eraser end or a barrel / macro button can
+            // report under another contact id, which must not become a new pointer.
+            if (!d.contacts.empty()) {
+                DeviceRuntime::Contact keep = d.contacts.begin()->second;
+                d.contacts.clear();
+                it = d.contacts.emplace(c.id, DeviceRuntime::Contact{keep.slot, now}).first;
+            } else {
+                it = d.contacts.emplace(c.id, DeviceRuntime::Contact{0, now}).first;
+                changed = true;
+            }
         }
         if (it == d.contacts.end()) {
             int slot = 0;
@@ -343,6 +425,7 @@ void Engine::Impl::onNativePen(int x, int y) {
     bool wasPresent = p->present;
     p->present = true;
     p->nativeTick = now;
+    lastPenTick_ = now;
     setPosition(*p, PointD{static_cast<double>(x), static_cast<double>(y)});
     if (!wasPresent) {
         updateVisibility(*p);
@@ -350,6 +433,37 @@ void Engine::Impl::onNativePen(int x, int y) {
     }
     // The pen moved the real cursor: the next injected move must not be skipped.
     injector_.invalidatePosition();
+}
+
+bool Engine::Impl::penPossible() const {
+    if (nativePen_) return true;
+    for (const auto& [h, d] : devices_) {
+        if (d->info.kind == DeviceKind::Pen) return true;
+    }
+    return false;
+}
+
+// Windows turns pen input into mouse input (which the hook sees) only for windows
+// that do not handle WM_POINTER themselves - our own window, title bars, windows that
+// are still loading. Over every other window the pen still moves the real cursor, so
+// watch the cursor: a move that neither we nor a mouse made comes from the pen.
+void Engine::Impl::pollPenCursor() {
+    if (!active_ || yielding_) return;
+    POINT cp{};
+    if (!GetCursorPos(&cp)) return;
+    if (cp.x == lastPolledCursor_.x && cp.y == lastPolledCursor_.y) return;
+    lastPolledCursor_ = cp;
+    uint64_t now = nowMs();
+    if (injector_.cursorAt(cp.x, cp.y)) return;           // where we put it
+    if (now - injector_.lastMoveTick() < 80) return;     // our own move may still be landing
+    if (now - lastMouseTick_ < 80) return;               // a mouse is driving the cursor
+    for (const auto& [id, p] : pointers_) {
+        // A pen parsed from its own reports is drawn from those.
+        if (p->digitizer && !isNativePen(*p) && p->kind == DeviceKind::Pen && p->present && now - p->lastHidTick < 500) {
+            return;
+        }
+    }
+    onNativePen(cp.x, cp.y);
 }
 
 void Engine::Impl::expireContacts() {
@@ -405,6 +519,9 @@ void Engine::Impl::onKeyboard(const RAWKEYBOARD& k) {
     if (up) return;
     ctrlTap_ = false;
     if (!active_ || isModifierKey(vk)) return;
+    lastKeyTick_ = now;
+    if (ctrlDown_ || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) return;
+    if (!isTypingKey(vk) || !foregroundHasCaret()) return;
     // "Hide pointer while typing" applies to the pointer that owns the real mouse.
     if (Pointer* p = findPointer(hoverOwner_)) {
         if (p->mouse.hideWhileTyping && !p->hiddenByTyping) {
@@ -734,7 +851,7 @@ void Engine::Impl::updateVisibility(Pointer& p) {
     if (show) p.window->moveTo(roundi(p.pos.x), roundi(p.pos.y));
     bool was = p.window->visible();
     p.window->setVisible(show);
-    if (show && !was) p.window->bringToTop();
+    if (show && !was) raiseAll(true);
     if (was != show) publishStatuses();
 }
 
@@ -795,6 +912,7 @@ void Engine::Impl::flushVisuals() {
             if (!p->window->visible()) updateVisibility(*p);
         }
     }
+    raiseAll(false);
 }
 
 void Engine::Impl::animationTick() {
@@ -919,7 +1037,6 @@ void Engine::Impl::setIdentify(bool on) {
         p->visualDirty = true;
         if (p->window && p->window->visible()) {
             renderPointer(*p);
-            if (on) startAnim(*p, HighlightAnim::Flash, static_cast<uint64_t>(p->settings.highlight.durationMs));
         }
     }
 }

@@ -69,7 +69,7 @@ void Engine::highlight(const std::vector<std::string>& keys) {
                     if (p->key == k || (splitSlotKey(p->key, base, slot) && base == k)) match = true;
                 }
                 if (match) {
-                    d->startAnim(*p, HighlightAnim::Flash, static_cast<uint64_t>(p->settings.highlight.durationMs) * 2);
+                    d->startAnim(*p, HighlightAnim::Flash, static_cast<uint64_t>(p->settings.highlight.durationMs));
                 }
             }
         });
@@ -268,7 +268,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 baseSize_ = cursor_images::baseSize();
                 for (auto& [id, p] : pointers_) {
                     p->visualDirty = true;
-                    p->moved = true;
+                    updateVisibility(*p);
                 }
             }
             onSystemSettingsChanged();
@@ -279,6 +279,10 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) lockCovered_ = false;
             logf("session %s", wp == WTS_SESSION_LOCK ? "locked" : wp == WTS_SESSION_UNLOCK ? "unlocked" : "changed");
             updateActive();
+            if (wp == WTS_SESSION_LOCK) {
+                lockLogPending_ = true;
+                SetTimer(hwnd_, kTimerLockLog, 1500, nullptr);
+            }
             return 0;
         case WM_POWERBROADCAST:
             if (wp == PBT_APMRESUMEAUTOMATIC) {
@@ -305,6 +309,14 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     updateActive();
                     checkRawInputHealth();
+                    {
+                        bool want = active_ && penPossible();
+                        if (want != penPollRunning_) {
+                            penPollRunning_ = want;
+                            if (want) SetTimer(hwnd_, kTimerPenPoll, 15, nullptr);
+                            else KillTimer(hwnd_, kTimerPenPoll);
+                        }
+                    }
                     if (active_) {
                         if (!canDriveElevated_) checkElevated();
                         updateWindowTargets();
@@ -329,6 +341,18 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kTimerIdentify:
                     setIdentify(false);
                     break;
+                case kTimerLockLog:
+                    KillTimer(hwnd_, kTimerLockLog);
+                    if (lockLogPending_ && sessionLocked_) {
+                        lockLogPending_ = false;
+                        logTopWindows("locked");
+                        logf("lock screen check: uiAccessBand=%d covers=%d active=%d", CursorWindow::inUiAccessBand(),
+                             active_ ? lockScreenCovers() : -1, active_);
+                    }
+                    break;
+                case kTimerPenPoll:
+                    pollPenCursor();
+                    break;
             }
             return 0;
         case WM_CLOSE:
@@ -341,6 +365,8 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kTimerShape);
             KillTimer(hwnd_, kTimerYield);
             KillTimer(hwnd_, kTimerIdentify);
+            KillTimer(hwnd_, kTimerPenPoll);
+            KillTimer(hwnd_, kTimerLockLog);
             PostQuitMessage(0);
             return 0;
     }
@@ -756,8 +782,18 @@ void Engine::Impl::processCommands() {
 }
 
 void Engine::Impl::raiseAll(bool force) {
+    uint64_t now = nowMs();
+    if (!force && now - lastRaise_ < 100) return;
+    lastRaise_ = now;
+    // pointers_ is ordered by id: raising in that order always leaves the same
+    // pointer on top where pointers overlap.
+    bool need = force;
     for (auto& [id, p] : pointers_) {
-        if (p->window && p->window->visible()) p->window->ensureTop(force);
+        if (!need && p->window && p->window->visible() && p->window->coveredByOther()) need = true;
+    }
+    if (!need) return;
+    for (auto& [id, p] : pointers_) {
+        if (p->window && p->window->visible()) p->window->bringToTop();
     }
 }
 
@@ -798,7 +834,51 @@ bool Engine::Impl::lockScreenCovers() {
             return FALSE;
         },
         reinterpret_cast<LPARAM>(&ctx));
-    return ctx.result == 1;
+    if (ctx.result == 1) return true;
+    // The lock screen is not always a window of LockApp.exe (it can be hosted by
+    // another process): while locked, any large window above a pointer means the
+    // pointers cannot be seen.
+    for (HWND own : ours) {
+        HMONITOR mon = MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(mon, &mi)) continue;
+        LONG mw = mi.rcMonitor.right - mi.rcMonitor.left;
+        LONG mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        HWND above = GetWindow(own, GW_HWNDPREV);
+        for (int i = 0; above && i < 256; ++i) {
+            if (IsWindowVisible(above) && !CursorWindow::isPointer(above)) {
+                RECT r{};
+                GetWindowRect(above, &r);
+                if ((r.right - r.left) * 10 >= mw * 9 && (r.bottom - r.top) * 10 >= mh * 9) return true;
+            }
+            above = GetWindow(above, GW_HWNDPREV);
+        }
+    }
+    return false;
+}
+
+// Diagnostics for the lock screen: the top of the z-order right after locking.
+void Engine::Impl::logTopWindows(const char* why) {
+    struct Ctx {
+        int n = 0;
+    } ctx;
+    logf("top windows (%s):", why);
+    EnumWindows(
+        [](HWND w, LPARAM lp) -> BOOL {
+            auto* c = reinterpret_cast<Ctx*>(lp);
+            if (!IsWindowVisible(w)) return TRUE;
+            wchar_t cls[96] = {};
+            GetClassNameW(w, cls, 96);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(w, &pid);
+            RECT r{};
+            GetWindowRect(w, &r);
+            logf("  %p %s [%s] %ld,%ld %ldx%ld", static_cast<void*>(w), narrow(cls).c_str(),
+                 narrow(processImageName(pid)).c_str(), r.left, r.top, r.right - r.left, r.bottom - r.top);
+            return ++c->n < 15;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
 }
 
 // ====================================================================== administrator windows
