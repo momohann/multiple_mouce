@@ -9,8 +9,7 @@ namespace mm {
 
 ConfigStore::ConfigStore(std::wstring path) : path_(std::move(path)) {}
 
-namespace {
-bool readFile(const std::wstring& path, std::string& out) {
+bool readWholeFile(const std::wstring& path, std::string& out) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -42,11 +41,16 @@ bool writeFileAtomic(const std::wstring& path, const std::string& data) {
     }
     return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
-}  // namespace
+
+bool ConfigStore::reload() {
+    if (!load()) return false;
+    notify(nullptr);
+    return true;
+}
 
 bool ConfigStore::load() {
     std::string text;
-    if (!readFile(path_, text)) {
+    if (!readWholeFile(path_, text)) {
         logf("config: no file, using defaults");
         return false;
     }

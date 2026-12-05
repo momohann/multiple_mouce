@@ -23,7 +23,8 @@ void CALLBACK desktopSwitchProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, D
 
 // ====================================================================== Engine
 
-Engine::Engine(ConfigStore& store) : impl_(std::make_unique<Impl>(store)) {}
+Engine::Engine(ConfigStore& store, EngineOptions options)
+    : impl_(std::make_unique<Impl>(store, std::move(options))) {}
 Engine::~Engine() { stop(); }
 bool Engine::start(HWND ui) { return impl_->start(ui); }
 void Engine::stop() { impl_->stop(); }
@@ -37,6 +38,11 @@ MouseValues Engine::systemMouseValues() const {
 std::vector<DeviceStatus> Engine::deviceStatuses() const {
     std::lock_guard<std::mutex> lock(impl_->statusMutex_);
     return impl_->statuses_;
+}
+
+std::vector<PointerInfo> Engine::pointerInfos() const {
+    std::lock_guard<std::mutex> lock(impl_->statusMutex_);
+    return impl_->pointerInfos_;
 }
 
 void Engine::highlight(const std::vector<std::string>& keys) {
@@ -105,8 +111,9 @@ void Engine::Impl::threadMain(HANDLE ready) {
     desktopHook_ = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr,
                                    desktopSwitchProc, 0, 0, WINEVENT_OUTOFCONTEXT);
     if (!input_hook::start()) {
-        PostMessageW(ui_, WM_MM_NOTIFY, static_cast<WPARAM>(NotifyCode::HookFailed), 0);
+        if (ui_) PostMessageW(ui_, WM_MM_NOTIFY, static_cast<WPARAM>(NotifyCode::HookFailed), 0);
     }
+    tabWorker_.start();
     enumerateDevices();
     SetTimer(hwnd_, kTimerSlow, 250, nullptr);
     SetTimer(hwnd_, kTimerTopmost, 1000, nullptr);
@@ -114,8 +121,8 @@ void Engine::Impl::threadMain(HANDLE ready) {
     publishStatuses();
     SetEvent(ready);
 
-    logf("engine started: %zu monitors, %zu devices, touch injection %s", monitors_.size(), devices_.size(),
-         injector_.touchAvailable() ? "available" : "unavailable");
+    logf("engine started: %zu monitors, %zu devices, touch injection %s%s", monitors_.size(), devices_.size(),
+         injector_.touchAvailable() ? "available" : "unavailable", opts_.secureDesktop ? " (secure desktop)" : "");
 
     MSG msg;
     bool quit = false;
@@ -140,6 +147,7 @@ void Engine::Impl::threadMain(HANDLE ready) {
 
     // Shutdown.
     deactivate();
+    tabWorker_.stop();
     input_hook::stop();
     if (desktopHook_) UnhookWinEvent(desktopHook_);
     WTSUnRegisterSessionNotification(hwnd_);
@@ -181,6 +189,9 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MM_ENGINE_COMMAND:
             processCommands();
             return 0;
+        case WM_MM_TAB_RESULT:
+            onTabResult(reinterpret_cast<TabResult*>(lp));
+            return 0;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
             onDisplayChange();
@@ -206,17 +217,16 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     if (input_hook::watchdogTripped() && active_ && config_.global.hideSystemCursor) {
                         system_cursor::hide();
                     }
+                    // The process on the other desktop (user app / secure desktop helper)
+                    // may have restored the cursors right after we hid them.
+                    if (active_ && config_.global.hideSystemCursor) system_cursor::ensureHidden();
                     expireContacts();
                     updateActive();
                     checkRawInputHealth();
                     if (active_) {
-                        CURSORINFO ci{};
-                        ci.cbSize = sizeof(ci);
-                        bool hidden = GetCursorInfo(&ci) && !(ci.flags & CURSOR_SHOWING);
-                        if (hidden != appHidCursor_) {
-                            appHidCursor_ = hidden;
-                            for (auto& [id, p] : pointers_) updateVisibility(*p);
-                        }
+                        updateWindowTargets();
+                        sampleHiddenCursor();
+                        refreshHiddenByApp();
                     }
                     break;
                 }
@@ -430,9 +440,7 @@ void Engine::Impl::onDisplayChange() {
     injector_.invalidatePosition();
     for (auto& [h, d] : devices_) refreshDigitizerTarget(*d);
     for (auto& [id, p] : pointers_) {
-        p->allowed = allowedRects(p->settings);
-        PointD c = confinePoint(p->pos, p->pos, p->allowed);
-        if (c.x != p->pos.x || c.y != p->pos.y) setPosition(*p, c);
+        refreshAllowed(*p);
         p->visualDirty = true;
         p->moved = true;
     }
@@ -499,28 +507,55 @@ void Engine::Impl::checkRawInputHealth() {
     }
 }
 
-bool Engine::Impl::inputDesktopIsDefault() {
-    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-    if (!desk) return false;  // access denied => secure desktop (lock screen / UAC)
-    wchar_t name[64] = {};
+namespace {
+std::wstring desktopName(HDESK desk) {
+    wchar_t name[128] = {};
     DWORD needed = 0;
-    bool isDefault = GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &needed) &&
-                     _wcsicmp(name, L"Default") == 0;
-    CloseDesktop(desk);
-    return isDefault;
+    if (!desk || !GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name) - sizeof(wchar_t), &needed)) return {};
+    return name;
+}
+}  // namespace
+
+// True when the desktop receiving input is the one this engine lives on: "Default"
+// for the user app, "Winlogon" for the secure desktop helper.
+bool Engine::Impl::inputDesktopIsOwn() {
+    HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!input) return false;  // access denied => a desktop we may not use (secure desktop)
+    std::wstring inputName = desktopName(input);
+    CloseDesktop(input);
+    std::wstring own = desktopName(GetThreadDesktop(GetCurrentThreadId()));
+    return !inputName.empty() && _wcsicmp(inputName.c_str(), own.c_str()) == 0;
 }
 
 void Engine::Impl::updateActive() {
-    secureDesktop_ = !inputDesktopIsDefault();
-    bool want = config_.global.enabled && !sessionLocked_ && !secureDesktop_ && !rawInputBroken_;
+    bool own = inputDesktopIsOwn();
+    uint64_t now = nowMs();
+    if (!own) ownDesktopSince_ = 0;
+    else if (ownDesktopSince_ == 0) ownDesktopSince_ = now;
+    foreignDesktop_ = !own;
+    // The secure desktop helper waits a moment after a desktop switch so the user
+    // app has put the system cursor back before the helper hides it again.
+    bool settled = own && (!opts_.secureDesktop || now - ownDesktopSince_ >= 300);
+    bool locked = !opts_.secureDesktop && sessionLocked_;
+    bool want = config_.global.enabled && settled && !locked && !rawInputBroken_;
     if (want && !active_) activate();
     else if (!want && active_) deactivate();
+}
+
+bool Engine::Impl::imageAllowed(const std::string& path) const {
+    if (opts_.trustedImageDir.empty() || path.empty()) return true;
+    wchar_t full[MAX_PATH * 2] = {};
+    DWORD n = GetFullPathNameW(widen(path).c_str(), MAX_PATH * 2, full, nullptr);
+    if (n == 0 || n >= MAX_PATH * 2) return false;
+    std::wstring dir = opts_.trustedImageDir;
+    if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
+    return _wcsnicmp(full, dir.c_str(), dir.size()) == 0;
 }
 
 void Engine::Impl::activate() {
     active_ = true;
     activeFlag_ = true;
-    guard_.begin();
+    if (useGuard()) guard_.begin();
     publishSystemValues();
     input_hook::setBlockForeignInjected(config_.global.syntheticAsPointer);
     if (config_.global.hideSystemCursor) system_cursor::hide();
@@ -543,11 +578,16 @@ void Engine::Impl::deactivate() {
     }
     input_hook::setBlocking(false);
     system_cursor::restore();
-    guard_.end();
+    if (useGuard()) guard_.end();
     active_ = false;
     activeFlag_ = false;
-    for (auto& [id, p] : pointers_) updateVisibility(*p);
-    logf("engine paused (enabled=%d locked=%d secure=%d)", config_.global.enabled, sessionLocked_, secureDesktop_);
+    hidingWindows_.clear();
+    for (auto& [id, p] : pointers_) {
+        p->hiddenByApp = false;
+        updateVisibility(*p);
+    }
+    logf("engine paused (enabled=%d locked=%d foreignDesktop=%d)", config_.global.enabled, sessionLocked_,
+         foreignDesktop_);
     if (ui_) PostMessageW(ui_, WM_MM_ENGINE_STATE, 0, 0);
 }
 

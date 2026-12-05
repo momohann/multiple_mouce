@@ -47,6 +47,9 @@ enum : UINT {
     WM_MM_TRAY,                         // ui: tray icon callback
     WM_MM_SHOW_SETTINGS,                // ui: bring the settings window up (second instance)
     WM_MM_ENGINE_STATE,                 // ui: engine enabled/paused state changed
+    WM_MM_TAB_RESULT,                   // engine: tab switch finished (lParam = TabResult*)
+    WM_MM_TABS_LISTED,                  // ui: window / tab list ready (lParam = heap result)
+    WM_MM_POINTER_INFO,                 // ui: a pointer's window / visibility info changed
 };
 
 enum class NotifyCode : WPARAM {

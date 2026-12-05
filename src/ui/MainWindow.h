@@ -9,6 +9,7 @@
 
 #include "core/Settings.h"
 #include "engine/Engine.h"
+#include "platform/AppTabs.h"
 #include "platform/ConfigStore.h"
 #include "ui/Tray.h"
 #include "ui/UiKit.h"
@@ -33,6 +34,19 @@ struct BindingSet {
     }
 };
 
+// One row of the window / tab picker.
+struct TargetRow {
+    std::string exe;
+    std::string title;
+    std::string tab;  // empty: the window itself
+    bool selectedTab = false;
+};
+// Result of the background tab enumeration (WM_MM_TABS_LISTED).
+struct TargetListing {
+    uint64_t generation = 0;
+    std::vector<TargetRow> rows;
+};
+
 class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"MultiMouseMain";
@@ -50,7 +64,16 @@ public:
     std::function<void()> onRestartElevated;
 
 private:
-    enum Page { PageGeneral, PageMovement, PageDisplay, PageAppearance, PageHighlight, PageWindows, PageCount };
+    enum Page {
+        PageGeneral,
+        PageMovement,
+        PageTarget,  // window / tab ("使用するタブ")
+        PageDisplay,
+        PageAppearance,
+        PageHighlight,
+        PageWindows,
+        PageCount
+    };
 
     struct Row {
         std::string key;
@@ -90,6 +113,13 @@ private:
     void chooseColor(Color& c);
     void browseImage();
     void refreshMonitorList();
+    void refreshTargetList();
+    void onTargetListed(TargetListing* listing);
+    void fillTargetList();
+    void onTargetPicked(int index);
+    void updateTargetStatus();
+    void updateSecureStatus();
+    void runSecureCommand(bool enable);
     LRESULT onCtlColor(HDC dc, HWND ctrl);
     const Row* currentRow() const;
 
@@ -97,6 +127,7 @@ private:
     void buildPages();
     void buildGeneralPage(HWND page);
     void buildMovementPage(HWND page);
+    void buildTargetPage(HWND page);
     void buildDisplayPage(HWND page);
     void buildAppearancePage(HWND page);
     void buildHighlightPage(HWND page);
@@ -133,6 +164,11 @@ private:
     HWND monitorList_ = nullptr;
     HWND absMonitorCombo_ = nullptr;
     HWND kindNote_ = nullptr;
+    HWND targetList_ = nullptr;
+    HWND targetStatus_ = nullptr;
+    HWND secureStatus_ = nullptr;
+    HWND secureOn_ = nullptr;
+    HWND secureOff_ = nullptr;
 
     std::vector<Row> rows_;
     std::string selectedKey_;
@@ -146,6 +182,9 @@ private:
     std::map<HWND, std::function<Color()>> swatches_;
     std::map<COLORREF, HBRUSH> brushes_;
     std::vector<std::string> monitorIds_;  // rows of monitorList_ / absMonitorCombo_ (index 0 = Windows)
+    std::vector<TargetRow> targetRows_;    // rows of targetList_
+    uint64_t targetGeneration_ = 0;
+    app_tabs::ComWorker worker_;           // UI Automation calls off the UI thread
 };
 
 }  // namespace mm::ui

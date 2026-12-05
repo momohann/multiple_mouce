@@ -61,7 +61,7 @@ struct MovementSettings {
     bool invertY = false;
 };
 
-// Which monitors a pointer may use.
+// Which displays (monitors) a pointer may use.
 struct DisplaySettings {
     // Monitor ids (see platform/Monitors). Empty = every monitor, i.e. the standard
     // Windows behaviour of moving across the whole desktop.
@@ -137,14 +137,43 @@ struct MouseValues {
 
 MouseValues resolve(const WindowsMouseOverrides& o, const MouseValues& system);
 
+// Which application window / tab a pointer uses ("使用するタブ").
+// Terms follow Windows: a window is an application window (as listed by Alt+Tab),
+// a tab is an application tab inside it (Settings > System > Multitasking calls
+// them "アプリのタブ"). Displays (monitors) are configured in DisplaySettings.
+enum class WindowTargetMode {
+    Standard,  // Windows behaviour: the window / tab this pointer clicked last
+    Fixed,     // a window / tab chosen in the settings (matched by the rule below)
+};
+const char* toString(WindowTargetMode m);
+WindowTargetMode windowTargetModeFromString(const std::string& s);
+
+// What happens to the pointer when a game / video hides the cursor.
+enum class HiddenCursorRule {
+    OtherWindow,  // show only while this pointer uses a different, visible window
+    Always,       // always show
+    Never,        // hide like the Windows cursor
+};
+const char* toString(HiddenCursorRule r);
+HiddenCursorRule hiddenCursorRuleFromString(const std::string& s);
+
+struct WindowTargetSettings {
+    WindowTargetMode mode = WindowTargetMode::Standard;
+    // Fixed mode rule. Empty fields match anything; comparisons are case-insensitive
+    // and "contains" based so they survive title changes.
+    std::string process;        // executable file name, e.g. "msedge.exe"
+    std::string titleContains;  // part of the window title
+    std::string tabContains;    // part of the tab name (empty: no particular tab)
+    bool confine = true;        // keep the pointer inside the window
+    HiddenCursorRule hiddenCursor = HiddenCursorRule::OtherWindow;
+};
+
 struct PointerSettings {
     std::string name;
     std::vector<std::string> tags;
     std::string notes;
     bool enabled = true;
-    // Keep drawing the pointer even when an application hides the cursor
-    // (full screen video, games, ShowCursor(FALSE)...).
-    bool alwaysVisible = true;
+    WindowTargetSettings target;
     MovementSettings movement;
     DisplaySettings display;
     AppearanceSettings appearance;

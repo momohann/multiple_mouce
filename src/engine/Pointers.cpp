@@ -63,17 +63,63 @@ std::vector<RectI> Engine::Impl::allowedRects(const PointerSettings& s) const {
     return rects;
 }
 
+namespace {
+bool sameTarget(const WindowTargetSettings& a, const WindowTargetSettings& b) {
+    return a.mode == b.mode && a.process == b.process && a.titleContains == b.titleContains &&
+           a.tabContains == b.tabContains;
+}
+}  // namespace
+
+void Engine::Impl::refreshAllowed(Pointer& p) {
+    std::vector<RectI> rects = allowedRects(p.settings);
+    if (p.windowConfined && !p.windowRect.empty() && !p.digitizer) {
+        // Fixed window: the part of the allowed displays covered by the window.
+        std::vector<RectI> clipped;
+        for (const auto& r : rects) {
+            RectI c{std::max(r.left, p.windowRect.left), std::max(r.top, p.windowRect.top),
+                    std::min(r.right, p.windowRect.right), std::min(r.bottom, p.windowRect.bottom)};
+            if (!c.empty()) clipped.push_back(c);
+        }
+        if (!clipped.empty()) rects = std::move(clipped);
+    }
+    p.allowed = std::move(rects);
+    PointD c = confinePoint(p.pos, p.pos, p.allowed);
+    if (!p.digitizer && (c.x != p.pos.x || c.y != p.pos.y)) setPosition(p, c);
+}
+
 void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
     bool trailsBefore = p.mouse.trails > 1;
+    bool targetChanged = !sameTarget(p.settings.target, s.target);
     p.settings = s;
+    if (!imageAllowed(s.appearance.imagePath)) {
+        // Secure desktop: only images copied into the protected folder are drawn.
+        p.settings.appearance.imagePath.clear();
+        if (p.settings.appearance.shape == CursorShape::Image) p.settings.appearance.shape = CursorShape::Arrow;
+    }
     p.mouse = resolve(s.windows, guard_.original());
     p.motion.movement = s.movement;
     p.motion.pointerSpeed = p.mouse.pointerSpeed;
     p.motion.enhancePrecision = p.mouse.enhancePrecision;
     p.motion.curve = curve_;
-    p.allowed = allowedRects(s);
-    PointD c = confinePoint(p.pos, p.pos, p.allowed);
-    if (!p.digitizer && (c.x != p.pos.x || c.y != p.pos.y)) setPosition(p, c);
+    if (targetChanged) {
+        p.lastWindowSearch = 0;
+        p.tabSettledTitle.clear();
+        p.windowFound = true;
+        if (s.target.mode == WindowTargetMode::Fixed) {
+            p.usingWnd = nullptr;
+            p.usingText.clear();
+            if (active_) updateWindowTargets();
+        } else {
+            p.windowConfined = false;
+            p.windowRect = {};
+            publishPointerInfo();
+        }
+    }
+    if (!s.target.confine || s.target.mode != WindowTargetMode::Fixed) {
+        p.windowConfined = false;
+        p.windowRect = {};
+    }
+    refreshAllowed(p);
     if (!p.mouse.clickLock && p.clickLocked) {
         p.clickLocked = false;
         p.releaseOnNextUp = false;
@@ -128,6 +174,7 @@ Pointer* Engine::Impl::pointerForDevice(DeviceRuntime& d, int slot, bool create)
     raw->lastMoveTick = nowMs();
     logf("pointer %u created for %s (%s)", raw->id, raw->key.c_str(), toString(raw->kind));
     publishStatuses();
+    publishPointerInfo();
     return raw;
 }
 
@@ -145,6 +192,7 @@ void Engine::Impl::removePointer(uint32_t id) {
     if (hoverOwner_ == id) hoverOwner_ = 0;
     pointers_.erase(id);
     publishStatuses();
+    publishPointerInfo();
 }
 
 // ====================================================================== input
@@ -208,6 +256,7 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
             if (it != d.contacts.end()) {
                 if (Pointer* p = pointerForDevice(d, it->second.slot, false)) {
                     p->present = false;
+                    p->digitizerTip = false;
                     updateVisibility(*p);
                 }
                 d.contacts.erase(it);
@@ -241,6 +290,8 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
         bool wasPresent = p->present;
         p->present = true;
         setPosition(*p, np);
+        if (c.tip && !p->digitizerTip) onPointerClick(*p);  // pen / finger touched a window
+        p->digitizerTip = c.tip;
         if (!wasPresent) updateVisibility(*p);
     }
     if (changed) publishStatuses();
@@ -384,6 +435,17 @@ void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
     uint64_t now = nowMs();
     bool primary = logical == MouseButton::Left;
 
+    // Fixed window / tab: a click into the window while another tab is active only
+    // switches the tab.
+    if (down && !(p.logicalDown & buttonBit(logical)) && maybeSwitchTab(p)) {
+        p.swallowed |= buttonBit(logical);
+        return;
+    }
+    if (!down && (p.swallowed & buttonBit(logical))) {
+        p.swallowed &= ~buttonBit(logical);
+        return;
+    }
+
     if (down) {
         if (primary && p.mouse.clickLock) {
             if (p.clickLocked) {
@@ -419,6 +481,7 @@ void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
 
 void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
     uint64_t now = nowMs();
+    onPointerClick(p);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
     if (buttonOwner_ == 0 || buttonOwner_ == p.id) {
         ensureRealCursor(p);
@@ -435,7 +498,7 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
             double lim = std::max(GetSystemMetrics(SM_CXDOUBLECLK), GetSystemMetrics(SM_CYDOUBLECLK));
             if (std::sqrt(dx * dx + dy * dy) <= lim) dbl = 1;
         }
-        guard_.applyDoubleClickTime(dbl);
+        if (useGuard()) guard_.applyDoubleClickTime(dbl);
 
         if (!isProcessElevated() && now - lastElevatedNotify_ > 30000) {
             if (isWindowHigherIntegrity(WindowFromPoint(POINT{x, y}))) {
@@ -498,9 +561,9 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
         int base = sys.wheelScrollLines;
         if (mine < 0 || base <= 0) {
             // Page scrolling cannot be expressed by scaling: switch the setting.
-            guard_.applyWheelScrollLines(mine);
+            if (useGuard()) guard_.applyWheelScrollLines(mine);
         } else {
-            guard_.applyWheelScrollLines(base);
+            if (useGuard()) guard_.applyWheelScrollLines(base);
             if (mine != base) {
                 p.wheelAccum += static_cast<double>(delta) * mine / base;
                 out = static_cast<int>(p.wheelAccum);
@@ -538,6 +601,7 @@ void Engine::Impl::releaseAll() {
         p->touchContact = -1;
         p->clickLocked = false;
         p->releaseOnNextUp = false;
+        p->swallowed = 0;
     }
     injector_.touchCancelAll();
     buttonOwner_ = 0;
@@ -548,7 +612,7 @@ void Engine::Impl::releaseAll() {
 bool Engine::Impl::shouldShow(const Pointer& p) const {
     if (!active_ || !p.settings.enabled || p.hiddenByTyping) return false;
     if (p.digitizer && (!p.present || !config_.global.showDigitizerPointers)) return false;
-    if (appHidCursor_ && !p.settings.alwaysVisible && p.id == hoverOwner_) return false;
+    if (p.hiddenByApp) return false;  // a game / video hid the cursor (HiddenCursorRule)
     return true;
 }
 

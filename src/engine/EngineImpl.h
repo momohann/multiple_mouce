@@ -14,6 +14,7 @@
 #include "core/DeviceId.h"
 #include "core/Settings.h"
 #include "engine/Engine.h"
+#include "platform/AppTabs.h"
 #include "platform/ConfigStore.h"
 #include "platform/CursorWindow.h"
 #include "platform/HidDigitizer.h"
@@ -51,11 +52,12 @@ struct Pointer {
     PointerSettings settings;
     MouseValues mouse;         // resolved Windows mouse settings for this pointer
     MotionParams motion;
-    std::vector<RectI> allowed;  // monitors the pointer may use
+    std::vector<RectI> allowed;  // displays (and window) the pointer may move in
 
     PointD pos;
     bool moved = false;
     bool present = true;        // digitizers: contact currently in range
+    bool digitizerTip = false;  // digitizers: touching the surface
     bool hiddenByTyping = false;
     uint64_t lastMoveTick = 0;
 
@@ -69,6 +71,18 @@ struct Pointer {
     double wheelAccum = 0.0;
     double hwheelAccum = 0.0;
 
+    // Window / tab this pointer uses (see WindowTargetSettings).
+    HWND usingWnd = nullptr;     // standard: app window clicked last; fixed: matched window
+    std::string usingText;       // description shown in the settings window
+    bool windowFound = true;     // fixed mode: a matching window exists
+    uint64_t lastWindowSearch = 0;
+    bool windowConfined = false; // fixed + confine: movement limited to windowRect
+    RectI windowRect;
+    bool hiddenByApp = false;    // a game / video hid the cursor (HiddenCursorRule)
+    uint32_t swallowed = 0;      // buttons whose press switched the tab instead
+    uint64_t lastTabSwitch = 0;
+    std::string tabSettledTitle; // window title when the tab question was last settled
+
     // Visuals.
     std::unique_ptr<CursorWindow> window;
     bool visualDirty = true;
@@ -79,9 +93,15 @@ struct Pointer {
     std::deque<POINT> trail;
 };
 
+// Result of a background tab switch (posted with WM_MM_TAB_RESULT).
+struct TabResult {
+    uint32_t pointer = 0;
+    std::string title;  // window title after the attempt
+};
+
 class Engine::Impl {
 public:
-    explicit Impl(ConfigStore& store) : store_(store) {}
+    Impl(ConfigStore& store, EngineOptions opts) : store_(store), opts_(std::move(opts)) {}
 
     // ---- lifecycle (Engine.cpp)
     bool start(HWND ui);
@@ -108,14 +128,17 @@ public:
     void updateActive();
     void activate();
     void deactivate();
-    bool inputDesktopIsDefault();
+    bool inputDesktopIsOwn();
     void processCommands();
+    bool useGuard() const { return !opts_.secureDesktop; }
+    bool imageAllowed(const std::string& path) const;
 
     // ---- pointers (Pointers.cpp)
     Pointer* pointerForDevice(DeviceRuntime& d, int slot, bool create);
     PointerSettings settingsFor(const std::string& key, DeviceKind kind, const std::string& product);
     void applySettings(Pointer& p, const PointerSettings& s);
     std::vector<RectI> allowedRects(const PointerSettings& s) const;
+    void refreshAllowed(Pointer& p);
     void removePointer(uint32_t id);
     Pointer* findPointer(uint32_t id);
 
@@ -143,8 +166,19 @@ public:
     bool shouldShow(const Pointer& p) const;
     void triggerLocate();
 
+    // ---- windows / tabs (Windows.cpp)
+    void setUsingWindow(Pointer& p, HWND w);
+    void onPointerClick(Pointer& p);
+    void updateWindowTargets();
+    bool maybeSwitchTab(Pointer& p);
+    void onTabResult(TabResult* r);
+    void sampleHiddenCursor();
+    void refreshHiddenByApp();
+    void publishPointerInfo();
+
     // ---- state
     ConfigStore& store_;
+    EngineOptions opts_;
     HWND ui_ = nullptr;
     HWND hwnd_ = nullptr;
     std::thread thread_;
@@ -179,14 +213,18 @@ public:
     // Activation.
     bool active_ = false;
     bool sessionLocked_ = false;
-    bool secureDesktop_ = false;
-    bool appHidCursor_ = false;
+    bool foreignDesktop_ = false;   // the input desktop is not ours (lock screen for the user app)
+    uint64_t ownDesktopSince_ = 0;
     uint64_t lastElevatedNotify_ = 0;
 
     // Keyboard.
     bool ctrlDown_ = false;
     bool ctrlTap_ = false;
     uint64_t ctrlDownTick_ = 0;
+
+    // Windows / tabs.
+    std::map<HWND, uint64_t> hidingWindows_;  // windows seen hiding the cursor -> when
+    app_tabs::ComWorker tabWorker_;
 
     bool animTimer_ = false;
     bool touchPromotionBlocked_ = false;
@@ -203,6 +241,7 @@ public:
     // Cross-thread.
     mutable std::mutex statusMutex_;
     std::vector<DeviceStatus> statuses_;
+    std::vector<PointerInfo> pointerInfos_;
     MouseValues systemValues_;  // copy of guard_.original() for other threads
     std::mutex commandMutex_;
     std::vector<std::vector<std::string>> highlightRequests_;

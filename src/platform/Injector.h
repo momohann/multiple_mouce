@@ -29,6 +29,8 @@ public:
     // ---- real mouse
     void moveTo(int x, int y);
     bool cursorAt(int x, int y) const { return hasPos_ && x == lastX_ && y == lastY_; }
+    // When the real cursor was last moved by us (GetTickCount64).
+    uint64_t lastMoveTick() const { return lastMoveTick_; }
     void invalidatePosition() { hasPos_ = false; }
     void button(MouseButton b, bool down);  // physical button (system swap applies)
     void wheel(int delta, bool horizontal);
@@ -60,6 +62,7 @@ private:
     bool hasPos_ = false;
     int lastX_ = 0;
     int lastY_ = 0;
+    uint64_t lastMoveTick_ = 0;
 
     using CreateFn = HANDLE(WINAPI*)(DWORD, ULONG, DWORD);
     using InjectFn = BOOL(WINAPI*)(HANDLE, const void*, UINT32);

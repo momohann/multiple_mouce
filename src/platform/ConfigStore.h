@@ -14,6 +14,10 @@
 
 namespace mm {
 
+bool readWholeFile(const std::wstring& path, std::string& out);
+// Writes path.tmp and renames it over path.
+bool writeFileAtomic(const std::wstring& path, const std::string& data);
+
 class ConfigStore {
 public:
     explicit ConfigStore(std::wstring path);
@@ -21,6 +25,8 @@ public:
     // Loads the file; on a missing/corrupt file the defaults are kept (a corrupt
     // file is preserved as *.bad). Returns true when a file was read.
     bool load();
+    // load() and notify every listener (the file was replaced by someone else).
+    bool reload();
     bool save();
     bool saveIfDirty();
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.1.0 LANGUAGES CXX)
+project(MultiMouse VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,7 @@ add_library(mm_core STATIC
     src/core/DeviceId.cpp
     src/core/Settings.cpp
     src/core/Acceleration.cpp
+    src/core/WindowRules.cpp
 )
 target_include_directories(mm_core PUBLIC src)
 if(MSVC)
@@ -52,8 +53,12 @@ if(WIN32 AND MM_BUILD_APP)
         src/platform/Injector.cpp
         src/platform/CursorWindow.cpp
         src/platform/Autostart.cpp
+        src/platform/AppWindows.cpp
+        src/platform/AppTabs.cpp
+        src/platform/SecureDesktop.cpp
         src/engine/Engine.cpp
         src/engine/Pointers.cpp
+        src/engine/WindowTargets.cpp
         src/ui/UiKit.cpp
         src/ui/MainWindow.cpp
         src/ui/MainWindowPages.cpp
@@ -62,7 +67,7 @@ if(WIN32 AND MM_BUILD_APP)
     )
     target_link_libraries(MultiMouse PRIVATE
         mm_core user32 gdi32 gdiplus hid setupapi comctl32 comdlg32 shell32 shlwapi
-        wtsapi32 advapi32 ole32 dwmapi uxtheme shcore cfgmgr32)
+        wtsapi32 advapi32 ole32 oleaut32 dwmapi uxtheme shcore cfgmgr32)
     target_compile_definitions(MultiMouse PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006

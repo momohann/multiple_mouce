@@ -47,6 +47,15 @@ const std::pair<HighlightStyle, const char*> kHighlightStyles[] = {
     {HighlightStyle::Ring, "ring"},
     {HighlightStyle::Halo, "halo"},
 };
+const std::pair<WindowTargetMode, const char*> kWindowTargetModes[] = {
+    {WindowTargetMode::Standard, "standard"},
+    {WindowTargetMode::Fixed, "fixed"},
+};
+const std::pair<HiddenCursorRule, const char*> kHiddenCursorRules[] = {
+    {HiddenCursorRule::OtherWindow, "other-window"},
+    {HiddenCursorRule::Always, "always"},
+    {HiddenCursorRule::Never, "never"},
+};
 const std::pair<InteractionMode, const char*> kInteractionModes[] = {
     {InteractionMode::Hybrid, "hybrid"},
     {InteractionMode::MouseOnly, "mouse-only"},
@@ -69,6 +78,14 @@ CursorShape cursorShapeFromString(const std::string& s) {
 const char* toString(HighlightStyle s) { return enumToString(s, kHighlightStyles); }
 HighlightStyle highlightStyleFromString(const std::string& s) {
     return enumFromString(s, kHighlightStyles, HighlightStyle::Ring);
+}
+const char* toString(WindowTargetMode m) { return enumToString(m, kWindowTargetModes); }
+WindowTargetMode windowTargetModeFromString(const std::string& s) {
+    return enumFromString(s, kWindowTargetModes, WindowTargetMode::Standard);
+}
+const char* toString(HiddenCursorRule r) { return enumToString(r, kHiddenCursorRules); }
+HiddenCursorRule hiddenCursorRuleFromString(const std::string& s) {
+    return enumFromString(s, kHiddenCursorRules, HiddenCursorRule::OtherWindow);
 }
 const char* toString(InteractionMode m) { return enumToString(m, kInteractionModes); }
 InteractionMode interactionModeFromString(const std::string& s) {
@@ -324,9 +341,18 @@ json::Value toJson(const PointerSettings& p) {
     o.set("tags", tags);
     if (!p.notes.empty()) o.set("notes", p.notes);
     o.set("enabled", p.enabled);
-    o.set("alwaysVisible", p.alwaysVisible);
     o.set("product", p.product);
     o.set("kind", toString(p.kind));
+
+    const auto& t = p.target;
+    json::Value tv = json::Value::object();
+    tv.set("mode", toString(t.mode));
+    tv.set("process", t.process);
+    tv.set("titleContains", t.titleContains);
+    tv.set("tabContains", t.tabContains);
+    tv.set("confine", t.confine);
+    tv.set("hiddenCursor", toString(t.hiddenCursor));
+    o.set("target", tv);
 
     const auto& m = p.movement;
     json::Value mv = json::Value::object();
@@ -400,9 +426,17 @@ PointerSettings pointerFromJson(const json::Value& o) {
     }
     p.notes = o["notes"].asString();
     p.enabled = boolean(o, "enabled", true);
-    p.alwaysVisible = boolean(o, "alwaysVisible", true);
     p.product = o["product"].asString();
     p.kind = deviceKindFromString(o["kind"].asString());
+
+    const json::Value& tv = o["target"];
+    auto& t = p.target;
+    t.mode = windowTargetModeFromString(tv["mode"].asString("standard"));
+    t.process = tv["process"].asString();
+    t.titleContains = tv["titleContains"].asString();
+    t.tabContains = tv["tabContains"].asString();
+    t.confine = boolean(tv, "confine", true);
+    t.hiddenCursor = hiddenCursorRuleFromString(tv["hiddenCursor"].asString("other-window"));
 
     const json::Value& mv = o["movement"];
     auto& m = p.movement;

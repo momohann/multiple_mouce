@@ -21,6 +21,8 @@ public:
     int run(const std::wstring& cmdLine);
 
 private:
+    // Helper on the secure desktop (lock / sign-in screen), started by the service.
+    int runSecureDesktop();
     void registerHotkeys();
     void unregisterHotkeys();
     void restartElevated();

@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <type_traits>
 
+#include "platform/AppWindows.h"
 #include "platform/Autostart.h"
 #include "platform/Monitors.h"
+#include "platform/SecureDesktop.h"
 #include "ui/MainWindow.h"
 
 namespace mm::ui {
@@ -75,6 +77,16 @@ void bindCombo(BindingSet<T>& set, HWND cb, Get get, std::vector<E> values) {
                          [=](T& s) {
                              int i = comboSelected(cb);
                              if (i >= 0 && i < static_cast<int>(values.size())) get(s) = values[static_cast<size_t>(i)];
+                         },
+                         nullptr});
+}
+
+// Radio button that stands for one value of an enum field.
+template <class T, class Get, class V>
+void bindRadio(BindingSet<T>& set, HWND r, Get get, V value) {
+    set.items.push_back({r, [=](const T& s) { setCheck(r, get(s) == value ? BST_CHECKED : BST_UNCHECKED); },
+                         [=](T& s) {
+                             if (getCheck(r) == BST_CHECKED) get(s) = value;
                          },
                          nullptr});
 }
@@ -182,6 +194,7 @@ void MainWindow::buildPages() {
 
     buildGeneralPage(pages_[PageGeneral]);
     buildMovementPage(pages_[PageMovement]);
+    buildTargetPage(pages_[PageTarget]);
     buildDisplayPage(pages_[PageDisplay]);
     buildAppearancePage(pages_[PageAppearance]);
     buildHighlightPage(pages_[PageHighlight]);
@@ -206,10 +219,8 @@ void MainWindow::buildGeneralPage(HWND p) {
 
     bindCheck(B, check(p, L"このポインタを有効にする（オフ: このデバイスの入力を無視）", 12, 172, 540),
               [](auto& s) -> auto& { return s.enabled; });
-    bindCheck(B, check(p, L"アプリがカーソルを隠しても表示する（全画面動画・ゲームなど）", 12, 200, 540),
-              [](auto& s) -> auto& { return s.alwaysVisible; });
-    label(p, L"※ ロック画面・UACの画面では自動的に通常のWindowsカーソルに戻り、すべてのマウスで操作できます。", 30, 226,
-          520, 36);
+    label(p, L"※ ゲーム・動画がカーソルを隠したときの表示は「ウィンドウ・タブ」タブで設定します。", 12, 204, 540);
+    label(p, L"※ ロック画面・サインイン画面での表示は、左のリストの「全体設定」で設定します。", 12, 228, 540);
 
     HWND hdr = label(p, L"デバイス情報", 12, 272, 200);
     layout_.setBold(hdr);
@@ -281,6 +292,156 @@ void MainWindow::buildMovementPage(HWND p) {
     label(p, L"※ 絶対座標デバイス（ペンタブレットのマウスモード等）には速度設定は適用されません。", 12, y + 40, 540, 36);
 }
 
+// ---------------------------------------------------------------- window / tab
+
+void MainWindow::buildTargetPage(HWND p) {
+    auto& B = pointerBindings_;
+    auto mode = [](auto& s) -> auto& { return s.target.mode; };
+    HWND hdr = label(p, L"このポインタが使うウィンドウ・タブ", 12, 12, 400);
+    layout_.setBold(hdr);
+    HWND rStd = radio(p, L"Windows標準の動作（このポインタでクリックしたウィンドウ・タブを使う）", 12, 36, 540, true);
+    HWND rFix = radio(p, L"指定したウィンドウ・タブを使う", 12, 60, 540, false);
+    bindRadio(B, rStd, mode, WindowTargetMode::Standard);
+    bindRadio(B, rFix, mode, WindowTargetMode::Fixed);
+
+    label(p, L"開いているウィンドウとタブ（選ぶと下の欄に入ります）", 30, 86, 400);
+    HWND refresh = button(p, L"一覧を更新", 450, 84, 100);
+    actions_[refresh] = [this] { refreshTargetList(); };
+    targetList_ = layout_.add(p, WC_LISTVIEWW, L"",
+                              WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                              WS_EX_CLIENTEDGE, 30, 112, 520, 130, nextId_++);
+    ListView_SetExtendedListViewStyle(targetList_, LVS_EX_FULLROWSELECT);
+    LVCOLUMNW c{};
+    c.mask = LVCF_WIDTH | LVCF_TEXT;
+    c.cx = layout_.px(370);
+    c.pszText = const_cast<wchar_t*>(L"ウィンドウ / タブ");
+    ListView_InsertColumn(targetList_, 0, &c);
+    c.cx = layout_.px(124);
+    c.pszText = const_cast<wchar_t*>(L"アプリ");
+    ListView_InsertColumn(targetList_, 1, &c);
+
+    label(p, L"アプリ（実行ファイル名）", 30, 252, 158);
+    HWND exe = edit(p, 190, 250, 200);
+    bindText(B, exe, [](auto& s) -> auto& { return s.target.process; });
+    label(p, L"ウィンドウ名に含む文字", 30, 280, 158);
+    HWND title = edit(p, 190, 278, 360);
+    bindText(B, title, [](auto& s) -> auto& { return s.target.titleContains; });
+    label(p, L"タブ名に含む文字", 30, 308, 158);
+    HWND tab = edit(p, 190, 306, 360);
+    bindText(B, tab, [](auto& s) -> auto& { return s.target.tabContains; });
+    label(p, L"空欄は「指定なし」。一部の文字だけでも構いません（例: 会議）。", 190, 332, 360);
+    HWND confine = check(p, L"ポインタの移動をこのウィンドウの中に制限する", 30, 354, 520);
+    bindCheck(B, confine, [](auto& s) -> auto& { return s.target.confine; });
+    // Rule fields only matter in fixed mode.
+    B.items.push_back({rStd, nullptr, nullptr, [=](const PointerSettings& s) {
+                           bool fixed = s.target.mode == WindowTargetMode::Fixed;
+                           for (HWND h : {exe, title, tab, confine}) EnableWindow(h, fixed);
+                       }});
+    targetStatus_ = label(p, L"", 30, 380, 520, 40);
+
+    HWND hdr2 = label(p, L"ゲーム・動画がカーソルを隠したとき", 12, 428, 400);
+    layout_.setBold(hdr2);
+    auto rule = [](auto& s) -> auto& { return s.target.hiddenCursor; };
+    bindRadio(B, radio(p, L"別のウィンドウを使っているときだけ表示する（推奨）", 12, 452, 540, true), rule,
+              HiddenCursorRule::OtherWindow);
+    bindRadio(B, radio(p, L"常に表示する", 12, 476, 540, false), rule, HiddenCursorRule::Always);
+    bindRadio(B, radio(p, L"表示しない（Windowsのカーソルと同じ）", 12, 500, 540, false), rule, HiddenCursorRule::Never);
+    label(p, L"同じウィンドウの別のタブを使っているときは、別のウィンドウとはみなしません。", 30, 526, 520);
+}
+
+void MainWindow::refreshTargetList() {
+    // Windows right away; their tabs (UI Automation, may be slow) in the background.
+    std::vector<app_windows::WindowInfo> wins = app_windows::enumerate();
+    targetRows_.clear();
+    for (const auto& w : wins) targetRows_.push_back({w.exe, w.title, std::string(), false});
+    fillTargetList();
+    uint64_t gen = ++targetGeneration_;
+    HWND ui = hwnd_;
+    worker_.post([ui, wins, gen] {
+        auto* res = new TargetListing;
+        res->generation = gen;
+        for (const auto& w : wins) {
+            res->rows.push_back({w.exe, w.title, std::string(), false});
+            std::vector<app_tabs::TabInfo> tabs;
+            if (!app_tabs::listTabs(w.hwnd, tabs)) continue;
+            for (const auto& t : tabs) res->rows.push_back({w.exe, w.title, narrow(t.name), t.selected});
+        }
+        if (!PostMessageW(ui, WM_MM_TABS_LISTED, 0, reinterpret_cast<LPARAM>(res))) delete res;
+    });
+}
+
+void MainWindow::onTargetListed(TargetListing* listing) {
+    if (!listing) return;
+    if (listing->generation == targetGeneration_) {
+        targetRows_ = std::move(listing->rows);
+        fillTargetList();
+    }
+    delete listing;
+}
+
+void MainWindow::fillTargetList() {
+    bool old = loading_;
+    loading_ = true;
+    ListView_DeleteAllItems(targetList_);
+    for (size_t i = 0; i < targetRows_.size(); ++i) {
+        const TargetRow& r = targetRows_[i];
+        std::wstring text = r.tab.empty() ? widen(r.title)
+                                          : L"　　└ タブ: " + widen(r.tab) + (r.selectedTab ? L"（表示中）" : L"");
+        std::wstring app = widen(r.exe);
+        LVITEMW it{};
+        it.mask = LVIF_TEXT;
+        it.iItem = static_cast<int>(i);
+        it.pszText = text.data();
+        ListView_InsertItem(targetList_, &it);
+        ListView_SetItemText(targetList_, static_cast<int>(i), 1, app.data());
+    }
+    loading_ = old;
+}
+
+void MainWindow::onTargetPicked(int index) {
+    if (index < 0 || index >= static_cast<int>(targetRows_.size())) return;
+    const Row* row = currentRow();
+    if (!row || row->global || !row->editable) return;
+    const TargetRow& r = targetRows_[static_cast<size_t>(index)];
+    current_.target.mode = WindowTargetMode::Fixed;
+    current_.target.process = r.exe;
+    // A tab is found through its name; the window title changes with the active tab.
+    current_.target.titleContains = r.tab.empty() ? r.title : std::string();
+    current_.target.tabContains = r.tab;
+    commitPointer();
+    bool old = loading_;
+    loading_ = true;
+    for (auto& b : pointerBindings_.items) {
+        if (b.load) b.load(current_);
+    }
+    loading_ = old;
+    refreshControls();
+}
+
+void MainWindow::updateTargetStatus() {
+    if (!targetStatus_) return;
+    const Row* row = currentRow();
+    if (!row || row->global) return;
+    std::wstring text;
+    bool known = false;
+    for (const auto& info : engine_.pointerInfos()) {
+        if (info.key != row->key) continue;
+        known = true;
+        if (current_.target.mode == WindowTargetMode::Fixed && !info.windowFound) {
+            text = L"指定したウィンドウが見つかりません（開くと自動的に使われます）。";
+        } else if (info.usingWindow.empty()) {
+            text = current_.target.mode == WindowTargetMode::Fixed
+                       ? L"ウィンドウを探しています…"
+                       : L"使用中のウィンドウ: なし（このポインタでウィンドウをクリックすると決まります）";
+        } else {
+            text = L"使用中のウィンドウ: " + widen(info.usingWindow);
+        }
+        if (info.hiddenByApp) text += L"\r\n（ゲーム・動画がカーソルを隠しているため、いまは表示していません）";
+    }
+    if (!known) text = L"このポインタはまだ使われていません。";
+    setText(targetStatus_, text);
+}
+
 void MainWindow::refreshMonitorList() {
     // Rebuilt on every load so ids of disconnected monitors are preserved.
     std::vector<MonitorInfo> mons = enumerateMonitors();
@@ -325,10 +486,10 @@ void MainWindow::refreshMonitorList() {
 
 void MainWindow::buildDisplayPage(HWND p) {
     auto& B = pointerBindings_;
-    HWND hdr = label(p, L"このポインタが使う画面", 12, 12, 400);
+    HWND hdr = label(p, L"このポインタが使うディスプレイ", 12, 12, 400);
     layout_.setBold(hdr);
-    HWND all = radio(p, L"すべての画面を移動できる（Windows標準の動作）", 12, 38, 540, true);
-    HWND some = radio(p, L"チェックした画面の中だけを移動する", 12, 64, 540, false);
+    HWND all = radio(p, L"すべてのディスプレイを移動できる（Windows標準の動作）", 12, 38, 540, true);
+    HWND some = radio(p, L"チェックしたディスプレイの中だけを移動する", 12, 64, 540, false);
     monitorList_ = layout_.add(p, WC_LISTVIEWW, L"",
                                WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
                                WS_EX_CLIENTEDGE, 30, 92, 520, 150, nextId_++);
@@ -380,7 +541,7 @@ void MainWindow::buildDisplayPage(HWND p) {
 
     HWND hdr2 = label(p, L"絶対座標デバイスの割り当て先", 12, 258, 400);
     layout_.setBold(hdr2);
-    label(p, L"液晶タブレット・ペン・タッチパネル・マウスモードのタブレットの入力範囲を割り当てる画面", 12, 282, 540);
+    label(p, L"液晶タブレット・ペン・タッチパネル・マウスモードのタブレットの入力範囲を割り当てるディスプレイ", 12, 282, 540);
     absMonitorCombo_ = combo(p, 12, 306, 420, {});
     B.items.push_back({absMonitorCombo_, nullptr,
                        [=, this](PointerSettings& s) {
@@ -390,7 +551,7 @@ void MainWindow::buildDisplayPage(HWND p) {
                                                                                   : monitorIds_[static_cast<size_t>(i - 1)];
                        },
                        nullptr});
-    HWND refresh = button(p, L"画面一覧を更新", 440, 305, 110);
+    HWND refresh = button(p, L"一覧を更新", 440, 305, 110);
     actions_[refresh] = [this] { loadCurrent(); };
     label(p, L"※ 「Windowsの設定に従う」は、コントロールパネルの「タブレットPC設定」で行った割り当てを使います。", 12, 342,
           540, 36);
@@ -431,7 +592,7 @@ void MainWindow::buildAppearancePage(HWND p) {
                [](double v) { return fmt(L"%.0f %%", v * 100); });
 
     bindCheck(B, check(p, L"ポインタの横に名前を表示する", 12, 156, 300), [](auto& s) -> auto& { return s.appearance.showLabel; });
-    bindCheck(B, check(p, L"高DPIの画面では大きく表示する", 12, 182, 300),
+    bindCheck(B, check(p, L"高DPIのディスプレイでは大きく表示する", 12, 182, 300),
               [](auto& s) -> auto& { return s.appearance.scaleWithDpi; });
 
     HWND hdr = label(p, L"独自の画像", 12, 220, 200);
@@ -640,7 +801,21 @@ void MainWindow::buildGlobalPage(HWND p) {
     label(p, L"全ポインタをハイライト", 16, y, 140);
     bindText(G, edit(p, 160, y, 200), [](auto& g) -> auto& { return g.highlightHotkey; });
     label(p, L"例: Ctrl+Alt+Shift+F11", 370, y, 210);
-    y += 38;
+    y += 34;
+
+    HWND shdr = label(p, L"ロック画面・サインイン画面", 16, y, 300);
+    layout_.setBold(shdr);
+    y += 24;
+    secureStatus_ = label(p, L"", 16, y, 300);
+    secureOn_ = button(p, L"オンにする", 322, y - 3, 150);
+    actions_[secureOn_] = [this] { runSecureCommand(true); };
+    secureOff_ = button(p, L"オフにする", 478, y - 3, 98);
+    actions_[secureOff_] = [this] { runSecureCommand(false); };
+    y += 28;
+    label(p, L"サインイン前の画面・ロック画面・UACの画面にも、ここでの設定でポインタを表示します（管理者の確認が"
+             L"必要です）。設定を変えたら「設定を反映」を押してください。",
+          16, y, 560, 36);
+    y += 40;
 
     std::wstring adminText = std::wstring(L"管理者権限: ") +
                              (isProcessElevated() ? L"あり（管理者のウィンドウも操作できます）"
@@ -651,16 +826,15 @@ void MainWindow::buildGlobalPage(HWND p) {
     actions_[elevate] = [this] {
         if (onRestartElevated) onRestartElevated();
     };
-    y += 34;
+    y += 32;
     std::wstring cfg = L"設定ファイル: " + store_.path();
-    label(p, cfg.c_str(), 16, y, 420, 36);
-    HWND open = button(p, L"フォルダを開く", 440, y - 3, 136);
+    label(p, cfg.c_str(), 16, y, 300, 36);
+    HWND open = button(p, L"フォルダを開く", 322, y - 3, 125);
     actions_[open] = [] { ShellExecuteW(nullptr, L"open", appDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-    y += 40;
-    HWND logs = button(p, L"ログフォルダを開く", 440, y - 3, 136);
+    HWND logs = button(p, L"ログフォルダを開く", 451, y - 3, 125);
     actions_[logs] = [] { ShellExecuteW(nullptr, L"open", localDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-    std::wstring about = L"MultiMouse " + widen(MM_VERSION) + L" - 入力デバイスごとに独立したマウスポインタ";
-    label(p, about.c_str(), 16, y, 420);
+    std::wstring about = L"MultiMouse " + widen(MM_VERSION);
+    label(p, about.c_str(), 440, 12, 136);
 }
 
 }  // namespace mm::ui

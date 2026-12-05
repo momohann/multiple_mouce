@@ -10,6 +10,7 @@
 #include "core/DeviceId.h"
 #include "platform/Log.h"
 #include "platform/Monitors.h"
+#include "platform/SecureDesktop.h"
 #include "platform/Win.h"
 
 namespace mm::ui {
@@ -44,6 +45,7 @@ COLORREF toColorRef(const Color& c) { return RGB(c.r, c.g, c.b); }
 MainWindow::MainWindow(ConfigStore& store, Engine& engine) : store_(store), engine_(engine) {}
 
 MainWindow::~MainWindow() {
+    worker_.stop();
     for (auto& [c, b] : brushes_) DeleteObject(b);
     tray_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
@@ -76,6 +78,7 @@ bool MainWindow::create() {
     snapshot_ = store_.snapshot();
     buildFrame();
     buildPages();
+    worker_.start();
     tray_.create(hwnd_, WM_MM_TRAY);
     tray_.setState(snapshot_.global.enabled, engine_.active());
     refreshList();
@@ -134,7 +137,7 @@ void MainWindow::buildFrame() {
 
     tab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592,
                        nextId_++);
-    const wchar_t* tabs[] = {L"一般", L"移動", L"画面", L"外観", L"ハイライト", L"Windows設定"};
+    const wchar_t* tabs[] = {L"一般", L"移動", L"ウィンドウ・タブ", L"ディスプレイ", L"外観", L"ハイライト", L"Windows設定"};
     for (int i = 0; i < PageCount; ++i) {
         TCITEMW t{};
         t.mask = TCIF_TEXT;
@@ -315,6 +318,7 @@ void MainWindow::loadCurrent() {
         for (auto& b : globalBindings_.items) {
             if (b.load) b.load(global_);
         }
+        updateSecureStatus();
     } else {
         auto it = snapshot_.pointers.find(row->key);
         if (it != snapshot_.pointers.end()) {
@@ -336,6 +340,7 @@ void MainWindow::loadCurrent() {
         bool digitizer = isDigitizer(row->kind);
         setText(kindNote_, digitizer ? L"※ ペン・タッチの操作自体はWindowsが直接処理します。ここでは表示と割り当て先を設定します。"
                                      : L"");
+        updateTargetStatus();
     }
     loading_ = false;
     refreshControls();
@@ -513,11 +518,47 @@ void MainWindow::updateStatusText() {
     std::vector<DeviceStatus> st = engine_.deviceStatuses();
     int active = 0;
     for (const auto& s : st) active += s.activePointers;
-    std::wstring state = !snapshot_.global.enabled ? L"無効" : engine_.active() ? L"動作中" : L"一時停止中（ロック画面/UAC）";
+    std::wstring state = !snapshot_.global.enabled ? L"無効" : engine_.active() ? L"動作中" : L"一時停止中（ロック画面・UACの画面）";
     std::wstring text = L"状態: " + state + L"    接続デバイス: " + std::to_wstring(st.size()) + L"    表示中のポインタ: " +
                         std::to_wstring(active) + L"    管理者権限: " + (isProcessElevated() ? L"あり" : L"なし") +
                         L"    有効/無効の切替: " + widen(snapshot_.global.toggleHotkey);
     setText(status_, text);
+}
+
+void MainWindow::updateSecureStatus() {
+    if (!secureStatus_) return;
+    secure_desktop::State st = secure_desktop::queryState();
+    setText(secureStatus_, std::wstring(L"状態: ") + secure_desktop::describe(st));
+    bool installed = st != secure_desktop::State::NotInstalled;
+    setText(secureOn_, installed ? L"設定を反映" : L"オンにする");
+    EnableWindow(secureOff_, installed);
+}
+
+void MainWindow::runSecureCommand(bool enable) {
+    // The elevated copy reads the settings file: write the latest state first.
+    store_.save();
+    secure_desktop::State st = secure_desktop::queryState();
+    std::wstring args;
+    if (!enable) {
+        if (MessageBoxW(hwnd_, L"ロック画面・サインイン画面でのポインタ表示をオフにしますか？", L"MultiMouse",
+                        MB_ICONQUESTION | MB_YESNO) != IDYES) {
+            return;
+        }
+        args = L"--secure-uninstall";
+    } else if (st == secure_desktop::State::Running) {
+        args = L"--secure-apply \"" + store_.path() + L"\"";
+    } else {
+        args = L"--secure-install \"" + store_.path() + L"\"";
+    }
+    DWORD code = 1;
+    if (!secure_desktop::runElevated(hwnd_, args, code)) return;  // UAC cancelled
+    std::wstring text = secure_desktop::describeExitCode(code);
+    if (code == secure_desktop::kOk && enable) {
+        text += L"\n\nロック画面（Windows キー + L）やサインイン画面でも、マウスごとのポインタが表示されます。"
+                L"\n画像カーソルは Program Files 内にコピーしたものを使います。";
+    }
+    MessageBoxW(hwnd_, text.c_str(), L"MultiMouse", code == secure_desktop::kOk ? MB_ICONINFORMATION : MB_ICONWARNING);
+    updateSecureStatus();
 }
 
 void MainWindow::onNotify(NotifyCode code) {
@@ -625,6 +666,13 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             } else if (nm->hwndFrom == tab_ && nm->code == TCN_SELCHANGE) {
                 showPageFor(currentRow());
+                if (TabCtrl_GetCurSel(tab_) == PageTarget && targetRows_.empty()) refreshTargetList();
+            } else if (nm->hwndFrom == targetList_ && nm->code == LVN_ITEMCHANGED) {
+                auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
+                if (!loading_ && (lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED) &&
+                    !(lv->uOldState & LVIS_SELECTED)) {
+                    onTargetPicked(lv->iItem);
+                }
             } else if (nm->hwndFrom == monitorList_ && nm->code == LVN_ITEMCHANGED) {
                 auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
                 if ((lv->uChanged & LVIF_STATE) && ((lv->uNewState ^ lv->uOldState) & LVIS_STATEIMAGEMASK)) {
@@ -668,6 +716,12 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_MM_NOTIFY:
             onNotify(static_cast<NotifyCode>(wp));
+            return 0;
+        case WM_MM_POINTER_INFO:
+            updateTargetStatus();
+            return 0;
+        case WM_MM_TABS_LISTED:
+            onTargetListed(reinterpret_cast<TargetListing*>(lp));
             return 0;
         case WM_MM_ENGINE_STATE:
             tray_.setState(snapshot_.global.enabled, wp != 0);

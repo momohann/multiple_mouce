@@ -43,6 +43,7 @@ void Injector::moveTo(int x, int y) {
     hasPos_ = true;
     lastX_ = x;
     lastY_ = y;
+    lastMoveTick_ = GetTickCount64();
 }
 
 void Injector::button(MouseButton b, bool down) {

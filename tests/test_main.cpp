@@ -11,6 +11,7 @@
 #include "core/Geometry.h"
 #include "core/Json.h"
 #include "core/Settings.h"
+#include "core/WindowRules.h"
 
 namespace {
 
@@ -336,6 +337,74 @@ TEST(accel_curve_registry) {
     CHECK_NEAR(bad.pts[4].x, def.pts[4].x, 1e-9);
     CHECK_NEAR(def.evaluate(0.0), 0.0, 1e-12);
     CHECK(def.evaluate(100.0) > def.pts[4].y);  // extrapolates
+}
+
+TEST(window_target_roundtrip) {
+    mm::PointerSettings p = mm::makeDefaultPointer(0, mm::DeviceKind::Mouse, "x");
+    CHECK(p.target.mode == mm::WindowTargetMode::Standard);
+    CHECK(p.target.hiddenCursor == mm::HiddenCursorRule::OtherWindow);
+    p.target.mode = mm::WindowTargetMode::Fixed;
+    p.target.process = "msedge.exe";
+    p.target.titleContains = "YouTube";
+    p.target.tabContains = "動画";
+    p.target.confine = false;
+    p.target.hiddenCursor = mm::HiddenCursorRule::Never;
+    mm::PointerSettings q = mm::pointerFromJson(mm::toJson(p));
+    CHECK(q.target.mode == mm::WindowTargetMode::Fixed);
+    CHECK(q.target.process == "msedge.exe");
+    CHECK(q.target.titleContains == "YouTube");
+    CHECK(q.target.tabContains == "動画");
+    CHECK(!q.target.confine);
+    CHECK(q.target.hiddenCursor == mm::HiddenCursorRule::Never);
+    // Missing section => defaults.
+    mm::PointerSettings d = mm::pointerFromJson(mm::json::Value::object());
+    CHECK(d.target.mode == mm::WindowTargetMode::Standard);
+    CHECK(d.target.confine);
+}
+
+TEST(window_rules_matching) {
+    CHECK(mm::containsNoCase("YouTube - Microsoft Edge", "youtube"));
+    CHECK(mm::containsNoCase("資料.xlsx - Excel", "資料"));
+    CHECK(!mm::containsNoCase("Excel", "Word"));
+    CHECK(mm::containsNoCase("anything", ""));
+    CHECK(mm::equalsNoCase("MSEdge.EXE", "msedge.exe"));
+
+    mm::WindowTargetSettings r;
+    CHECK(!mm::windowMatchesRule(r, "msedge.exe", "x"));  // nothing chosen
+    r.process = "msedge.exe";
+    CHECK(mm::windowMatchesRule(r, "MSEDGE.EXE", "whatever"));
+    CHECK(!mm::windowMatchesRule(r, "chrome.exe", "whatever"));
+    r.titleContains = "会議";
+    CHECK(mm::windowMatchesRule(r, "msedge.exe", "週次会議 - Microsoft Edge"));
+    CHECK(!mm::windowMatchesRule(r, "msedge.exe", "YouTube - Microsoft Edge"));
+    r.process.clear();
+    CHECK(mm::windowMatchesRule(r, "teams.exe", "会議"));
+
+    CHECK(mm::titleShowsTab("YouTube - Personal - Microsoft Edge", "YouTube"));
+    CHECK(!mm::titleShowsTab("Gmail - Microsoft Edge", "YouTube"));
+    CHECK(mm::titleShowsTab("x", ""));
+}
+
+TEST(window_rules_hidden_cursor) {
+    using mm::HiddenCursorRule;
+    mm::HiddenCursorFacts f;
+    // Uses the game itself => hidden.
+    f.usingWindowVisible = true;
+    f.usingWindowHides = true;
+    f.underPointerHides = true;
+    CHECK(!mm::visibleWhileCursorHidden(HiddenCursorRule::OtherWindow, f));
+    CHECK(mm::visibleWhileCursorHidden(HiddenCursorRule::Always, f));
+    CHECK(!mm::visibleWhileCursorHidden(HiddenCursorRule::Never, f));
+    // Uses another visible window, even while hovering the game => shown.
+    f.usingWindowHides = false;
+    CHECK(mm::visibleWhileCursorHidden(HiddenCursorRule::OtherWindow, f));
+    CHECK(!mm::visibleWhileCursorHidden(HiddenCursorRule::Never, f));
+    // Its window is gone / covered by the game: follows the window under it.
+    f.usingWindowVisible = false;
+    CHECK(!mm::visibleWhileCursorHidden(HiddenCursorRule::OtherWindow, f));
+    f.underPointerHides = false;
+    CHECK(mm::visibleWhileCursorHidden(HiddenCursorRule::OtherWindow, f));
+    CHECK(mm::visibleWhileCursorHidden(HiddenCursorRule::Never, f));
 }
 
 }  // namespace
