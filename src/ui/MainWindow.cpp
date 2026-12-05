@@ -978,6 +978,9 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MM_SHOW_SETTINGS:
             showWindow();
             return 0;
+        case WM_MM_EXIT_FOR_UNINSTALL:
+            if (onExit) onExit();
+            return 0;
         case WM_HOTKEY:
             if (wp == kHotkeyToggle) toggleEnabled();
             else if (wp == kHotkeyHighlight) engine_.highlight({});

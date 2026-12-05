@@ -3,10 +3,14 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include <filesystem>
 #include <vector>
+
+#include <psapi.h>
 
 #include "core/Settings.h"
 #include "engine/Engine.h"
+#include "platform/Autostart.h"
 #include "platform/ConfigStore.h"
 #include "platform/GdiPlus.h"
 #include "platform/Log.h"
@@ -96,6 +100,8 @@ int App::run(const std::wstring& cmdLine) {
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    if (argPresent(args, L"--uninstall")) return runUninstall(argPresent(args, L"--remove-settings"));
+
     if (hasArg(cmdLine, L"--restore") || argPresent(args, L"--secure-restore")) {
         // Manual recovery: put the cursor and mouse settings back and quit.
         SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
@@ -131,6 +137,7 @@ int App::run(const std::wstring& cmdLine) {
          argPresent(args, L"--ui-access-child") ? ", started by the service" : "");
     SetUnhandledExceptionFilter(crashFilter);
     restore_record::recoverFromPreviousRun();
+    autostart::repairTarget();
 
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
@@ -145,6 +152,7 @@ int App::run(const std::wstring& cmdLine) {
     engine_ = std::make_unique<Engine>(*store_);
     window_ = std::make_unique<ui::MainWindow>(*store_, *engine_);
     window_->onExit = [this] { exit(); };
+    window_->onUninstall = [this] { startUninstall(); };
     window_->onHotkeysChanged = [this] { registerHotkeys(); };
     window_->onRestartElevated = [this] { restartElevated(); };
     window_->onRestartUiAccess = [this] { restartWithUiAccess(); };
@@ -341,6 +349,8 @@ bool App::relaunchWithUiAccess(const std::wstring& cmdLine) {
         logf("ui access: the service's copy differs from this program - not used (update it in the settings)");
     } else {
         std::wstring mode = hasArg(cmdLine, L"--autostart") ? L"autostart" : hasArg(cmdLine, L"--show") ? L"show" : L"";
+        // Autostart must keep pointing to this copy, not the service's.
+        autostart::rememberLauncher(exePath());
         // At sign-in the service may still be starting.
         int attempts = mode == L"autostart" ? 15 : 2;
         for (int i = 0; i < attempts && !ok; ++i) {
@@ -394,6 +404,119 @@ void App::restartElevated() {
     // Cancelled: carry on as before.
     mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
     engine_->start(window_->hwnd());
+}
+
+// ---------------------------------------------------------------- uninstall
+
+namespace {
+// Other MultiMouse processes of this user (an old copy started by autostart, the
+// service's copy...): asked to quit, terminated if they do not.
+void stopOtherInstances() {
+    for (HWND w = FindWindowW(ui::MainWindow::kClassName, nullptr); w;
+         w = FindWindowExW(nullptr, w, ui::MainWindow::kClassName, nullptr)) {
+        PostMessageW(w, WM_MM_EXIT_FOR_UNINSTALL, 0, 0);
+    }
+    for (int i = 0; i < 50; ++i) {
+        HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
+        if (!m) return;
+        CloseHandle(m);
+        Sleep(100);
+    }
+    // Versions without the quit message: end them (the settings are put back below).
+    DWORD self = GetCurrentProcessId();
+    std::vector<DWORD> pids(4096);
+    DWORD bytes = 0;
+    if (!EnumProcesses(pids.data(), static_cast<DWORD>(pids.size() * sizeof(DWORD)), &bytes)) return;
+    for (DWORD i = 0; i < bytes / sizeof(DWORD); ++i) {
+        DWORD pid = pids[i];
+        if (pid == 0 || pid == self) continue;
+        std::wstring name = processImageName(pid);
+        size_t slash = name.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) name = name.substr(slash + 1);
+        if (_wcsicmp(name.c_str(), L"MultiMouse.exe") != 0) continue;
+        if (HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid)) {
+            TerminateProcess(h, 0);
+            WaitForSingleObject(h, 2000);
+            CloseHandle(h);
+        }
+    }
+}
+
+void removeTree(const std::wstring& dir) {
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(dir), ec);
+}
+}  // namespace
+
+// Removes everything MultiMouse put on this PC except the exe that runs this:
+// running copies, autostart, the helper service and its Program Files copy (UAC),
+// the crash-restore record, and with removeSettings the settings and logs.
+int App::runUninstall(bool removeSettings) {
+    stopOtherInstances();
+    // Put the Windows pointers and mouse settings back (a copy that was terminated
+    // could not do it itself).
+    SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
+    restore_record::recoverFromPreviousRun();
+    bool autostartRemoved = autostart::remove();
+
+    std::wstring problems;
+    if (!autostartRemoved) problems += L"・自動起動の登録を削除できませんでした。\n";
+    bool serviceThere = secure_desktop::queryState() != secure_desktop::State::NotInstalled ||
+                        GetFileAttributesW(secure_desktop::installDir().c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (serviceThere) {
+        DWORD code = 1;
+        if (!secure_desktop::runElevated(nullptr, L"--secure-uninstall", code)) {
+            problems += L"・補助サービスを削除できませんでした（管理者の確認が取り消されました）。\n";
+        } else if (code != secure_desktop::kOk) {
+            problems += L"・補助サービス: " + std::wstring(secure_desktop::describeExitCode(code)) + L"\n";
+        }
+    }
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\MultiMouse");
+    if (removeSettings) {
+        removeTree(appDataDir());
+        removeTree(localDataDir());
+    }
+
+    std::wstring text = problems.empty() ? L"MultiMouse をアンインストールしました。\n\n"
+                                         : L"MultiMouse をアンインストールしましたが、次の問題がありました。\n\n" + problems + L"\n";
+    text += L"残っている作業:\n"
+            L"・この MultiMouse.exe ファイルを削除してください。\n"
+            L"・サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。";
+    if (!removeSettings) text += L"\n\n設定とログは残しています: " + appDataDir();
+    MessageBoxW(nullptr, text.c_str(), L"MultiMouse", problems.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
+    return problems.empty() ? 0 : 1;
+}
+
+void App::startUninstall() {
+    HWND owner = window_ ? window_->hwnd() : nullptr;
+    int r = MessageBoxW(owner,
+                        L"MultiMouse をアンインストールします。\n"
+                        L"自動起動・補助サービス（Program Files 内のコピー）・復元用の記録を削除し、"
+                        L"Windows のマウスの設定を元に戻します。\n\n"
+                        L"設定ファイルとログも削除しますか？\n"
+                        L"［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止",
+                        L"MultiMouse のアンインストール", MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2);
+    if (r == IDCANCEL) return;
+    std::wstring exe = exePath();
+    std::wstring params = r == IDYES ? L"--uninstall --remove-settings" : L"--uninstall";
+    store_->saveIfDirty();
+    engine_->stop();
+    if (mutex_) {
+        CloseHandle(mutex_);
+        mutex_ = nullptr;
+    }
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
+        mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
+        engine_->start(window_->hwnd());
+        MessageBoxW(owner, L"アンインストールを開始できませんでした。", L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    exit();
 }
 
 void App::exit() {

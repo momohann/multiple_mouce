@@ -1,4 +1,4 @@
-# MultiMouse 仕様書 (v0.3.3)
+# MultiMouse 仕様書 (v0.3.4)
 
 ## 1. 概要
 入力デバイスごとに独立したマウスポインタを画面に表示する Windows (x64) 用常駐アプリ。
@@ -257,6 +257,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | `--show` | 設定画面を開いて起動 |
 | `--autostart` | 自動起動用 |
 | `--restore` | カーソルとマウス設定を戻して終了 |
+| `--uninstall [--remove-settings]` | アンインストール: 実行中のコピーの終了、自動起動・補助サービス (UAC)・Program Files のコピー・`HKCU\Software\MultiMouse` の削除、マウス設定の復元。指定時は設定とログも削除 |
 | `--no-ui-access` | 補助サービスがあっても UI Access で起動し直さない |
 | `--secure-install <設定>` | (管理者) 補助サービスをオン (exe のコピーを含む) |
 | `--secure-apply <設定>` | (管理者) ロック画面用の設定を反映 |
@@ -268,9 +269,10 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 |---|---|
 | 設定 | `%APPDATA%\MultiMouse\config.json` (壊れていた場合は `.bad` に退避。v0.2 以前の設定は読み込み時に変換) |
 | ログ | `%LOCALAPPDATA%\MultiMouse\multimouse.log`、UI Access での起動の記録は `launch.log` |
-| 自動起動 | `HKCU\...\Run\MultiMouse` |
+| 自動起動 | `HKCU\...\Run\MultiMouse`。常に利用者自身の exe を指します。補助サービスのコピーから設定したときは、手放す前に記録した利用者の exe (`HKCU\Software\MultiMouse\LauncherPath`) を使い、0.3.3 以前に書かれたコピーを指す登録は起動時に書き換えます |
 | 復元用の記録 | `HKCU\Software\MultiMouse\Restore` |
 | 補助サービス | `C:\Program Files\MultiMouse\` (`MultiMouse.exe`, `secure-desktop.json`, `images\`, `logs\`) |
+| 後片付けツール | `tools\MultiMouse-Cleanup.bat` / `.ps1`: exe がなくても、`--uninstall` と同じ後片付けをします |
 
 ---
 

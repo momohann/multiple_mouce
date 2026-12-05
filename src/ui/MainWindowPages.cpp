@@ -927,13 +927,17 @@ void MainWindow::buildGlobalPage(HWND p) {
                              (isProcessElevated() ? L"管理者（管理者のウィンドウも操作できます）"
                               : hasUiAccess()     ? L"UI Access（管理者のウィンドウも操作できます）"
                                                   : L"標準（管理者のウィンドウの上では通常のマウスに戻ります）");
-    label(p, adminText.c_str(), 16, y, 420);
-    HWND elevate = button(p, L"管理者として再起動", 440, y - 3, 136);
+    label(p, adminText.c_str(), 16, y, 300, 36);
+    HWND elevate = button(p, L"管理者として再起動", 322, y - 3, 136);
     EnableWindow(elevate, !isProcessElevated());
     actions_[elevate] = [this] {
         if (onRestartElevated) onRestartElevated();
     };
-    y += 32;
+    HWND uninstall = button(p, L"アンインストール…", 462, y - 3, 114);
+    actions_[uninstall] = [this] {
+        if (onUninstall) onUninstall();
+    };
+    y += 40;
     std::wstring cfg = L"設定ファイル: " + store_.path();
     label(p, cfg.c_str(), 16, y, 300, 36);
     HWND open = button(p, L"フォルダを開く", 322, y - 3, 125);

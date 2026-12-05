@@ -60,6 +60,7 @@ public:
     bool preTranslate(MSG* msg);
 
     std::function<void()> onExit;
+    std::function<void()> onUninstall;  // "アンインストール" in the global settings
     std::function<void()> onHotkeysChanged;
     std::function<void()> onRestartElevated;
     std::function<void()> onRestartUiAccess;  // restart through the service with UI Access

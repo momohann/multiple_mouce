@@ -51,6 +51,7 @@ enum : UINT {
     WM_MM_NOTIFY,                       // ui: show a notification (wParam = NotifyCode)
     WM_MM_TRAY,                         // ui: tray icon callback
     WM_MM_SHOW_SETTINGS,                // ui: bring the settings window up (second instance)
+    WM_MM_EXIT_FOR_UNINSTALL,           // ui: quit now (sent by "--uninstall")
     WM_MM_ENGINE_STATE,                 // ui: engine enabled/paused state changed
     WM_MM_TAB_RESULT,                   // engine: tab switch finished (lParam = TabResult*)
     WM_MM_TABS_LISTED,                  // ui: window / tab list ready (lParam = heap result)

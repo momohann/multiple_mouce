@@ -31,6 +31,8 @@ private:
     bool relaunchWithUiAccess(const std::wstring& cmdLine);
     void restartWithUiAccess();
     void exit();
+    int runUninstall(bool removeSettings);
+    void startUninstall();
 
     HANDLE mutex_ = nullptr;
     std::unique_ptr<ConfigStore> store_;

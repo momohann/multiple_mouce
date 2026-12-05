@@ -8,7 +8,7 @@
 - 対象: Windows 10 1809 以降 / Windows 11 (64bit)
 - 外部ライブラリ: なし (Windows SDK のみ)
 
-> **状態: 0.3.3**
+> **状態: 0.3.4**
 > コンパイルとユニットテストまでは確認済みです。実機の Windows ではまだ動作検証をしていません。
 > 「検証が必要な前提」の節を先に読んでください。
 
@@ -159,13 +159,22 @@
 | `--secure-uninstall` | (管理者) 補助サービスをオフにする |
 | `--service` / `--secure-desktop` / `--secure-restore` / `--ui-access-child` | (内部用) サービス本体 / 表示用プロセス / カーソル復元 / サービスが起動したコピー |
 
+| `--uninstall` | アンインストール (下記)。`--remove-settings` を付けると設定とログも削除 |
+
 起動中にもう一度実行すると、起動中のほうの設定画面が前面に出ます。
+
+### アンインストール
+**exe ファイルを削除するだけでは、アンインストールになりません。** 補助サービスをオンにしていた場合、サービスと `C:\Program Files\MultiMouse\` のコピーが残り、0.3.3 以前では自動起動もそのコピー (古い版) を起動し続けていました。
+
+- **アプリがある場合**: 全体設定の「アンインストール…」を押します (または `MultiMouse.exe --uninstall`)。実行中のコピーの終了、自動起動の削除、補助サービスと Program Files のコピーの削除 (管理者の確認あり)、復元用の記録の削除、Windows のマウス設定の復元を行います。最後に exe ファイルを削除してください。
+- **exe をもう削除した場合**: `tools\MultiMouse-Cleanup.bat` をダブルクリックします (実行ファイルのブランチにも同梱)。MultiMouse がなくても、同じ後片付けをします。
+- どちらの場合も、最後にサインアウトか再起動をすると、Windows のマウスの設定が完全に元に戻ります (MultiMouse が変える設定は、すべてサインイン中だけの一時的な変更です)。
 
 ### ファイルの場所
 - 設定: `%APPDATA%\MultiMouse\config.json` (壊れていた場合は `.bad` として退避し、初期値で起動)
 - ログ: `%LOCALAPPDATA%\MultiMouse\multimouse.log` (UI Access での起動の記録は `launch.log`)
-- 自動起動: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` の `MultiMouse`
-- 復元用の記録: `HKCU\Software\MultiMouse\Restore`
+- 自動起動: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` の `MultiMouse` (常に利用者自身の exe を起動します。補助サービスのコピーは指しません)
+- 復元用の記録: `HKCU\Software\MultiMouse\Restore` (利用者自身の exe の場所は `HKCU\Software\MultiMouse\LauncherPath`)
 - 補助サービス用: `C:\Program Files\MultiMouse\` (`MultiMouse.exe`、`secure-desktop.json`、`images\`、`logs\`)
 
 ---
