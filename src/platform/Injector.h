@@ -37,7 +37,7 @@ public:
     void button(MouseButton b, bool down);  // physical button (system swap applies)
     void wheel(int delta, bool horizontal);
     // Moves the real cursor to (x, y) and presses / releases / scrolls there in one
-    // SendInput call: nothing (the pen, another pointer) can move the cursor in
+    // input event: nothing (the pen, a finger, another pointer) can move the cursor in
     // between, so the click always lands where the pointer is.
     void buttonAt(MouseButton b, bool down, int x, int y);
     void wheelAt(int delta, bool horizontal, int x, int y);

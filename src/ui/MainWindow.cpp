@@ -942,6 +942,12 @@ void MainWindow::onNotify(NotifyCode code) {
             MessageBoxW(hwnd_, tr(L"マウスフックを登録できませんでした。ポインタは表示されますが、実カーソルも同時に動きます。"),
                         L"MultiMouse", MB_ICONWARNING);
             break;
+        case NotifyCode::HookLost:
+            MessageBoxW(hwnd_,
+                        tr(L"Windows がマウスフックを何度も外したため、クリックが別のポインタやペンの位置に届かないよう、"
+                           L"通常のマウスに戻しました。\n「全体設定」で有効にし直すと再試行します。"),
+                        L"MultiMouse", MB_ICONWARNING);
+            break;
         case NotifyCode::WatchdogTripped:
             tray_.balloon(L"MultiMouse", tr(L"応答が遅れたため一時的に通常のマウスに戻しました。"));
             break;

@@ -75,6 +75,7 @@ void Injector::noteMoved(int x, int y) {
     lastX_ = x;
     lastY_ = y;
     lastMoveTick_ = GetTickCount64();
+    input_hook::noteInjectedPosition(x, y);
 }
 
 void Injector::moveTo(int x, int y) {
@@ -89,11 +90,16 @@ void Injector::button(MouseButton b, bool down) {
     if (fillButton(in, b, down)) SendInput(1, &in, sizeof(INPUT));
 }
 
+// One INPUT carrying the move and the button: Windows applies both in the same event,
+// so nothing - not even the pen or a finger, whose input SendInput does not keep out
+// of a batch - can move the cursor between them.
 void Injector::buttonAt(MouseButton b, bool down, int x, int y) {
-    INPUT in[2] = {};
-    fillMove(in[0], x, y);
-    if (!fillButton(in[1], b, down)) return;
-    SendInput(2, in, sizeof(INPUT));
+    INPUT in{};
+    if (!fillButton(in, b, down)) return;
+    DWORD button = in.mi.dwFlags;
+    fillMove(in, x, y);
+    in.mi.dwFlags |= button;
+    SendInput(1, &in, sizeof(INPUT));
     noteMoved(x, y);
 }
 
@@ -106,10 +112,12 @@ void Injector::wheel(int delta, bool horizontal) {
 
 void Injector::wheelAt(int delta, bool horizontal, int x, int y) {
     if (delta == 0) return;
-    INPUT in[2] = {};
-    fillMove(in[0], x, y);
-    fillWheel(in[1], delta, horizontal);
-    SendInput(2, in, sizeof(INPUT));
+    INPUT in{};
+    fillWheel(in, delta, horizontal);
+    DWORD wheel = in.mi.dwFlags;
+    fillMove(in, x, y);
+    in.mi.dwFlags |= wheel;
+    SendInput(1, &in, sizeof(INPUT));
     noteMoved(x, y);
 }
 

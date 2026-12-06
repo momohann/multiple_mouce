@@ -108,6 +108,7 @@ MultiMouse を再起動して有効にします。	Restart MultiMouse to apply t
 タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。「メンテナンス」で補助サービスをオンにすると、そのまま使えます。	Over administrator windows such as Task Manager the normal mouse is used for now. Turn on the helper service under Maintenance to keep using the pointers there.
 マウスフックを登録できませんでした。ポインタは表示されますが、実カーソルも同時に動きます。	The mouse hook could not be installed. The pointers are shown, but the real cursor moves as well.
 応答が遅れたため一時的に通常のマウスに戻しました。	Switched back to the normal mouse for a moment because input was delayed.
+Windows がマウスフックを何度も外したため、クリックが別のポインタやペンの位置に届かないよう、通常のマウスに戻しました。\n「全体設定」で有効にし直すと再試行します。	Windows kept removing the mouse hook, so the normal mouse was restored to keep clicks from landing at another pointer or the pen.\nTurn multiple pointers on again in Global settings to retry.
 このPCでは、実カーソルを止めた状態でデバイスごとの入力(Raw Input)を受け取れませんでした。\n安全のため通常のマウスに戻しました。「メンテナンス」の「診断情報を保存」で作ったファイルを添えて報告してください。\n「全体設定」で有効にし直すと再試行します。	On this PC, per-device input (Raw Input) did not arrive while the real cursor was held.\nThe normal mouse was restored to be safe. Please report this with the file made by "Save diagnostics" under Maintenance.\nTurn multiple pointers on again in Global settings to retry.
 書き込みモード	Drawing mode
 左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終了します。	Left button draws, right button erases, middle button clears everything. Press Esc or the hotkey to finish.

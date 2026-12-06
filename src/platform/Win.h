@@ -63,6 +63,7 @@ enum : UINT {
     WM_MM_NATIVE_PEN_TIP,               // engine: pen tip down (wParam = 1) / up (0)
     WM_MM_FEATURE_STATE,                // ui: screen tools state changed (Engine::featureState)
     WM_MM_UPDATE_RESULT,                // ui: update check / download finished (lParam = heap result)
+    WM_MM_FOREIGN_MOUSE,                // engine: a button / wheel another program sent (wParam = message, lParam = mouseData)
 };
 
 enum class NotifyCode : WPARAM {
@@ -72,6 +73,7 @@ enum class NotifyCode : WPARAM {
     RawInputUnavailable,
     ElevatedYield,      // switched to the normal mouse for an administrator window
     AnnotationOn,       // drawing mode started (how to draw / leave)
+    HookLost,           // Windows keeps removing the input hook: paused so no click goes astray
 };
 
 }  // namespace mm

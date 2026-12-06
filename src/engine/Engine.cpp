@@ -264,6 +264,9 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MM_NATIVE_PEN_TIP:
             onNativePenTip(wp != 0);
             return 0;
+        case WM_MM_FOREIGN_MOUSE:
+            onForeignMouse(static_cast<UINT>(wp), static_cast<DWORD>(lp));
+            return 0;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
             onDisplayChange();
@@ -292,6 +295,10 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_POWERBROADCAST:
+            if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+                // Windows may have dropped the hook while the system slept.
+                input_hook::reinstall();
+            }
             if (wp == PBT_APMRESUMEAUTOMATIC) {
                 onDisplayChange();
                 updateActive();
@@ -301,8 +308,16 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             switch (wp) {
                 case kTimerSlow: {
                     input_hook::heartbeat();
-                    if (input_hook::watchdogTripped() && active_ && config_.global.hideSystemCursor) {
-                        system_cursor::hide();
+                    if (input_hook::watchdogTripped()) {
+                        // While the engine did not respond the mouse worked as usual (clicks
+                        // went to the real cursor); its presses are not delivered again.
+                        uint64_t now = nowMs();
+                        logf("engine responds again after the watchdog let the input through");
+                        if (active_ && config_.global.hideSystemCursor) system_cursor::hide();
+                        if (ui_ && (lastWatchdogNotify_ == 0 || now - lastWatchdogNotify_ > 10 * 60 * 1000)) {
+                            lastWatchdogNotify_ = now;
+                            PostMessageW(ui_, WM_MM_NOTIFY, static_cast<WPARAM>(NotifyCode::WatchdogTripped), 0);
+                        }
                     }
                     // The process on the other desktop (user app / secure desktop helper)
                     // may have restored the cursors right after we hid them.
@@ -318,6 +333,8 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     checkRawInputHealth();
                     {
                         uint64_t now = nowMs();
+                        checkHookHealth(now);
+                        sweepStaleButtons(now);
                         updatePenState(now);
                         idleTick(now);
                         expireMarks(now);
@@ -411,8 +428,12 @@ std::unique_ptr<DeviceRuntime> Engine::Impl::makeDevice(RawDeviceInfo info) {
     }
     resolveConfigKey(*d);
     refreshDigitizerTarget(*d);
-    logf("device: %s kind=%s key=%s group=%s (%s)", d->info.product.c_str(), toString(d->info.kind),
-         d->configKey.c_str(), d->group.c_str(), d->info.groupName.c_str());
+    logf("device: %s kind=%s key=%s group=%s (%s)%s", d->info.product.c_str(), toString(d->info.kind),
+         d->configKey.c_str(), d->group.c_str(), d->info.groupName.c_str(),
+         d->info.kind != DeviceKind::Mouse ? ""
+         : d->info.motion == 0              ? " buttons only"
+         : d->info.motion < 0               ? " position unknown"
+                                            : "");
     return d;
 }
 
@@ -610,8 +631,17 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
             break;
         }
         case RIM_TYPEMOUSE: {
-            const RAWMOUSE& m = ri->data.mouse;
+            RAWMOUSE m = ri->data.mouse;
             if (ri->header.hDevice != nullptr || m.ulExtraInformation != input_hook::kInjectedTag) ++rawMouseCount_;
+            if (ri->header.hDevice != nullptr &&
+                ((m.usFlags & MOUSE_MOVE_ABSOLUTE) || m.lLastX != 0 || m.lLastY != 0 || m.usButtonFlags != 0)) {
+                ++rawPhysicalCount_;  // compared with what the hook sees (checkHookHealth)
+                // Input the watchdog let through to the windows while the engine did not
+                // respond: its buttons were delivered there already, at the real cursor.
+                if (m.usButtonFlags && input_hook::passedByWatchdog(static_cast<uint32_t>(GetMessageTime()))) {
+                    m.usButtonFlags = 0;
+                }
+            }
             if (deviceTestOn_.load(std::memory_order_relaxed) && m.ulExtraInformation != input_hook::kInjectedTag &&
                 !input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) {
                 testMouse(ri->header.hDevice ? deviceFor(ri->header.hDevice) : nullptr, m);
@@ -623,12 +653,25 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
                 if (input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) break;
                 uint64_t now = nowMs();
                 if (fromPenDriver(m, now)) {
-                    // The pen's side buttons are the pen, not another pointer.
+                    // The pen's side buttons are the pen, not another pointer - unless a
+                    // mouse was used after the pen (its software re-sending a button).
+                    if (config_.global.syntheticAsPointer && !(m.usFlags & MOUSE_MOVE_ABSOLUTE) && m.lLastX == 0 &&
+                        m.lLastY == 0 && m.usButtonFlags) {
+                        m.usButtonFlags = routeForeignRaw(m, now);
+                        if (!m.usButtonFlags) break;
+                    }
                     onPenDriverMouse(m, config_.global.syntheticAsPointer);
                     break;
                 }
                 lastForeignTick_ = now;
-                if (!config_.global.syntheticAsPointer) break;
+                if (!config_.global.syntheticAsPointer) break;  // the hook hands over what needs it
+                if ((m.usFlags & MOUSE_MOVE_ABSOLUTE) || m.lLastX != 0 || m.lLastY != 0) {
+                    lastForeignMoveTick_ = now;
+                } else if (m.usButtonFlags) {
+                    // A press another program sends for a mouse goes to that mouse's pointer.
+                    m.usButtonFlags = routeForeignRaw(m, now);
+                    if (!m.usButtonFlags) break;
+                }
                 d = syntheticDevice();
             } else {
                 d = deviceFor(ri->header.hDevice);
@@ -657,11 +700,16 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
 void Engine::Impl::onConfigChanged() {
     AppConfig fresh = store_.snapshot();
     const GlobalSettings before = config_.global;
-    if (fresh.global.enabled && !config_.global.enabled) rawInputBroken_ = false;  // user retries
+    if (fresh.global.enabled && !config_.global.enabled) {
+        rawInputBroken_ = false;  // user retries
+        hookBroken_ = false;
+        hookTrouble_ = 0;
+    }
     bool syntheticChanged = fresh.global.syntheticAsPointer != config_.global.syntheticAsPointer;
     config_ = std::move(fresh);
     CursorWindow::clearImageCache();
     input_hook::setBlockForeignInjected(config_.global.syntheticAsPointer);
+    updateForeignRedirect();
     for (auto& [id, p] : pointers_) {
         auto it = config_.pointers.find(p->key);
         if (it != config_.pointers.end()) applySettings(*p, it->second);
@@ -838,7 +886,7 @@ void Engine::Impl::updateActive() {
     // helper takes over once the sign-in screen appears).
     bool lockOverlay = CursorWindow::inUiAccessBand() && !lockCovered_;
     bool locked = !opts_.secureDesktop && sessionLocked_ && !lockOverlay;
-    bool want = config_.global.enabled && settled && !locked && !rawInputBroken_;
+    bool want = config_.global.enabled && settled && !locked && !rawInputBroken_ && !hookBroken_;
     if (want && !active_) activate();
     else if (!want && active_) deactivate();
 }
@@ -862,6 +910,8 @@ void Engine::Impl::activate() {
     input_hook::setBlockForeignInjected(config_.global.syntheticAsPointer);
     if (config_.global.hideSystemCursor) system_cursor::hide();
     input_hook::setBlocking(true);
+    input_hook::reinstall();  // on top of other programs' hooks, fresh after a pause
+    hookHealth_ = {};
     injector_.invalidatePosition();
     for (auto& [id, p] : pointers_) {
         p->visualDirty = true;
@@ -872,6 +922,7 @@ void Engine::Impl::activate() {
     updateGamepadTimer();
     updateKeyboardCapture();
     logf("engine active");
+    updateForeignRedirect();
     if (ui_) PostMessageW(ui_, WM_MM_ENGINE_STATE, 1, 0);
 }
 
@@ -892,6 +943,7 @@ void Engine::Impl::deactivate() {
     if (useGuard()) guard_.end();
     active_ = false;
     activeFlag_ = false;
+    updateForeignRedirect();
     updateDwellTimer();
     updateGamepadTimer();
     updateKeyboardCapture();
@@ -1057,6 +1109,7 @@ void Engine::Impl::startYield(const char* why) {
     logf("administrator window (%s): normal mouse until it is left", why);
     releaseAll();
     yielding_ = true;
+    updateForeignRedirect();
     updateKeyboardCapture();
     updateGamepadTimer();
     if (Pointer* p = findPointer(hoverOwner_)) {
@@ -1088,6 +1141,9 @@ void Engine::Impl::endYield() {
     injector_.invalidatePosition();
     if (config_.global.hideSystemCursor) system_cursor::hide();
     input_hook::setBlocking(true);
+    input_hook::reinstall();
+    hookHealth_ = {};
+    updateForeignRedirect();
     updateKeyboardCapture();
     updateGamepadTimer();
     for (auto& [id, p] : pointers_) {

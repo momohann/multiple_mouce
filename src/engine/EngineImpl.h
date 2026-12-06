@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/Acceleration.h"
+#include "core/ClickRouting.h"
 #include "core/DeviceId.h"
 #include "core/Dwell.h"
 #include "core/Edges.h"
@@ -33,6 +34,15 @@
 namespace mm {
 
 inline uint32_t buttonBit(MouseButton b) { return 1u << static_cast<int>(b); }
+
+// Whether Windows holds a physical button of the real cursor down (presses that reached
+// the windows: ours, the pen's, a finger's, other programs').
+inline bool systemButtonDown(MouseButton physical) {
+    static const int kVk[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    int i = static_cast<int>(physical);
+    if (i < 0 || i >= 5) return false;
+    return (GetAsyncKeyState(kVk[i]) & 0x8000) != 0;
+}
 
 struct DeviceRuntime {
     RawDeviceInfo info;
@@ -115,6 +125,10 @@ struct Pointer {
     ButtonAction heldAction[kMouseButtonCount] = {};
     MouseButton heldLogical[kMouseButtonCount] = {};
     uint64_t lastActivityTick = 0;  // movement, buttons or wheel (auto-hide)
+    // Logical buttons pressed for input that has no pointer of its own (another
+    // program's click, a button-only collection) and delivered by this pointer.
+    uint32_t foreignDown = 0;
+    int staleTicks = 0;             // slow ticks it held the real button with nothing pressed
     // Mouse gesture in progress (a button with the "gesture" action is held).
     GestureTracker gesture;
     int gestureButton = -1;
@@ -220,7 +234,8 @@ public:
 
     void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
     void onDigitizer(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts);
-    void routeButtonsWithoutPointer(const RAWMOUSE& m);
+    // Buttons / wheel of a mouse collection without a pointer (see Routing.cpp).
+    void routeButtonsWithoutPointer(DeviceRuntime& d, const RAWMOUSE& m);
     void pollPenCursor();
     void updatePromotionBlock();
     bool penHoldsButton() const;
@@ -331,6 +346,26 @@ public:
     void testKeyboard(HANDLE h, const RAWKEYBOARD& k);
     void testGamepad(int index, const DeviceRuntime& d, double lx, double ly, uint32_t buttons);
 
+    // ---- keeping every click with its pointer (Routing.cpp)
+    void revealPointer(Pointer& p, uint64_t now);  // a mouse's first press before it moved
+    void onForeignMouse(UINT msg, DWORD data);     // WM_MM_FOREIGN_MOUSE from the hook
+    // Software / button-only input: `target` = the pointer it acts for, nullptr = at the
+    // pen (or the real cursor). Releases follow their press, wherever that went.
+    void foreignButton(int physical, bool down, Pointer* target, bool fromHook);
+    void foreignWheel(int delta, bool horizontal, Pointer* target);
+    void releaseForeign(int physical);
+    void releaseForeignAll();
+    Pointer* foreignTargetPointer(uint64_t now, uint64_t maxAgeMs);
+    Pointer* activePenPointer(uint64_t now);       // the pen in use (present, used within 3 s)
+    USHORT routeForeignRaw(const RAWMOUSE& m, uint64_t now);  // "software as a pointer": what stays with it
+    void notePenIntent(PointD at, bool pressed, uint64_t now);
+    void updateForeignRedirect();
+    void checkHookHealth(uint64_t now);
+    void sweepStaleButtons(uint64_t now);
+    // Windows holds `physical` down although nothing of ours or anyone else's does: let
+    // it go (at x, y) before pressing, or the press would go to the window that has it.
+    void releaseStaleSystemButton(MouseButton physical, int x, int y);
+
     // ---- windows / tabs (WindowTargets.cpp)
     void setUsingWindow(Pointer& p, HWND w);
     void onPointerClick(Pointer& p);
@@ -405,6 +440,9 @@ public:
     uint64_t lastTypingTick_ = 0;   // last key pressed into a text field (caret shown)
     uint64_t lastPenTick_ = 0;      // last pen input (parsed HID pen or the native pen)
     uint64_t lastForeignTick_ = 0;  // last mouse input without a device (software, touchpad)
+    uint64_t lastForeignMoveTick_ = 0;  // ... that moved the cursor ("software as a pointer")
+    uint64_t lastPenIntentTick_ = 0;    // the pen moved (more than a tremble) or pressed
+    PointD penIntentAt_{-1e9, -1e9};
     uint64_t lastTouchTick_ = 0;    // last finger on a touch screen we read
     POINT lastPolledCursor_{LONG_MIN, LONG_MIN};
     bool penPollRunning_ = false;
@@ -426,6 +464,18 @@ public:
     bool touchPromotionBlocked_ = false;
     bool penPromotionBlocked_ = false;
     bool penTipDown_ = false;  // native pen tip pressed (from the hook)
+    uint32_t penDriverHeld_ = 0;  // physical buttons the pen's driver pressed through us
+    // Input without a pointer of its own (software, button-only collections): where each
+    // physical button's press went, so its release goes there too.
+    enum class ForeignRoute : uint8_t { None, Pointer, Cursor, Dropped };
+    struct ForeignHold {
+        ForeignRoute route = ForeignRoute::None;
+        uint32_t pointer = 0;  // Pointer: the pointer; Cursor: the pen pointer (0 = real cursor)
+        MouseButton logical = MouseButton::Left;
+        bool fromHook = false;  // handed over by the hook (its release comes the same way)
+        int staleTicks = 0;
+    };
+    ForeignHold foreignHeld_[kMouseButtonCount];
     bool systemHasPen_ = false;  // Windows knows a pen (GetPointerDevices)
     void refreshSystemPen();
 
@@ -460,6 +510,15 @@ public:
     std::map<std::string, DeviceTestInfo> testInfo_;  // statusMutex_
     std::vector<KeyboardInfo> keyboardInfos_;          // statusMutex_
     std::atomic<unsigned> featureFlags_{0};            // FeatureState bits for other threads
+
+    // The hook still sees the mice (see input_hook::eventsSeen).
+    click_routing::HookHealth hookHealth_;
+    uint64_t rawPhysicalCount_ = 0;
+    uint64_t lastHookReinstall_ = 0;
+    int hookTrouble_ = 0;
+    bool hookBroken_ = false;
+    uint64_t lastWatchdogNotify_ = 0;
+    int foreignLogged_ = 0;
 
     // Raw Input sanity check (see input_hook::blockedCount).
     uint64_t rawMouseCount_ = 0;

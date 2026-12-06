@@ -332,7 +332,7 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
     // own: it acts on the pointer the user is working with.
     Pointer* p = pointerForDevice(d, -1, hasMove);
     if (!p) {
-        routeButtonsWithoutPointer(m);
+        routeButtonsWithoutPointer(d, m);
         return;
     }
     if (!p->settings.enabled) return;
@@ -369,40 +369,6 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
     }
 }
 
-void Engine::Impl::routeButtonsWithoutPointer(const RAWMOUSE& m) {
-    USHORT f = m.usButtonFlags;
-    if (!f) return;
-    static const USHORT kDown[5] = {RI_MOUSE_BUTTON_1_DOWN, RI_MOUSE_BUTTON_2_DOWN, RI_MOUSE_BUTTON_3_DOWN,
-                                    RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_5_DOWN};
-    static const USHORT kUp[5] = {RI_MOUSE_BUTTON_1_UP, RI_MOUSE_BUTTON_2_UP, RI_MOUSE_BUTTON_3_UP,
-                                  RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP};
-    uint64_t now = nowMs();
-    // Right after the pen was used the real cursor is where the pen is: press there.
-    if (now - lastPenTick_ < 3000) {
-        for (int b = 0; b < 5; ++b) {
-            if (f & kDown[b]) injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), true);
-            if (f & kUp[b]) injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), false);
-        }
-        if (f & RI_MOUSE_WHEEL) injector_.wheel(static_cast<short>(m.usButtonData), false);
-        if (f & RI_MOUSE_HWHEEL) injector_.wheel(static_cast<short>(m.usButtonData), true);
-        return;
-    }
-    Pointer* p = findPointer(hoverOwner_);
-    if (!p) {
-        for (auto& [id, q] : pointers_) {
-            if (q->settings.enabled && shouldShow(*q) && (!p || q->lastMoveTick > p->lastMoveTick)) p = q.get();
-        }
-    }
-    if (!p || !p->settings.enabled) return;
-    if (p->moved) arbitrateMove(*p);
-    for (int b = 0; b < 5; ++b) {
-        if (f & kDown[b]) onButton(*p, b, true);
-        if (f & kUp[b]) onButton(*p, b, false);
-    }
-    if (f & RI_MOUSE_WHEEL) onWheel(*p, static_cast<short>(m.usButtonData), false);
-    if (f & RI_MOUSE_HWHEEL) onWheel(*p, static_cast<short>(m.usButtonData), true);
-}
-
 void Engine::Impl::onDigitizer(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts) {
     uint64_t now = nowMs();
     bool changed = false;
@@ -413,6 +379,7 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const std::vector<DigitizerCont
     }
     if (d.info.kind == DeviceKind::Pen && !contacts.empty()) {
         lastPenTick_ = now;
+        input_hook::notePenActivity();
         if (!penActive_) updatePenState(now);
     }
     if (d.info.kind == DeviceKind::Touchscreen &&
@@ -478,7 +445,10 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const std::vector<DigitizerCont
         p->present = true;
         p->lastHidTick = now;
         setPosition(*p, np);
-        if (d.info.kind == DeviceKind::Pen) notePenHover(*p, c.tip, now);
+        if (d.info.kind == DeviceKind::Pen) {
+            notePenHover(*p, c.tip, now);
+            notePenIntent(np, c.tip || c.barrel, now);
+        }
         if (c.tip && !p->digitizerTip) {
             onPointerClick(*p);  // pen / finger touched a window
             p->pressPos = np;
@@ -526,8 +496,10 @@ void Engine::Impl::onNativePen(int x, int y) {
     p->present = true;
     p->nativeTick = now;
     lastPenTick_ = now;
+    input_hook::notePenActivity();
     if (!penActive_) updatePenState(now);
     setPosition(*p, PointD{static_cast<double>(x), static_cast<double>(y)});
+    notePenIntent(p->pos, penTipDown_, now);
     notePenHover(*p, penTipDown_, now);
     if (!wasPresent) {
         updateVisibility(*p);
@@ -581,6 +553,16 @@ void Engine::Impl::pollPenCursor() {
     bool suppressed = GetCursorInfo(&ci) && (ci.flags & CURSOR_SUPPRESSED) != 0;
     bool penSeen = penTipDown_ || now - input_hook::lastPenPromotedTick() < 2000;
     if (!suppressed && !penSeen) return;
+    // A mouse holds a button of the real cursor: the pen (over a window that takes pen
+    // input itself, which the hook cannot hold back) must not drag that press away -
+    // the cursor goes straight back to the mouse.
+    if (Pointer* o = findPointer(buttonOwner_); o && !o->digitizer && o->logicalDown != 0) {
+        int x = roundi(o->pos.x);
+        int y = roundi(o->pos.y);
+        injector_.moveTo(x, y);
+        lastPolledCursor_ = POINT{x, y};
+        return;
+    }
     onNativePen(cp.x, cp.y);
 }
 
@@ -670,33 +652,43 @@ const DeviceRuntime* Engine::Impl::penSibling(const DeviceRuntime& d) const {
 }
 
 void Engine::Impl::onPenDriverMouse(const RAWMOUSE& m, bool swallowed) {
+    const uint64_t now = nowMs();
     // A mouse holds a button of the real cursor: the pen must not drag its press away
-    // (pen input Windows makes into mouse input is held back the same way).
-    if (Pointer* o = findPointer(buttonOwner_); o && !o->digitizer && o->logicalDown != 0) return;
+    // (pen input Windows makes into mouse input is held back the same way). Releases
+    // of the pen's own presses still go through.
+    bool mouseHolds = false;
+    if (Pointer* o = findPointer(buttonOwner_); o && !o->digitizer && o->logicalDown != 0) mouseHolds = true;
+    Pointer* pen = activePenPointer(now);
     bool absolute = (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0;
     bool hasMove = absolute || m.lLastX != 0 || m.lLastY != 0;
-    POINT cp{};
-    GetCursorPos(&cp);
-    if (hasMove) {
-        PointD at{static_cast<double>(cp.x), static_cast<double>(cp.y)};
+    if (hasMove && !mouseHolds) {
+        PointD at;
         if (absolute) {
             RectI target = virtualScreen_;
             if (!(m.usFlags & MOUSE_VIRTUAL_DESKTOP)) {
                 if (const MonitorInfo* prim = primaryMonitor(monitors_)) target = prim->rect;
             }
             at = mapAbsolute(m.lLastX, m.lLastY, target);
-        } else if (swallowed) {
-            at.x += m.lLastX;
-            at.y += m.lLastY;
+        } else {
+            POINT cp{};
+            GetCursorPos(&cp);
+            at = PointD{static_cast<double>(cp.x), static_cast<double>(cp.y)};
+            if (swallowed) {
+                // From where the pen is - not from wherever a mouse left the real cursor.
+                if (pen) at = pen->pos;
+                at.x += m.lLastX;
+                at.y += m.lLastY;
+            }
         }
         int x = roundi(at.x);
         int y = roundi(at.y);
         if (swallowed && !injector_.cursorAt(x, y)) injector_.moveTo(x, y);
-        cp = POINT{x, y};
-        lastPolledCursor_ = cp;
+        lastPolledCursor_ = POINT{x, y};
         onNativePen(x, y);
-    } else {
-        lastPenTick_ = nowMs();
+        pen = activePenPointer(now);
+    } else if (!hasMove) {
+        lastPenTick_ = now;
+        input_hook::notePenActivity();
     }
     if (!swallowed) return;
     static const USHORT kDown[5] = {RI_MOUSE_BUTTON_1_DOWN, RI_MOUSE_BUTTON_2_DOWN, RI_MOUSE_BUTTON_3_DOWN,
@@ -704,13 +696,31 @@ void Engine::Impl::onPenDriverMouse(const RAWMOUSE& m, bool swallowed) {
     static const USHORT kUp[5] = {RI_MOUSE_BUTTON_1_UP, RI_MOUSE_BUTTON_2_UP, RI_MOUSE_BUTTON_3_UP,
                                   RI_MOUSE_BUTTON_4_UP, RI_MOUSE_BUTTON_5_UP};
     USHORT f = m.usButtonFlags;
-    // The buttons are physical ones (the driver's SendInput): sent on unchanged.
+    if (!f) return;
+    lastPenIntentTick_ = now;
+    // The buttons are physical ones (the pen's own report): sent on unchanged, where the
+    // pen is - in one event with the move, so they cannot land at another pointer.
     for (int b = 0; b < 5; ++b) {
-        if (f & kDown[b]) injector_.button(static_cast<MouseButton>(b), true);
-        if (f & kUp[b]) injector_.button(static_cast<MouseButton>(b), false);
+        auto mb = static_cast<MouseButton>(b);
+        uint32_t bit = 1u << b;
+        if ((f & kDown[b]) && !mouseHolds && !(penDriverHeld_ & bit)) {
+            if (pen) injector_.buttonAt(mb, true, roundi(pen->pos.x), roundi(pen->pos.y));
+            else injector_.button(mb, true);
+            penDriverHeld_ |= bit;
+        }
+        if ((f & kUp[b]) && (penDriverHeld_ & bit)) {
+            if (pen) injector_.buttonAt(mb, false, roundi(pen->pos.x), roundi(pen->pos.y));
+            else injector_.button(mb, false);
+            penDriverHeld_ &= ~bit;
+        }
     }
-    if (f & RI_MOUSE_WHEEL) injector_.wheel(static_cast<short>(m.usButtonData), false);
-    if (f & RI_MOUSE_HWHEEL) injector_.wheel(static_cast<short>(m.usButtonData), true);
+    if (mouseHolds) return;
+    for (bool horizontal : {false, true}) {
+        if (!(f & (horizontal ? RI_MOUSE_HWHEEL : RI_MOUSE_WHEEL))) continue;
+        int delta = static_cast<short>(m.usButtonData);
+        if (pen) injector_.wheelAt(delta, horizontal, roundi(pen->pos.x), roundi(pen->pos.y));
+        else injector_.wheel(delta, horizontal);
+    }
 }
 
 void Engine::Impl::expireContacts() {
@@ -1086,8 +1096,12 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         }
     }
     // While the pen is pressed, the real cursor (and its button) belongs to the pen:
-    // the mouse clicks through a synthetic touch instead, so both work at once.
-    bool penHolds = buttonOwner_ != p.id && penHoldsButton();
+    // the mouse clicks through a synthetic touch instead, so both work at once. The
+    // same while Windows holds this button for a finger or another program: pressing
+    // it again would only reach the window they pressed on.
+    const MouseButton phys = toPhysicalInjected(b);
+    const bool othersHold = (input_hook::othersHeld() & buttonBit(phys)) != 0 && systemButtonDown(phys);
+    bool penHolds = (buttonOwner_ != p.id && penHoldsButton()) || othersHold;
     if ((buttonOwner_ == 0 || buttonOwner_ == p.id) && !penHolds) {
         hoverOwner_ = p.id;
         hoverOwnerTick_ = now;
@@ -1123,7 +1137,8 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
             p.pressPos = p.pos;
             p.dragging = false;
         }
-        injector_.buttonAt(toPhysicalInjected(b), true, x, y);
+        if (!(p.logicalDown & buttonBit(b))) releaseStaleSystemButton(phys, x, y);
+        injector_.buttonAt(phys, true, x, y);
         p.logicalDown |= buttonBit(b);
         buttonOwner_ = p.id;
         updatePromotionBlock();
@@ -1162,6 +1177,7 @@ void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
         p.visualDirty = true;
         if (p.window && p.window->visible()) renderPointer(p);
     }
+    p.foreignDown &= ~buttonBit(b);
     if (p.logicalDown & buttonBit(b)) {
         if (buttonOwner_ == p.id) {
             injector_.buttonAt(toPhysicalInjected(b), false, roundi(p.pos.x), roundi(p.pos.y));
@@ -1273,11 +1289,20 @@ bool Engine::Impl::penHoldsButton() const {
 void Engine::Impl::onNativePenTip(bool down) {
     penTipDown_ = down;
     lastPenTick_ = nowMs();
+    lastPenIntentTick_ = lastPenTick_;
+    input_hook::notePenActivity();
     if (!penActive_) updatePenState(lastPenTick_);
 }
 
 void Engine::Impl::releaseAll() {
+    releaseForeignAll();
+    for (int b = 0; b < kMouseButtonCount; ++b) {
+        if (penDriverHeld_ & (1u << b)) injector_.button(static_cast<MouseButton>(b), false);
+    }
+    penDriverHeld_ = 0;
     for (auto& [id, p] : pointers_) {
+        p->foreignDown = 0;
+        p->staleTicks = 0;
         for (int b = 0; b < static_cast<int>(MouseButton::Count); ++b) {
             if (p->logicalDown & buttonBit(static_cast<MouseButton>(b))) {
                 injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), false);

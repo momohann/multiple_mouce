@@ -7,10 +7,12 @@
 // MinGW's HID headers lack extern "C" guards; harmless with the Windows SDK.
 extern "C" {
 #include <hidsdi.h>
+#include <hidpi.h>
 }
 #include <setupapi.h>
 
 #include <cstdio>
+#include <vector>
 
 #include "platform/Log.h"
 
@@ -22,6 +24,8 @@ constexpr USHORT kPageGeneric = 0x01;
 constexpr USHORT kPageDigitizer = 0x0D;
 constexpr USHORT kUsageMouse = 0x02;
 constexpr USHORT kUsageKeyboard = 0x06;
+constexpr USHORT kUsageX = 0x30;
+constexpr USHORT kUsageY = 0x31;
 constexpr USHORT kUsageDigitizerGeneric = 0x01;  // external pen tablets often use this
 constexpr USHORT kUsagePen = 0x02;
 constexpr USHORT kUsageTouchScreen = 0x04;
@@ -48,6 +52,36 @@ std::wstring hidProductString(const std::wstring& path) {
     CloseHandle(f);
     while (!s.empty() && (s.back() == L' ' || s.back() == L'\0')) s.pop_back();
     return s;
+}
+
+// Whether a mouse collection has X / Y at all (see RawDeviceInfo::motion).
+int hidReportsPosition(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    int result = -1;
+    PHIDP_PREPARSED_DATA pp = nullptr;
+    if (HidD_GetPreparsedData(f, &pp)) {
+        HIDP_CAPS caps{};
+        if (HidP_GetCaps(pp, &caps) == HIDP_STATUS_SUCCESS) {
+            USHORT n = caps.NumberInputValueCaps;
+            std::vector<HIDP_VALUE_CAPS> values(n);
+            if (n == 0) {
+                result = 0;
+            } else if (HidP_GetValueCaps(HidP_Input, values.data(), &n, pp) == HIDP_STATUS_SUCCESS) {
+                result = 0;
+                for (USHORT i = 0; i < n && result == 0; ++i) {
+                    const HIDP_VALUE_CAPS& v = values[i];
+                    if (v.UsagePage != kPageGeneric) continue;
+                    USHORT lo = v.IsRange ? v.Range.UsageMin : v.NotRange.Usage;
+                    USHORT hi = v.IsRange ? v.Range.UsageMax : v.NotRange.Usage;
+                    if (lo <= kUsageY && hi >= kUsageX) result = 1;
+                }
+            }
+        }
+        HidD_FreePreparsedData(pp);
+    }
+    CloseHandle(f);
+    return result;
 }
 
 std::wstring devNodeString(DEVINST inst, const DEVPROPKEY& key) {
@@ -174,6 +208,7 @@ bool queryRawDevice(HANDLE handle, RawDeviceInfo& out) {
             out.product = formatVidPid(out.identity);
             if (out.product.empty()) out.product = toString(out.kind);
         }
+        if (out.kind == DeviceKind::Mouse) out.motion = hidReportsPosition(wpath);
         PhysicalGroup g = physicalGroup(facts.container, facts.chain);
         out.group = g.key.empty() ? out.identity.key : g.key;
         if (g.node >= 0 && static_cast<size_t>(g.node) < facts.nodes.size()) {

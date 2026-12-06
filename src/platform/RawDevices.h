@@ -21,6 +21,9 @@ struct RawDeviceInfo {
     bool keyboard = false;
     USHORT usagePage = 0;
     USHORT usage = 0;
+    // Mouse collections: 1 = reports a position (X / Y), 0 = only buttons / a wheel
+    // (extra buttons of a pen tablet, a keyboard, a foot switch), -1 = unknown.
+    int motion = -1;
 };
 
 // Mice, HID digitizers (pen / touch screen / touch pad) and keyboards.

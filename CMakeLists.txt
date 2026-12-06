@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.4.3 LANGUAGES CXX)
+project(MultiMouse VERSION 0.4.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,7 @@ option(MM_BUILD_APP "Build the Windows application (Windows / MinGW only)" ON)
 add_library(mm_core STATIC
     src/core/Json.cpp
     src/core/Geometry.cpp
+    src/core/ClickRouting.cpp
     src/core/DeviceId.cpp
     src/core/Settings.cpp
     src/core/Acceleration.cpp
@@ -82,6 +83,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/platform/Maintenance.cpp
         src/engine/Engine.cpp
         src/engine/Pointers.cpp
+        src/engine/Routing.cpp
         src/engine/WindowTargets.cpp
         src/engine/Features.cpp
         src/ui/UiKit.cpp

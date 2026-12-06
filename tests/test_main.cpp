@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/Acceleration.h"
+#include "core/ClickRouting.h"
 #include "core/DeviceId.h"
 #include "core/Dwell.h"
 #include "core/Edges.h"
@@ -1017,6 +1018,114 @@ std::string formatSignature(const std::string& s) {
     sig += "|";
     for (auto& c : conversions) sig += " " + c;
     return sig;
+}
+
+// ---------------------------------------------------------------- click routing
+
+TEST(click_routing_hook_lost) {
+    using namespace mm::click_routing;
+    HookHealth h;
+    CHECK(!hookLost(h, 0, 0));          // first sample only starts
+    CHECK(!hookLost(h, 100, 100));      // the hook sees what Raw Input sees
+    CHECK(!hookLost(h, 300, 290));      // more is fine (moves split from buttons)
+    CHECK(!hookLost(h, 300, 340));      // first bad sample: wait
+    CHECK(hookLost(h, 300, 380));       // second in a row: gone
+    CHECK(h.lastHook == 0 && h.lastRaw == 40);
+    CHECK(!hookLost(h, 300, 420));      // counting starts over after a verdict
+    CHECK(!hookLost(h, 340, 460));      // healthy sample resets the strikes
+    CHECK(!hookLost(h, 340, 500));
+    CHECK(!hookLost(h, 380, 540));
+    // Too little input says nothing.
+    HookHealth quiet;
+    CHECK(!hookLost(quiet, 0, 0));
+    for (int i = 1; i <= 10; ++i) CHECK(!hookLost(quiet, 0, static_cast<uint64_t>(i) * 5));
+    // A slow hook that still sees most events is alive.
+    HookHealth slow;
+    CHECK(!hookLost(slow, 0, 0));
+    CHECK(!hookLost(slow, 60, 100));
+    CHECK(!hookLost(slow, 120, 200));
+    // Counters going back (restart) start over.
+    CHECK(!hookLost(slow, 5, 5));
+}
+
+TEST(click_routing_foreign) {
+    using namespace mm::click_routing;
+    ForeignInput in;
+    in.now = 100000;
+    in.lastPhysical = 99000;
+    in.cursorAtOurs = true;
+    CHECK(redirectForeign(in));                     // mouse software re-sending a button
+    in.lastForeignMove = 99900;
+    CHECK(!redirectForeign(in));                    // a program that moved and clicks
+    in.lastForeignMove = 90000;
+    CHECK(redirectForeign(in));
+    in.lastPhysical = 80000;
+    CHECK(!redirectForeign(in));                    // no mouse in use: nothing it belongs to
+    in.lastPhysical = 0;
+    CHECK(!redirectForeign(in));
+    in.lastPhysical = 99000;
+    in.cursorAtOurs = false;
+    CHECK(!redirectForeign(in));                    // a program put the cursor there
+    in.lastPenOrTouch = 98500;
+    CHECK(redirectForeign(in));                     // ... no: the pen did
+    in.lastPenOrTouch = 90000;
+    CHECK(!redirectForeign(in));
+
+    std::vector<Candidate> mice{{1, 95000}, {2, 99000}, {3, 0}};
+    CHECK(foreignTarget(mice, 0, 100000) == 2);     // the mouse used last
+    CHECK(foreignTarget(mice, 98000, 100000) == 2); // the pen before it
+    CHECK(foreignTarget(mice, 99500, 100000) == 0); // the pen after it: the pen's
+    CHECK(foreignTarget(mice, 0, 120000) == 0);     // nobody used a mouse lately
+    CHECK(foreignTarget(mice, 0, 120000, UINT64_MAX) == 2);
+    CHECK(foreignTarget({}, 0, 100000) == 0);
+    CHECK(foreignTarget({{0, 99000}}, 0, 100000) == 0);
+}
+
+TEST(click_routing_buttons) {
+    using namespace mm::click_routing;
+    ButtonState s;
+    CHECK(!staleSystemButton(s));
+    s.systemDown = true;
+    CHECK(staleSystemButton(s));                    // held by nobody: let it go first
+    s.pointerHolds = true;
+    CHECK(!staleSystemButton(s));
+    s.pointerHolds = false;
+    s.othersHold = true;
+    CHECK(!staleSystemButton(s));                   // the pen / a finger / a program holds it
+
+    PressTracker t;
+    CHECK(t.press(0, true));
+    CHECK(t.held(0));
+    CHECK(t.release(0, false));                     // its press went through: so does the release
+    CHECK(!t.held(0));
+    CHECK(!t.press(1, false));
+    CHECK(!t.release(1, false));                    // swallowed press, swallowed release
+    CHECK(t.release(1, true));                      // a release on its own goes as decided
+    CHECK(t.press(4, true) && t.heldMask() == 0x10u);
+    CHECK(!t.press(4, false));                      // pressed again but swallowed: not held
+    CHECK(t.heldMask() == 0);
+    CHECK(!t.held(7) && t.press(7, true) && t.heldMask() == 0);
+}
+
+TEST(click_routing_reveal) {
+    using namespace mm::click_routing;
+    using mm::PointD;
+    using mm::RectI;
+    std::vector<RectI> screen{{0, 0, 1920, 1080}};
+    PointD at = revealPosition({500, 500}, {}, screen, 1.0);
+    CHECK(at.x != 500 || at.y != 500);              // never on the real cursor (another pointer is there)
+    CHECK(std::hypot(at.x - 500, at.y - 500) >= 40);
+    // Not on another pointer either.
+    std::vector<PointD> others{{500, 500}, {548, 548}};
+    at = revealPosition({500, 500}, others, screen, 1.0);
+    for (const auto& o : others) CHECK(std::hypot(at.x - o.x, at.y - o.y) >= 32);
+    // Stays on the screen in a corner.
+    at = revealPosition({1915, 1075}, {}, screen, 1.0);
+    CHECK(at.x >= 0 && at.x < 1920 && at.y >= 0 && at.y < 1080);
+    CHECK(std::hypot(at.x - 1915, at.y - 1075) >= 40);
+    // Scaled with the display.
+    at = revealPosition({500, 500}, {}, screen, 2.0);
+    CHECK(std::hypot(at.x - 500, at.y - 500) >= 80);
 }
 
 TEST(english_table_covers_sources) {
