@@ -72,6 +72,21 @@ struct FeatureState {
     bool othersLocked = false;
 };
 
+// Auto clickers / macros running and the recording (for the settings window and tray).
+struct MacroState {
+    std::vector<std::string> autoClicking;  // pointer keys whose auto clicker runs
+    std::vector<std::pair<std::string, int>> macros;  // pointer key, macro index running
+    std::string recording;  // pointer key being recorded ("" = none)
+    bool any() const { return !autoClicking.empty() || !macros.empty() || !recording.empty(); }
+};
+
+// The end of a recording (WM_MM_MACRO_RECORDED, lParam: delete it after use).
+struct MacroRecording {
+    std::string pointerKey;
+    int macro = -1;      // the macro it was started for (-1: a new one)
+    std::string script;  // empty: nothing was recorded
+};
+
 struct EngineOptions {
     // Runs on the secure desktop (lock / sign-in screen, UAC) as SYSTEM: never
     // touches per-user Windows settings and only draws images from trustedImageDir.
@@ -119,6 +134,18 @@ public:
     void toggleLockOthers();
     FeatureState featureState() const;
     std::vector<KeyboardInfo> keyboards() const;
+    // ---- auto clicker and macros (Feature::Macros; queued to the engine thread)
+    // The auto clicker of the pointer `key` on / off.
+    void toggleAutoClick(const std::string& key);
+    // Runs the macro `index` of the pointer `key`, or stops it when it runs.
+    void toggleMacro(const std::string& key, int index);
+    // Stops every auto clicker and macro, and ends a recording.
+    void stopMacros();
+    // Records what the pointer `key` does until stopMacroRecording / stopMacros, for its
+    // macro `macro` (-1: a new one). The script arrives as WM_MM_MACRO_RECORDED.
+    void startMacroRecording(const std::string& key, int macro);
+    void stopMacroRecording();
+    MacroState macroState() const;
     // Device test window: collects live input while on.
     void setDeviceTest(bool on);
     std::vector<DeviceTestInfo> deviceTest() const;

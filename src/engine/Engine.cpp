@@ -7,6 +7,8 @@
 #include <set>
 
 #include "engine/EngineImpl.h"
+
+#include <mmsystem.h>
 #include "platform/AppWindows.h"
 #include "platform/CursorImages.h"
 #include "platform/InputHook.h"
@@ -405,6 +407,9 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kTimerGamepad:
                     pollGamepads();
                     break;
+                case kTimerMacro:
+                    macroTick();
+                    break;
             }
             return 0;
         case WM_CLOSE:
@@ -421,6 +426,11 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kTimerLockLog);
             KillTimer(hwnd_, kTimerDwell);
             KillTimer(hwnd_, kTimerGamepad);
+            KillTimer(hwnd_, kTimerMacro);
+            if (macroTimer_) {
+                timeEndPeriod(1);
+                macroTimer_ = false;
+            }
             PostQuitMessage(0);
             return 0;
     }
@@ -777,6 +787,15 @@ void Engine::Impl::onConfigChanged() {
         else system_cursor::restore();
     }
     // Optional features turned off / changed.
+    if (!on(Feature::Macros)) {
+        stopAllRuns("feature off");
+        finishRecording();
+        for (auto& [id, p] : pointers_) {
+            if (p->dragLocked && (p->logicalDown & buttonBit(MouseButton::Left))) releaseLogical(*p, MouseButton::Left);
+            p->dragLocked = false;
+            p->precisionHeld = 0;
+        }
+    }
     if (!on(Feature::Annotation) && (annotating_ || annotation_)) {
         setAnnotating(false);
         annotation_.reset();
@@ -1002,6 +1021,8 @@ void Engine::Impl::deactivate() {
     dropOverlays();
     bool wasYielding = yielding_;
     yielding_ = false;
+    stopAllRuns("paused");
+    finishRecording();
     releaseAll();
     // Leave the real cursor where the user was working.
     if (Pointer* p = findPointer(hoverOwner_); p && !wasYielding) {

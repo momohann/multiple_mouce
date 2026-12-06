@@ -32,7 +32,7 @@ constexpr int kHotkeyHighlight = ui::MainWindow::kHotkeyHighlight;
 constexpr int kHotkeyIdentify = ui::MainWindow::kHotkeyIdentify;
 constexpr int kHotkeyMenu = ui::MainWindow::kHotkeyMenu;
 constexpr int kFirstHotkey = ui::MainWindow::kHotkeyToggle;
-constexpr int kLastHotkey = ui::MainWindow::kHotkeyLockOthers;
+constexpr int kLastHotkey = ui::MainWindow::kHotkeyMacroStop;
 
 LONG WINAPI crashFilter(EXCEPTION_POINTERS*) {
     // Never leave the user with an invisible cursor or changed mouse settings.
@@ -371,11 +371,26 @@ void App::registerHotkeys() {
         reg(ui::MainWindow::kHotkeyMagnifier, cfg.global.magnifierHotkey);
     }
     if (on(Feature::Priority)) reg(ui::MainWindow::kHotkeyLockOthers, cfg.global.lockOthersHotkey);
+    std::vector<MacroHotkey> macroKeys;
+    if (on(Feature::Macros)) {
+        reg(ui::MainWindow::kHotkeyMacroStop, cfg.global.macroStopHotkey);
+        macroKeys = macroHotkeys(cfg);
+        if (macroKeys.size() > static_cast<size_t>(ui::MainWindow::kMaxMacroHotkeys)) {
+            macroKeys.resize(static_cast<size_t>(ui::MainWindow::kMaxMacroHotkeys));
+        }
+        for (size_t i = 0; i < macroKeys.size(); ++i) {
+            reg(ui::MainWindow::kHotkeyMacroBase + static_cast<int>(i), macroKeys[i].hotkey);
+        }
+    }
+    window_->setMacroHotkeys(std::move(macroKeys));
 }
 
 void App::unregisterHotkeys() {
     if (!window_ || !window_->hwnd()) return;
     for (int id = kFirstHotkey; id <= kLastHotkey; ++id) UnregisterHotKey(window_->hwnd(), id);
+    for (int i = 0; i < ui::MainWindow::kMaxMacroHotkeys; ++i) {
+        UnregisterHotKey(window_->hwnd(), ui::MainWindow::kHotkeyMacroBase + i);
+    }
 }
 
 void App::restart(const std::wstring& args) {

@@ -54,6 +54,9 @@ const std::pair<ButtonAction, const char*> kButtonActions[] = {
     {ButtonAction::Undo, "undo"},           {ButtonAction::Redo, "redo"},
     {ButtonAction::Keys, "keys"},           {ButtonAction::Autoscroll, "autoscroll"},
     {ButtonAction::Gesture, "gesture"},     {ButtonAction::Disabled, "disabled"},
+    {ButtonAction::AutoClickHold, "auto-click-hold"}, {ButtonAction::AutoClickToggle, "auto-click-toggle"},
+    {ButtonAction::Macro, "macro"},         {ButtonAction::DragLock, "drag-lock"},
+    {ButtonAction::Precision, "precision"},
 };
 const std::pair<ClickSound, const char*> kClickSounds[] = {
     {ClickSound::Off, "off"},   {ClickSound::Click, "click"}, {ClickSound::Tick, "tick"},
@@ -640,6 +643,37 @@ json::Value toJson(const PointerSettings& p) {
     pv.set("eraserLook", pen.eraserLook);
     pv.set("eraserColor", colorJson(pen.eraserColor));
     o.set("pen", pv);
+
+    const auto& mc = p.macro;
+    json::Value macroV = json::Value::object();
+    const auto& ac = mc.autoClick;
+    json::Value autoV = json::Value::object();
+    autoV.set("button", ac.button);
+    autoV.set("clicks", ac.clicks);
+    autoV.set("intervalMs", ac.intervalMs);
+    autoV.set("randomPercent", ac.randomPercent);
+    autoV.set("holdMs", ac.holdMs);
+    autoV.set("count", ac.count);
+    autoV.set("fixedPosition", ac.fixedPosition);
+    autoV.set("x", ac.x);
+    autoV.set("y", ac.y);
+    autoV.set("stopOnMove", ac.stopOnMove);
+    autoV.set("hotkey", ac.hotkey);
+    macroV.set("autoClick", autoV);
+    json::Value list = json::Value::array();
+    for (const auto& m : mc.macros) {
+        json::Value e = json::Value::object();
+        e.set("name", m.name);
+        e.set("script", m.script);
+        e.set("repeat", m.repeat);
+        e.set("speed", m.speed);
+        e.set("hotkey", m.hotkey);
+        list.push(e);
+    }
+    macroV.set("macros", list);
+    macroV.set("stopOnButton", mc.stopOnButton);
+    macroV.set("precisionPercent", mc.precisionPercent);
+    o.set("macro", macroV);
     return o;
 }
 
@@ -797,6 +831,34 @@ PointerSettings pointerFromJsonV(const json::Value& o, int version) {
     pen.pressureMax = std::clamp(num(pv, "pressureMax", 1.8), 0.1, 8.0);
     pen.eraserLook = boolean(pv, "eraserLook", true);
     pen.eraserColor = colorFrom(pv["eraserColor"], pen.eraserColor);
+
+    const json::Value& macroV = o["macro"];
+    auto& mc = p.macro;
+    const json::Value& autoV = macroV["autoClick"];
+    auto& ac = mc.autoClick;
+    ac.button = std::clamp(inum(autoV, "button", 0), 0, kMouseButtonCount - 1);
+    ac.clicks = std::clamp(inum(autoV, "clicks", 1), 1, 3);
+    ac.intervalMs = std::clamp(inum(autoV, "intervalMs", 100), 10, 600000);
+    ac.randomPercent = std::clamp(inum(autoV, "randomPercent", 0), 0, 50);
+    ac.holdMs = std::clamp(inum(autoV, "holdMs", 20), 1, 2000);
+    ac.count = std::clamp(inum(autoV, "count", 0), 0, 1000000);
+    ac.fixedPosition = boolean(autoV, "fixedPosition", false);
+    ac.x = std::clamp(inum(autoV, "x", 0), -100000, 100000);
+    ac.y = std::clamp(inum(autoV, "y", 0), -100000, 100000);
+    ac.stopOnMove = boolean(autoV, "stopOnMove", true);
+    ac.hotkey = autoV["hotkey"].asString();
+    for (const auto& e : macroV["macros"].asArray()) {
+        if (mc.macros.size() >= kMaxMacros) break;
+        MacroDef m;
+        m.name = e["name"].asString().substr(0, 80);
+        m.script = e["script"].asString().substr(0, 400000);
+        m.repeat = std::clamp(inum(e, "repeat", 1), 0, 1000000);
+        m.speed = std::clamp(inum(e, "speed", 100), 10, 1000);
+        m.hotkey = e["hotkey"].asString();
+        mc.macros.push_back(std::move(m));
+    }
+    mc.stopOnButton = boolean(macroV, "stopOnButton", true);
+    mc.precisionPercent = std::clamp(inum(macroV, "precisionPercent", 30), 5, 100);
     return p;
 }
 }  // namespace
@@ -833,6 +895,7 @@ json::Value toJson(const GlobalSettings& g) {
     gv.set("spotlightHotkey", g.spotlightHotkey);
     gv.set("magnifierHotkey", g.magnifierHotkey);
     gv.set("lockOthersHotkey", g.lockOthersHotkey);
+    gv.set("macroStopHotkey", g.macroStopHotkey);
     gv.set("annotateWidth", g.annotateWidth);
     gv.set("annotateKeep", g.annotateKeep);
     gv.set("spotlightRadius", g.spotlightRadius);
@@ -900,6 +963,7 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     g.spotlightHotkey = gv["spotlightHotkey"].asString(g.spotlightHotkey);
     g.magnifierHotkey = gv["magnifierHotkey"].asString(g.magnifierHotkey);
     g.lockOthersHotkey = gv["lockOthersHotkey"].asString(g.lockOthersHotkey);
+    g.macroStopHotkey = gv["macroStopHotkey"].asString(g.macroStopHotkey);
     g.annotateWidth = std::clamp(inum(gv, "annotateWidth", 4), 1, 40);
     g.annotateKeep = boolean(gv, "annotateKeep", false);
     g.spotlightRadius = std::clamp(inum(gv, "spotlightRadius", 150), 30, 1000);

@@ -698,3 +698,80 @@ MultiMouse %1 をアンインストールします。\nプログラム・自動�
 %1 個のポインタの制限を解除しました。すべてのポインタがどのウィンドウ・ディスプレイにも移動できます。	Restrictions removed from %1 pointer(s). Every pointer can now move to any window and display.
 すべてのマウスのポインタが「無効」になっているため、MultiMouse を操作できるよう通常のマウスに戻しています。どれかを有効にすると元に戻ります。	All mouse pointers are disabled, so the normal mouse is back to let you control MultiMouse. Enable any of them to return to multiple pointers.
 すべてのポインタの制限を完全に解除(&R)...	&Remove all pointer restrictions...
+自動操作	Automation
+自動操作を止めた場所	Automation stopped
+安全のため、オートクリックとマクロは管理者として実行中のウィンドウ（タスクマネージャーなど）には操作を送りません。	For safety, the auto clicker and macros never send input to windows running as administrator (such as Task Manager).
+そのマウスが接続されていないか、まだ一度も動かしていません。マウスを少し動かしてから、もう一度試してください。	That mouse is not connected or has not moved yet. Move it a little and try again.
+自動操作をすべて止める	Stop all automation
+「%1」という手順はありません。	There is no step called "%1".
+「%1」はボタンの名前ではありません（left / right / middle / back / forward）。	"%1" is not a button name (left / right / middle / back / forward).
+「%1」は使えない値です。	"%1" is not a valid value.
+値が足りません。	A value is missing.
+手順が多すぎます。	Too many steps.
+repeat に対応する end がありません。	repeat has no matching end.
+end に対応する repeat がありません。	end has no matching repeat.
+repeat の入れ子が深すぎます（8 段まで）。	repeat is nested too deeply (8 levels at most).
+repeat と end の間に手順がありません。	There are no steps between repeat and end.
+クリック・移動・キー操作などの手順を書いてください。	Write some steps: clicks, moves, keys and so on.
+%1 行目: %2	Line %1: %2
+クリック（左）	Click (left)
+ボタンを押したままにする / 離す	Hold a button down / release it
+画面の位置へ移動 (X Y)	Move to a screen position (X Y)
+今の位置から移動 (X Y)	Move from the current position (X Y)
+画面の中央へ	To the centre of the screen
+始めた位置へ戻る	Back to where it started
+ホイール（上へ 3）	Wheel (up 3)
+ホイール（下へ 3）	Wheel (down 3)
+キー操作	Key combination
+文字を入力	Type text
+待つ（ミリ秒）	Wait (milliseconds)
+ランダムに待つ	Wait a random time
+繰り返し	Repeat
+オートクリッカー	Auto clicker
+クリックするボタン	Button to click
+1 回ずつクリック	Single clicks
+トリプルクリック	Triple click
+クリックの間隔	Click interval
+ミリ秒ごと（1 秒に約 %1 回）	ms apart (about %1 per second)
+間隔のばらつき	Interval variation
+押している長さ	Hold time
+ミリ秒	ms
+回数	Count
+回（0 = 止めるまで）	times (0 = until stopped)
+決まった位置をクリックする	Click at a fixed position
+マウスを動かしたら止める（オン/オフやホットキーで始めたとき）	Stop when the mouse moves (when started with on/off or a hotkey)
+オン/オフのホットキー	On/off hotkey
+例: Ctrl+Alt+F1	e.g. Ctrl+Alt+F1
+オートクリックを今すぐ開始	Start auto clicking now
+使い方: 「ボタン」ページでボタンに「押している間オートクリック」か「オートクリックのオン/オフ」を割り当てるか、ホットキーで使います。このマウスのほかのボタンを押すか、停止キー（全体設定の「基本」）でいつでも止まります。	How to use: on the Buttons page give a button "Auto click while held" or "Auto clicker on/off", or use the hotkey. Pressing another button of this mouse or the stop hotkey (global settings, Basic) stops it at any time.
+マクロ	Macros
+マクロ %1	Macro %1
+例: Ctrl+Alt+F2	e.g. Ctrl+Alt+F2
+実行	Run
+記録	Record
+手順（1 行に 1 つ）	Steps (one per line)
+「追加」でマクロを作るか、「記録」で操作を記録します。	Create a macro with Add, or record what you do with Record.
+手順 %1 個 - 実行できます	%1 steps - ready to run
+手順を挿入	Insert step
+書き方: click left / double / down left / up left / move X Y / moveby X Y / wheel 3 / keys Ctrl+C / text 文字 / wait 500 / wait 300-800 / repeat 5 … end / return / center。# から後はメモです。座標は画面の左上が 0, 0 のピクセルです（「記録」すると確認できます）。	Syntax: click left / double / down left / up left / move X Y / moveby X Y / wheel 3 / keys Ctrl+C / text words / wait 500 / wait 300-800 / repeat 5 … end / return / center. Text after # is a comment. Positions are screen pixels from the top-left corner (Record shows them).
+そのほか	More
+このマウスのほかのボタンを押したら、実行中のオートクリック・マクロを止める	Stop a running auto clicker or macro when another button of this mouse is pressed
+精密移動の速さ	Precision speed
+「ボタン」ページでは「ドラッグロック」（押すたびに左ボタンを押したまま/離す）と、「押している間ゆっくり動かす（精密移動）」も割り当てられます。安全のため、自動操作は管理者として実行中のウィンドウには送られません。	The Buttons page also offers "Drag lock" (each press holds or releases the left button) and "Move slowly while held (precision)". For safety, automation is never sent to windows running as administrator.
+マクロ「%1」を削除しますか？	Delete the macro "%1"?
+マクロの記録	Macro recording
+このマウスで操作すると記録されます。終わったら「記録を終了」を押すか、停止キーを押してください。MultiMouse の画面でのクリックは記録されません。	What you do with this mouse is recorded. When done, press Stop recording or the stop hotkey. Clicks in MultiMouse windows are not recorded.
+オートクリックを止める	Stop auto clicking
+停止	Stop
+記録を終了	Stop recording
+何も記録されませんでした。	Nothing was recorded.
+記録 %1	Recording %1
+記録した操作を保存しました（%1 行）。「実行」で再生できます。	The recording was saved (%1 lines). Play it with Run.
+押している間オートクリック	Auto click while held
+オートクリックのオン/オフ	Auto clicker on/off
+マクロを実行…（名前を右に入力）	Run a macro… (name on the right)
+ドラッグロック（押すたびに左ボタンを押す/離す）	Drag lock (each press holds or releases the left button)
+押している間ゆっくり動かす（精密移動）	Move slowly while held (precision)
+マクロの名前	Macro name
+「%1」という名前のマクロがありません。「自動操作」ページで作れます。	There is no macro called "%1". You can create it on the Automation page.
+オートクリック・マクロをすべて止める(&X)	Stop all auto clickers and macros(&X)

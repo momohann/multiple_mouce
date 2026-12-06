@@ -66,6 +66,7 @@ MainWindow::~MainWindow() {
     for (auto& [c, b] : brushes_) DeleteObject(b);
     tray_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
+    if (monoFont_) DeleteObject(monoFont_);
 }
 
 bool MainWindow::create() {
@@ -214,7 +215,7 @@ void MainWindow::buildFrame() {
     tab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592,
                        nextId_++);
     const wchar_t* tabs[] = {tr(L"一般"),   tr(L"移動"),       tr(L"ボタン"),   tr(L"ウィンドウ・タブ"), tr(L"ディスプレイ"),
-                             tr(L"外観"),   tr(L"ハイライト"), tr(L"補助"),     tr(L"Windows設定")};
+                             tr(L"外観"),   tr(L"ハイライト"), tr(L"補助"),     tr(L"自動操作"), tr(L"Windows設定")};
     static_assert(sizeof(tabs) / sizeof(tabs[0]) == PageCount, "one tab per page");
     for (int i = 0; i < PageCount; ++i) {
         TCITEMW t{};
@@ -504,6 +505,15 @@ void MainWindow::commitPointer() {
     if (!row || row->global || !row->editable) return;
     std::string key = row->key;
     PointerSettings s = current_;
+    bool hotkeysChanged = false;
+    {
+        const PointerSettings& old = snapshot_.pointers[key];
+        hotkeysChanged = old.macro.autoClick.hotkey != s.macro.autoClick.hotkey ||
+                         old.macro.macros.size() != s.macro.macros.size();
+        for (size_t i = 0; !hotkeysChanged && i < s.macro.macros.size(); ++i) {
+            hotkeysChanged = old.macro.macros[i].hotkey != s.macro.macros[i].hotkey;
+        }
+    }
     store_.modify([&](AppConfig& c) {
         auto it = c.pointers.find(key);
         if (it != c.pointers.end()) {
@@ -529,6 +539,7 @@ void MainWindow::commitPointer() {
         if (!wasConfigured) PostMessageW(hwnd_, WM_MM_DEVICES_CHANGED, 0, 0);
     }
     if (tagsChanged) fillTagCombo();
+    if (hotkeysChanged && onHotkeysChanged) onHotkeysChanged();
     scheduleSave();
 }
 
@@ -542,7 +553,7 @@ void MainWindow::commitGlobal() {
         before.identifyHotkey != g.identifyHotkey || before.menuHotkey != g.menuHotkey ||
         before.gatherHotkey != g.gatherHotkey || before.annotateHotkey != g.annotateHotkey ||
         before.spotlightHotkey != g.spotlightHotkey || before.magnifierHotkey != g.magnifierHotkey ||
-        before.lockOthersHotkey != g.lockOthersHotkey) {
+        before.lockOthersHotkey != g.lockOthersHotkey || before.macroStopHotkey != g.macroStopHotkey) {
         if (onHotkeysChanged) onHotkeysChanged();
     }
     if (featuresChanged) {
@@ -691,6 +702,9 @@ void MainWindow::showTrayMenu() {
         m.priority = featureOn(g, Feature::Priority);
         m.othersLocked = featureState_.othersLocked;
         m.lockHotkey = widen(g.lockOthersHotkey);
+        m.macros = featureOn(g, Feature::Macros);
+        m.macrosRunning = engine_.macroState().any();
+        m.macroStopHotkey = widen(g.macroStopHotkey);
         m.deviceTest = featureOn(g, Feature::DeviceTest);
     }
     m.profiles = featureOn(g, Feature::Profiles);
@@ -764,6 +778,7 @@ void MainWindow::onTrayCommand(UINT cmd) {
         case IDM_TRAY_UPDATE: checkForUpdates(true); return;  // reads the branch again, then asks
         case IDM_TRAY_TOGGLE: toggleEnabled(); return;
         case IDM_TRAY_HIGHLIGHT: engine_.highlight({}); return;
+        case IDM_TRAY_MACRO_STOP: engine_.stopMacros(); return;
         case IDM_TRAY_IDENTIFY: engine_.identify(); return;
         case IDM_TRAY_UNCONFINE: {
             bool lift = !engine_.confinementSuspended();
@@ -996,6 +1011,15 @@ void MainWindow::onNotify(NotifyCode code) {
                            L"報告してください。\n「全体設定」で有効にし直すと再試行します。"),
                         L"MultiMouse", MB_ICONWARNING);
             break;
+        case NotifyCode::MacroBlocked:
+            tray_.balloon(tr(L"自動操作を止めた場所"),
+                          tr(L"安全のため、オートクリックとマクロは管理者として実行中のウィンドウ（タスクマネージャーなど）"
+                             L"には操作を送りません。"));
+            break;
+        case NotifyCode::MacroNoPointer:
+            tray_.balloon(tr(L"自動操作"), tr(L"そのマウスが接続されていないか、まだ一度も動かしていません。"
+                                              L"マウスを少し動かしてから、もう一度試してください。"));
+            break;
         case NotifyCode::AnnotationOn:
             tray_.balloon(tr(L"書き込みモード"),
                           tr(L"左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終了します。"));
@@ -1095,6 +1119,10 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (ctrl == filter_) {
                 if (code == EN_CHANGE) refreshList();
+                return 0;
+            }
+            if (ctrl && ctrl == macroList_) {
+                if (code == LBN_SELCHANGE) onMacroPicked();
                 return 0;
             }
             if (ctrl && ctrl == profileList_) {
@@ -1234,6 +1262,12 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MM_SHOW_SETTINGS:
             showWindow();
             return 0;
+        case WM_MM_MACRO_STATE:
+            updateMacroButtons();
+            return 0;
+        case WM_MM_MACRO_RECORDED:
+            onMacroRecorded(reinterpret_cast<MacroRecording*>(lp));
+            return 0;
         case WM_MM_EXIT_FOR_UNINSTALL:
             if (onExit) onExit();
             return 0;
@@ -1248,7 +1282,16 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kHotkeySpotlight: engine_.toggleSpotlight(); break;
                 case kHotkeyMagnifier: engine_.toggleMagnifier(); break;
                 case kHotkeyLockOthers: engine_.toggleLockOthers(); break;
-                default: break;
+                case kHotkeyMacroStop: engine_.stopMacros(); break;
+                default: {
+                    int i = static_cast<int>(wp) - kHotkeyMacroBase;
+                    if (i >= 0 && i < static_cast<int>(macroHotkeys_.size())) {
+                        const MacroHotkey& h = macroHotkeys_[static_cast<size_t>(i)];
+                        if (h.macro < 0) engine_.toggleAutoClick(h.pointerKey);
+                        else engine_.toggleMacro(h.pointerKey, h.macro);
+                    }
+                    break;
+                }
             }
             return 0;
         case WM_TIMER:
@@ -1262,6 +1305,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_DPICHANGED: {
             auto* r = reinterpret_cast<RECT*>(lp);
             layout_.onDpiChanged(HIWORD(wp));
+            applyMonoFont();
             SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             int widths[] = {120, 62, 56, 70};

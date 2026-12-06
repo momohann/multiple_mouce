@@ -300,8 +300,9 @@ void SetupWindow::fillTree() {
         nodes_.push_back({item, kind, index});
         return item;
     };
-    const FeatureGroup groups[] = {FeatureGroup::Maintenance, FeatureGroup::Pointer,       FeatureGroup::Collaboration,
-                                   FeatureGroup::PenTouch,    FeatureGroup::Accessibility, FeatureGroup::Other};
+    const FeatureGroup groups[] = {FeatureGroup::Maintenance,   FeatureGroup::Pointer,    FeatureGroup::Automation,
+                                   FeatureGroup::Collaboration, FeatureGroup::PenTouch,   FeatureGroup::Accessibility,
+                                   FeatureGroup::Other};
     int groupIndex = 0;
     for (FeatureGroup g : groups) {
         HTREEITEM parent = insert(TVI_ROOT, widen(groupName(g, lang::english())), KindGroup, groupIndex++);

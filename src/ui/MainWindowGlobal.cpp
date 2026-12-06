@@ -82,6 +82,11 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     hotkey(tr(L"名前を表示 (識別)"), 16, [](auto& g) -> auto& { return g.identifyHotkey; });
     hotkey(tr(L"メニューを開く"), 292, [](auto& g) -> auto& { return g.menuHotkey; });
     y += 30;
+    {
+        FeatureScope fs(*this, {Feature::Macros});
+        hotkey(tr(L"自動操作をすべて止める"), 16, [](auto& g) -> auto& { return g.macroStopHotkey; });
+        y += 30;
+    }
     note(p, tr(L"書き込み・スポットライトなどのホットキーは「発表・共同作業」ページにあります。空欄にすると使いません。"), 16,
           y, 540, 36);
     y += 44;

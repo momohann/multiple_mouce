@@ -139,6 +139,15 @@ bool isWindowHigherIntegrity(HWND hwnd) {
     return integrityOfProcess(pid) > self;
 }
 
+bool isWindowAboveUser(HWND hwnd) {
+    if (!hwnd) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetAncestor(hwnd, GA_ROOT), &pid);
+    if (pid == 0) return false;
+    if (pid == GetCurrentProcessId()) return false;
+    return integrityOfProcess(pid) > SECURITY_MANDATORY_MEDIUM_RID;
+}
+
 bool bringToFront(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return false;
     HWND fg = GetForegroundWindow();

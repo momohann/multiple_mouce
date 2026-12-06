@@ -100,6 +100,13 @@ const FeatureInfo kFeatures[] = {
     {Feature::CaptureHide, "capture-hide", FeatureGroup::Other, "録画・画面共有での非表示", "Hide from screen capture",
      "選んだポインタを録画や画面共有に映らないようにします（Windows 10 2004 以降）。",
      "Keeps chosen pointers out of screen recordings and screen sharing (Windows 10 2004+).", true, false},
+
+    {Feature::Macros, "macros", FeatureGroup::Automation, "オートクリッカーとマクロ", "Auto clicker and macros",
+     "マウスごとのオートクリッカー、クリック・移動・ホイール・キー操作を記録して再生するマクロ、"
+     "ドラッグロック、押している間だけゆっくり動かす精密移動ボタンをまとめて追加します。",
+     "Adds a per-mouse auto clicker, macros that record and play back clicks, movement, the wheel and keys, "
+     "drag lock, and a precision button that slows the pointer while held.",
+     true, false},
 };
 static_assert(sizeof(kFeatures) / sizeof(kFeatures[0]) == static_cast<size_t>(kFeatureCount), "feature table");
 
@@ -130,6 +137,7 @@ const char* groupName(FeatureGroup g, bool en) {
         case FeatureGroup::PenTouch: return en ? "Pen, touch and gamepad" : "ペン・タッチ・ゲームパッド";
         case FeatureGroup::Accessibility: return en ? "Accessibility" : "アクセシビリティ";
         case FeatureGroup::Other: return en ? "Other" : "その他";
+        case FeatureGroup::Automation: return en ? "Automation (auto clicker and macros)" : "自動操作（オートクリッカー・マクロ）";
     }
     return "";
 }

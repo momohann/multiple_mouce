@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/Features.h"
+#include "core/Macro.h"
 #include "core/Settings.h"
 #include "engine/Engine.h"
 #include "platform/AppTabs.h"
@@ -97,6 +98,12 @@ public:
     static constexpr int kHotkeySpotlight = 7;
     static constexpr int kHotkeyMagnifier = 8;
     static constexpr int kHotkeyLockOthers = 9;
+    static constexpr int kHotkeyMacroStop = 10;
+    // Auto clicker / macro hotkeys of the pointers: kHotkeyMacroBase + index in the
+    // list given to setMacroHotkeys (at most kMaxMacroHotkeys).
+    static constexpr int kHotkeyMacroBase = 100;
+    static constexpr int kMaxMacroHotkeys = 64;
+    void setMacroHotkeys(std::vector<MacroHotkey> list) { macroHotkeys_ = std::move(list); }
 
     // Once, on the first start: offer the helper service (lock screen, administrator
     // windows, above the taskbar).
@@ -112,6 +119,7 @@ private:
         PageAppearance,
         PageHighlight,
         PageAssist,
+        PageMacro,  // auto clicker and macros ("自動操作")
         PageWindows,
         PageCount
     };
@@ -203,6 +211,17 @@ private:
     void buildHighlightPage(HWND page);
     void buildAssistPage(HWND page);
     void buildWindowsPage(HWND page);
+    void buildMacroPage(HWND page);
+    void fillMacroList();
+    void onMacroPicked();
+    void macroAdd();
+    void macroDelete();
+    void macroRunSelected();
+    void macroRecordToggle();
+    void macroInsertStep();
+    void updateMacroButtons();
+    void onMacroRecorded(MacroRecording* r);
+    void applyMonoFont();
     void fillGestureList();
     void loadGestureAction();
     void fillKeyboardCombo();
@@ -326,6 +345,19 @@ private:
     HWND ruleProfile_ = nullptr;
     HWND ruleFallback_ = nullptr;
     std::vector<std::string> profileNames_;  // rows of profileList_
+    // auto clicker / macro page
+    std::vector<MacroHotkey> macroHotkeys_;  // registered macro hotkeys (see kHotkeyMacroBase)
+    HWND macroList_ = nullptr;
+    HWND macroScript_ = nullptr;
+    HWND macroError_ = nullptr;
+    HWND macroRun_ = nullptr;
+    HWND macroRecord_ = nullptr;
+    HWND macroInsert_ = nullptr;
+    HWND autoClickRun_ = nullptr;
+    HWND autoClickRate_ = nullptr;
+    HFONT monoFont_ = nullptr;
+    int selectedMacro_ = 0;
+    std::string macroListKey_;  // the pointer the macro list was filled for
     // maintenance page
     HWND backupStatus_ = nullptr;
     HWND updateStatus_ = nullptr;

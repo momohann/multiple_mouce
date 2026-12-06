@@ -132,6 +132,7 @@ void MainWindow::buildPages() {
     buildAppearancePage(pages_[PageAppearance]);
     buildHighlightPage(pages_[PageHighlight]);
     buildAssistPage(pages_[PageAssist]);
+    buildMacroPage(pages_[PageMacro]);
     buildWindowsPage(pages_[PageWindows]);
 
     buildGlobalBasicPage(gpages_[GPageBasic]);
@@ -297,7 +298,9 @@ const std::vector<ButtonAction>& buttonActions() {
         ButtonAction::Default, ButtonAction::Left,     ButtonAction::Right,      ButtonAction::Middle,
         ButtonAction::Back,    ButtonAction::Forward,  ButtonAction::DoubleClick, ButtonAction::Copy,
         ButtonAction::Paste,   ButtonAction::Cut,      ButtonAction::Undo,       ButtonAction::Redo,
-        ButtonAction::Keys,    ButtonAction::Autoscroll, ButtonAction::Gesture,  ButtonAction::Disabled};
+        ButtonAction::Keys,    ButtonAction::Autoscroll, ButtonAction::Gesture,  ButtonAction::Disabled,
+        ButtonAction::AutoClickHold, ButtonAction::AutoClickToggle, ButtonAction::Macro, ButtonAction::DragLock,
+        ButtonAction::Precision};
     return k;
 }
 }  // namespace
@@ -306,7 +309,7 @@ void MainWindow::buildButtonsPage(HWND p) {
     auto& B = pointerBindings_;
     int y = 12;
     {
-        FeatureScope fs(*this, {Feature::ButtonMapping, Feature::Autoscroll, Feature::Gestures});
+        FeatureScope fs(*this, {Feature::ButtonMapping, Feature::Autoscroll, Feature::Gestures, Feature::Macros});
         header(p, tr(L"ボタンの割り当て"), 12, y, 300);
         y += 24;
         const wchar_t* names[kMouseButtonCount] = {tr(L"左ボタン"), tr(L"右ボタン"), tr(L"中ボタン（ホイール）"),
@@ -319,26 +322,45 @@ void MainWindow::buildButtonsPage(HWND p) {
                              tr(L"戻る"), tr(L"進む"), tr(L"ダブルクリック"), tr(L"コピー (Ctrl+C)"),
                              tr(L"貼り付け (Ctrl+V)"), tr(L"切り取り (Ctrl+X)"), tr(L"元に戻す (Ctrl+Z)"),
                              tr(L"やり直し (Ctrl+Y)"), tr(L"キー操作…"), tr(L"自動スクロール"), tr(L"マウスジェスチャー"),
-                             tr(L"無効（何もしない）")});
+                             tr(L"無効（何もしない）"), tr(L"押している間オートクリック"), tr(L"オートクリックのオン/オフ"),
+                             tr(L"マクロを実行…（名前を右に入力）"), tr(L"ドラッグロック（押すたびに左ボタンを押す/離す）"),
+                             tr(L"押している間ゆっくり動かす（精密移動）")});
+            SendMessageW(cb, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(layout_.px(380)), 0);
             bindCombo(B, cb, [b](auto& s) -> auto& { return s.buttons.map[b].action; }, buttonActions());
             HWND keys = edit(p, 368, y, 184);
             SendMessageW(keys, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tr(L"例: Ctrl+Shift+T")));
             bindText(B, keys, [b](auto& s) -> auto& { return s.buttons.map[b].keys; });
             B.items.push_back({nullptr, nullptr, nullptr, [=](const PointerSettings& s) {
-                                   EnableWindow(keys, s.buttons.map[b].action == ButtonAction::Keys);
+                                   ButtonAction a = s.buttons.map[b].action;
+                                   EnableWindow(keys, a == ButtonAction::Keys || a == ButtonAction::Macro);
+                                   SendMessageW(keys, EM_SETCUEBANNER, TRUE,
+                                                reinterpret_cast<LPARAM>(a == ButtonAction::Macro ? tr(L"マクロの名前")
+                                                                                                  : tr(L"例: Ctrl+Shift+T")));
                                }});
             keyEdits.push_back(keys);
             y += 30;
         }
         HWND hint = label(p, L"", 140, y, 412, 20);
         B.items.push_back({nullptr, nullptr, nullptr, [=](const PointerSettings& s) {
-                               std::wstring bad;
+                               std::wstring bad, missing;
                                for (int b = 0; b < kMouseButtonCount; ++b) {
                                    const ButtonBinding& bb = s.buttons.map[b];
                                    if (bb.action == ButtonAction::Keys && !parseHotkey(bb.keys).valid()) bad = widen(bb.keys);
+                                   if (bb.action == ButtonAction::Macro && findMacro(s.macro, bb.keys) < 0) {
+                                       missing = widen(bb.keys);
+                                   }
                                }
-                               setText(hint, bad.empty() ? tr(L"キー操作の例: Ctrl+Shift+T / Alt+Left / F5 / Win+D")
-                                                         : trf(L"「%1」はキー操作として認識できません。", {bad}));
+                               if (!bad.empty()) setText(hint, trf(L"「%1」はキー操作として認識できません。", {bad}));
+                               else if (!missing.empty() || std::any_of(std::begin(s.buttons.map), std::end(s.buttons.map),
+                                                                        [](const ButtonBinding& x) {
+                                                                            return x.action == ButtonAction::Macro &&
+                                                                                   x.keys.empty();
+                                                                        })) {
+                                   setText(hint, trf(L"「%1」という名前のマクロがありません。「自動操作」ページで作れます。",
+                                                     {missing}));
+                               } else {
+                                   setText(hint, tr(L"キー操作の例: Ctrl+Shift+T / Alt+Left / F5 / Win+D"));
+                               }
                            }});
         y += 28;
     }

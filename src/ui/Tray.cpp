@@ -144,7 +144,7 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     if (m.gather) {
         AppendMenuW(menu, MF_STRING, IDM_TRAY_GATHER, withKey(tr(L"ポインタを集める(&G)"), m.gatherHotkey).c_str());
     }
-    bool tools = m.annotation || m.spotlight || m.priority;
+    bool tools = m.annotation || m.spotlight || m.priority || m.macros;
     if (tools) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (m.annotation) {
         AppendMenuW(menu, MF_STRING | (m.annotating ? MF_CHECKED : 0), IDM_TRAY_ANNOTATE,
@@ -161,6 +161,10 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     if (m.priority) {
         AppendMenuW(menu, MF_STRING | (m.othersLocked ? MF_CHECKED : 0), IDM_TRAY_LOCK_OTHERS,
                     withKey(tr(L"優先ポインタ以外のクリックを止める(&P)"), m.lockHotkey).c_str());
+    }
+    if (m.macros) {
+        AppendMenuW(menu, MF_STRING | (m.macrosRunning ? 0 : MF_GRAYED), IDM_TRAY_MACRO_STOP,
+                    withKey(tr(L"オートクリック・マクロをすべて止める(&X)"), m.macroStopHotkey).c_str());
     }
     if (m.profiles && !m.profileNames.empty()) {
         HMENU prof = CreatePopupMenu();

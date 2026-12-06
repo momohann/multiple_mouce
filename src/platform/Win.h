@@ -37,6 +37,9 @@ bool isProcessElevated();
 // True when the window belongs to a process with a higher integrity level than ours
 // (input we inject cannot reach it because of UIPI).
 bool isWindowHigherIntegrity(HWND hwnd);
+// The window belongs to a program running with more rights than a normal user's
+// (administrator, SYSTEM, or one we cannot even look at), whatever our own rights.
+bool isWindowAboveUser(HWND hwnd);
 // The process token carries the UI Access flag (started by the MultiMouse service):
 // input reaches administrator windows and pointer windows go above the taskbar.
 bool hasUiAccess();
@@ -64,6 +67,8 @@ enum : UINT {
     WM_MM_FEATURE_STATE,                // ui: screen tools state changed (Engine::featureState)
     WM_MM_UPDATE_RESULT,                // ui: update check / download finished (lParam = heap result)
     WM_MM_FOREIGN_MOUSE,                // engine: a button / wheel another program sent (wParam = message, lParam = mouseData)
+    WM_MM_MACRO_RECORDED,               // ui: a macro recording ended (lParam = heap MacroRecording*)
+    WM_MM_MACRO_STATE,                  // ui: auto clickers / macros / recording started or stopped
 };
 
 enum class NotifyCode : WPARAM {
@@ -75,6 +80,8 @@ enum class NotifyCode : WPARAM {
     AnnotationOn,       // drawing mode started (how to draw / leave)
     HookLost,           // Windows keeps removing the input hook: paused so no click goes astray
     AllMiceOff,         // every mouse is switched off in the settings: the normal mouse works meanwhile
+    MacroBlocked,       // a macro / auto clicker step was kept from an administrator window
+    MacroNoPointer,     // the mouse of an auto clicker / macro / recording is not connected
 };
 
 }  // namespace mm

@@ -48,6 +48,8 @@ public:
     // ---- keyboard
     // Presses the modifiers, taps the key and releases the modifiers again.
     static void keys(const Hotkey& h);
+    // Types the text (as characters, whatever the keyboard layout).
+    static void text(const std::wstring& s);
     // Re-sends one key event read from Raw Input (keyboard pairing).
     static void rawKey(USHORT vk, USHORT makeCode, USHORT flags);
 

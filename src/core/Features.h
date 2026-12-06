@@ -46,11 +46,13 @@ enum class Feature : int {
     Profiles,         // named settings sets
     AppProfiles,      // automatic profile per application
     CaptureHide,      // hide pointers from screen recordings
+    // automation
+    Macros,           // auto clicker, macros, drag lock, precision button (per pointer)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
 
-enum class FeatureGroup { Maintenance, Pointer, Collaboration, PenTouch, Accessibility, Other };
+enum class FeatureGroup { Maintenance, Pointer, Collaboration, PenTouch, Accessibility, Other, Automation };
 
 struct FeatureInfo {
     Feature id;

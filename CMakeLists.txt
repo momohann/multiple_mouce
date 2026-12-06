@@ -30,6 +30,7 @@ add_library(mm_core STATIC
     src/core/Version.cpp
     src/core/Profiles.cpp
     src/core/Wav.cpp
+    src/core/Macro.cpp
 )
 target_include_directories(mm_core PUBLIC src)
 if(MSVC)
@@ -87,9 +88,11 @@ if(WIN32 AND MM_BUILD_APP)
         src/engine/Routing.cpp
         src/engine/WindowTargets.cpp
         src/engine/Features.cpp
+        src/engine/Macros.cpp
         src/ui/UiKit.cpp
         src/ui/MainWindow.cpp
         src/ui/MainWindowPages.cpp
+        src/ui/MainWindowMacros.cpp
         src/ui/MainWindowGlobal.cpp
         src/ui/MainWindowTools.cpp
         src/ui/CurveEditor.cpp

@@ -179,6 +179,29 @@ void Injector::keys(const Hotkey& h) {
     SendInput(n, in, sizeof(INPUT));
 }
 
+void Injector::text(const std::wstring& s) {
+    std::vector<INPUT> in;
+    in.reserve(s.size() * 2);
+    for (wchar_t c : s) {
+        if (c == L'\r') continue;
+        for (int up = 0; up < 2; ++up) {
+            INPUT k{};
+            k.type = INPUT_KEYBOARD;
+            k.ki.dwExtraInfo = input_hook::kInjectedTag;
+            if (c == L'\n' || c == L'\t') {
+                k.ki.wVk = c == L'\n' ? VK_RETURN : VK_TAB;
+                k.ki.wScan = static_cast<WORD>(MapVirtualKeyW(k.ki.wVk, MAPVK_VK_TO_VSC));
+                k.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+            } else {
+                k.ki.wScan = c;
+                k.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+            }
+            in.push_back(k);
+        }
+    }
+    if (!in.empty()) SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
+}
+
 void Injector::rawKey(USHORT vk, USHORT makeCode, USHORT flags) {
     if (vk == 0xFF) return;  // "fake" key of an escape sequence (Pause, Print Screen ...)
     INPUT in{};

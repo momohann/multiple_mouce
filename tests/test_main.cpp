@@ -20,6 +20,7 @@
 #include "core/Features.h"
 #include "core/Gesture.h"
 #include "core/Lang.h"
+#include "core/Macro.h"
 #include "core/Profiles.h"
 #include "core/Sha256.h"
 #include "core/Version.h"
@@ -937,6 +938,238 @@ TEST(hotkeys_more) {
     CHECK(formatHotkey(parseHotkey("Escape")) == "Esc");
     CHECK(parseHotkey("VolumeUp").vk == 0xAF);
     CHECK(formatHotkey(parseHotkey("ctrl+enter")) == "Ctrl+Enter");
+}
+
+
+TEST(macro_parse) {
+    using namespace mm;
+    auto r = parseMacro("# comment\nclick\nclick right 2\ndouble\nクリック 右\ndown left\nup left\nmove 100 -20\n"
+                        "moveby 5 5\ncenter\nreturn\nwheel -3\nhwheel 2\nkeys Ctrl+C\ntext Hello # world\n"
+                        "wait 100\nwait 1.5s\nwait 200-100\n繰り返し 3\n  待つ 50\n終わり\n");
+    CHECK(r.ok);
+    CHECK(r.steps.size() == 20);
+    if (r.steps.size() == 20) {
+        CHECK(r.steps[0].op == MacroOp::Click && r.steps[0].button == 0 && r.steps[0].a == 1);
+        CHECK(r.steps[1].button == 1 && r.steps[1].a == 2);
+        CHECK(r.steps[2].op == MacroOp::Click && r.steps[2].a == 2);
+        CHECK(r.steps[3].button == 1);
+        CHECK(r.steps[6].op == MacroOp::Move && r.steps[6].a == 100 && r.steps[6].b == -20);
+        CHECK(r.steps[10].op == MacroOp::Wheel && r.steps[10].a == -3);
+        CHECK(r.steps[12].text == "Ctrl+C");
+        CHECK(r.steps[13].op == MacroOp::Text && r.steps[13].text == "Hello # world");
+        CHECK(r.steps[15].a == 1500 && r.steps[15].b == 1500);
+        CHECK(r.steps[16].a == 100 && r.steps[16].b == 200);
+        CHECK(r.steps[17].op == MacroOp::Repeat && r.steps[17].a == 3);
+        CHECK(r.steps[19].op == MacroOp::End);
+        CHECK(r.steps[1].line == 3);
+    }
+    auto bad = [](const char* s, MacroError e, int line) {
+        auto x = parseMacro(s);
+        return !x.ok && x.error == e && x.errorLine == line && x.steps.empty();
+    };
+    CHECK(bad("click\njump 3", MacroError::UnknownStep, 2));
+    CHECK(bad("click sideways", MacroError::BadButton, 1));
+    CHECK(bad("move 10", MacroError::MissingValue, 1));
+    CHECK(bad("move 10 abc", MacroError::BadNumber, 1));
+    CHECK(bad("wheel 0", MacroError::BadNumber, 1));
+    CHECK(bad("wait -5\nclick", MacroError::BadNumber, 1));
+    CHECK(bad("wait 0x10\nclick", MacroError::BadNumber, 1));
+    CHECK(bad("keys Ctrl+NoSuchKey", MacroError::BadKeys, 1));
+    CHECK(bad("repeat 2\nclick", MacroError::RepeatNotClosed, 1));
+    CHECK(bad("click\nend", MacroError::EndWithoutRepeat, 2));
+    CHECK(bad("repeat 0\nend\nclick", MacroError::EmptyRepeat, 2));
+    CHECK(bad("wait 100\n# nothing", MacroError::NoAction, 0));
+    CHECK(bad("", MacroError::NoAction, 0));
+    CHECK(bad("repeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nclick\n",
+              MacroError::TooDeep, 9));
+    // Formatting gives a script that reads back the same.
+    auto again = parseMacro([&] {
+        std::string s;
+        for (const auto& st : r.steps) s += formatMacroStep(st) + "\n";
+        return s;
+    }());
+    CHECK(again.ok && again.steps.size() == r.steps.size());
+    for (size_t i = 0; i < again.steps.size() && i < r.steps.size(); ++i) CHECK(again.steps[i] == r.steps[i]);
+}
+
+TEST(macro_player) {
+    using namespace mm;
+    auto run = [](const char* script, int repeat, int speed, uint64_t until) {
+        std::vector<std::pair<uint64_t, MacroAction>> out;
+        MacroPlayer p;
+        p.start(parseMacro(script).steps, repeat, speed, 1000, 7);
+        for (uint64_t t = 1000; t <= until && p.running(); ++t) {
+            MacroAction a;
+            while (p.next(t, a)) out.push_back({t, a});
+        }
+        return out;
+    };
+    // Steps without waits are kStepGapMs apart; a wait replaces the gap.
+    auto a = run("click\nclick right\nwait 100\nclick middle", 1, 100, 5000);
+    CHECK(a.size() == 3);
+    if (a.size() == 3) {
+        CHECK(a[0].first == 1000 && a[0].second.button == 0);
+        CHECK(a[1].first == 1000 + MacroPlayer::kStepGapMs && a[1].second.button == 1);
+        CHECK(a[2].first == 1110 && a[2].second.button == 2);
+    }
+    // Twice as fast: waits halved.
+    auto f = run("click\nwait 100\nclick", 1, 200, 5000);
+    CHECK(f.size() == 2 && f[1].first == 1050);
+    // Nested repeats.
+    auto n = run("repeat 3\nrepeat 2\nclick\nend\nwheel 1\nend", 1, 100, 10000);
+    int clicks = 0, wheels = 0;
+    for (const auto& e : n) (e.second.op == MacroOp::Click ? clicks : wheels)++;
+    CHECK(clicks == 6 && wheels == 3);
+    // The whole script repeated; 0 = until stopped.
+    CHECK(run("click\nwait 10", 4, 100, 100000).size() == 4);
+    MacroPlayer forever;
+    forever.start(parseMacro("click\nwait 10").steps, 0, 100, 0, 1);
+    MacroAction act;
+    int count = 0;
+    for (uint64_t t = 0; t < 1000; ++t) {
+        while (forever.next(t, act)) ++count;
+    }
+    CHECK(forever.running() && count == 100);
+    forever.stop();
+    CHECK(!forever.running() && !forever.next(2000, act));
+    // A stall does not turn into a burst of clicks.
+    MacroPlayer stall;
+    stall.start(parseMacro("click\nwait 10").steps, 0, 100, 0, 1);
+    count = 0;
+    while (stall.next(0, act)) ++count;
+    while (stall.next(60000, act)) ++count;
+    CHECK(count == 2);
+    // Random waits stay in their range.
+    auto r = run("repeat 50\nclick\nwait 20-40\nend", 1, 100, 100000);
+    bool inRange = r.size() == 50;
+    for (size_t i = 1; i < r.size(); ++i) {
+        uint64_t d = r[i].first - r[i - 1].first;
+        inRange = inRange && d >= 20 && d <= 40;
+    }
+    CHECK(inRange);
+    // Zero-length waits in an endless loop end the call instead of spinning.
+    MacroPlayer zero;
+    zero.start(parseMacro("click\nrepeat 0\nwait 0\nend").steps, 1, 100, 0, 1);
+    count = 0;
+    while (zero.next(0, act)) ++count;
+    CHECK(count == 1 && zero.running());
+}
+
+TEST(macro_auto_click) {
+    using namespace mm;
+    AutoClickSettings s;
+    s.intervalMs = 100;
+    s.holdMs = 20;
+    MacroPlayer p;
+    p.start(autoClickSteps(s), 5, 100, 0, 3);
+    std::vector<std::pair<uint64_t, MacroAction>> out;
+    MacroAction a;
+    for (uint64_t t = 0; t < 2000 && p.running(); ++t) {
+        while (p.next(t, a)) out.push_back({t, a});
+    }
+    CHECK(out.size() == 10);  // 5 x (down, up)
+    if (out.size() == 10) {
+        CHECK(out[0].second.op == MacroOp::Down && out[1].second.op == MacroOp::Up);
+        CHECK(out[1].first - out[0].first == 20);
+        CHECK(out[2].first - out[0].first == 100);
+        CHECK(out[8].first == 400);
+    }
+    s.clicks = 2;
+    s.button = 1;
+    s.fixedPosition = true;
+    s.x = 300;
+    s.y = 400;
+    s.randomPercent = 20;
+    auto steps = autoClickSteps(s);
+    CHECK(steps.front().op == MacroOp::Move && steps.front().a == 300 && steps.front().b == 400);
+    int downs = 0;
+    for (const auto& st : steps) {
+        if (st.op == MacroOp::Down) {
+            ++downs;
+            CHECK(st.button == 1);
+        }
+    }
+    CHECK(downs == 2);
+    CHECK(steps.back().op == MacroOp::Wait && steps.back().a < steps.back().b);
+    CHECK(autoClickRounds(s) == 0);
+    s.count = 7;
+    CHECK(autoClickRounds(s) == 7);
+}
+
+TEST(macro_recorder) {
+    using namespace mm;
+    MacroRecorder r;
+    r.start(1000, 10, 10);
+    for (int i = 1; i <= 30; ++i) r.move(10 + i, 10, 1000 + static_cast<uint64_t>(i));  // 30 moves in 30 ms
+    r.button(0, true, 40, 10, 1100);
+    r.button(0, false, 40, 10, 1150);
+    r.wheel(120, false, 40, 10, 1300);
+    r.wheel(120, false, 40, 10, 1310);
+    r.wheel(-60, false, 40, 10, 1400);
+    r.button(1, true, 40, 10, 1500);
+    r.button(1, false, 40, 10, 2000);
+    std::string script = r.finish(2100);
+    CHECK(!r.active());
+    auto parsed = parseMacro(script);
+    CHECK(parsed.ok);
+    int moves = 0, clicks = 0, downs = 0, ups = 0, wheel = 0;
+    for (const auto& s : parsed.steps) {
+        if (s.op == MacroOp::Move) ++moves;
+        if (s.op == MacroOp::Click) ++clicks;
+        if (s.op == MacroOp::Down) ++downs;
+        if (s.op == MacroOp::Up) ++ups;
+        if (s.op == MacroOp::Wheel) wheel += s.a;
+    }
+    CHECK(moves >= 2 && moves <= 5);  // throttled, but the start and the last position are kept
+    CHECK(clicks == 1);               // quick press + release
+    CHECK(downs == 1 && ups == 1);    // the long right press stays a press and a release
+    CHECK(wheel == 2);                // two notches merged, the half notch dropped
+    CHECK(script.find("move 40 10") != std::string::npos);
+    // Played back, the timing is the recorded one.
+    MacroPlayer p;
+    p.start(parsed.steps, 1, 100, 0, 1);
+    MacroAction a;
+    uint64_t lastUp = 0;
+    for (uint64_t t = 0; t < 3000 && p.running(); ++t) {
+        while (p.next(t, a)) {
+            if (a.op == MacroOp::Up) lastUp = t;
+        }
+    }
+    CHECK(lastUp >= 990 && lastUp <= 1010);
+    MacroRecorder idle;
+    CHECK(idle.finish(5).empty());
+}
+
+TEST(macro_settings_json) {
+    using namespace mm;
+    PointerSettings p;
+    p.macro.autoClick.intervalMs = 250;
+    p.macro.autoClick.button = 2;
+    p.macro.autoClick.hotkey = "Ctrl+Alt+F1";
+    p.macro.stopOnButton = false;
+    p.macro.precisionPercent = 40;
+    p.macro.macros.push_back({"Login", "click\nwait 100\ntext hi", 3, 150, "Ctrl+Alt+F2"});
+    p.buttons.map[3] = {ButtonAction::Macro, "Login"};
+    p.buttons.map[4] = {ButtonAction::AutoClickHold, ""};
+    PointerSettings q = pointerFromJson(toJson(p));
+    CHECK(q.macro.autoClick == p.macro.autoClick);
+    CHECK(q.macro.macros.size() == 1 && q.macro.macros[0] == p.macro.macros[0]);
+    CHECK(!q.macro.stopOnButton && q.macro.precisionPercent == 40);
+    CHECK(q.buttons.map[3].action == ButtonAction::Macro && q.buttons.map[3].keys == "Login");
+    CHECK(q.buttons.map[4].action == ButtonAction::AutoClickHold);
+    // Out of range values are clamped.
+    json::Value v = toJson(p);
+    v.set("macro", json::parse(R"({"autoClick":{"intervalMs":1,"button":9,"clicks":7},"precisionPercent":0})").value);
+    PointerSettings c = pointerFromJson(v);
+    CHECK(c.macro.autoClick.intervalMs == 10 && c.macro.autoClick.button == 4 && c.macro.autoClick.clicks == 3);
+    CHECK(c.macro.precisionPercent == 5 && c.macro.macros.empty());
+    CHECK(findMacro(q.macro, " login ") == 0 && findMacro(q.macro, "other") == -1);
+    AppConfig cfg;
+    cfg.pointers["a"] = q;
+    cfg.pointers["b"] = PointerSettings{};
+    auto hk = macroHotkeys(cfg);
+    CHECK(hk.size() == 2 && hk[0].macro == -1 && hk[1].macro == 0 && hk[1].pointerKey == "a");
+    CHECK(featureByKey("macros") && featureByKey("macros")->id == Feature::Macros);
 }
 
 #ifdef MM_SOURCE_DIR

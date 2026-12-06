@@ -25,6 +25,7 @@ enum : UINT {
     IDM_TRAY_PROFILE_NONE,
     IDM_TRAY_UPDATE,
     IDM_TRAY_CLEAR_LIMITS,
+    IDM_TRAY_MACRO_STOP,
     // Profiles: IDM_TRAY_PROFILE + index.
     IDM_TRAY_PROFILE = 40500,
     // Per pointer: IDM_TRAY_POINTER + index * kTrayPointerStride + TrayPointerAction.
@@ -75,6 +76,9 @@ struct TrayMenuModel {
     bool priority = false;
     bool othersLocked = false;
     std::wstring lockHotkey;
+    bool macros = false;         // auto clicker / macros installed and on
+    bool macrosRunning = false;  // one runs (or a recording)
+    std::wstring macroStopHotkey;
     bool deviceTest = false;
     bool profiles = false;
     std::vector<std::wstring> profileNames;

@@ -263,6 +263,10 @@ Pointer* Engine::Impl::pointerForDevice(DeviceRuntime& d, int slot, bool create)
 
 void Engine::Impl::detachPointer(Pointer& p) {
     if (p.detached) return;
+    stopRun(p, "device gone");
+    if (recordingPointer_ == p.id) finishRecording();
+    p.dragLocked = false;
+    p.precisionHeld = 0;
     for (int b = 0; b < static_cast<int>(MouseButton::Count); ++b) {
         if (p.logicalDown & buttonBit(static_cast<MouseButton>(b))) {
             injector_.button(toPhysicalInjected(static_cast<MouseButton>(b)), false);
@@ -291,6 +295,8 @@ void Engine::Impl::detachPointer(Pointer& p) {
 void Engine::Impl::removePointer(uint32_t id) {
     Pointer* p = findPointer(id);
     if (!p) return;
+    stopRun(*p, "pointer removed");
+    if (recordingPointer_ == id) finishRecording();
     // Release anything it still holds.
     for (int b = 0; b < static_cast<int>(MouseButton::Count); ++b) {
         if (p->logicalDown & buttonBit(static_cast<MouseButton>(b))) {
@@ -304,6 +310,7 @@ void Engine::Impl::removePointer(uint32_t id) {
     if (lockOwner_ == id) lockOwner_ = 0;
     if (drawnOwner_ == id) drawnOwner_ = 0;
     pointers_.erase(id);
+    updateMacroTimer();
     publishStatuses();
     publishPointerInfo();
 }
@@ -349,7 +356,15 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
         PointD np = mapAbsolute(m.lLastX, m.lLastY, target);
         setPosition(*p, confinePoint(p->pos, np, p->allowed));
     } else if (hasMove) {
-        moveRelative(*p, computeMotion(m.lLastX, m.lLastY, p->motion));
+        PointD delta = computeMotion(m.lLastX, m.lLastY, p->motion);
+        if (p->precisionHeld) {
+            // "Precision" button held: slower, for exact positioning.
+            double f = std::clamp(p->settings.macro.precisionPercent, 5, 100) / 100.0;
+            delta.x *= f;
+            delta.y *= f;
+        }
+        macroMouseMoved(*p, delta);
+        moveRelative(*p, delta);
     }
 
     USHORT f = m.usButtonFlags;
@@ -827,6 +842,7 @@ void Engine::Impl::setPosition(Pointer& p, PointD np) {
     }
     if (p.gestureButton >= 0) gestureMove(p);
     if (p.drawing) annotateMove(p);
+    if (recordingPointer_ == p.id) recordMove(p);
 }
 
 void Engine::Impl::moveRelative(Pointer& p, PointD delta) {
@@ -950,12 +966,20 @@ void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
         priorityTick_ = now;
     }
 
+    // Another button of a mouse whose auto clicker / macro runs stops it (and does
+    // nothing else).
+    if (macroStopByButton(p, physical, down)) {
+        p.heldAction[physical] = ButtonAction::Disabled;
+        return;
+    }
+
     // The button as Windows' "switch primary and secondary buttons" delivers it.
     MouseButton plain = static_cast<MouseButton>(physical);
     if (p.mouse.swapButtons) {
         if (plain == MouseButton::Left) plain = MouseButton::Right;
         else if (plain == MouseButton::Right) plain = MouseButton::Left;
     }
+    recordButton(p, plain, physical, down);
 
     // Drawing on the screen: the buttons draw instead of clicking.
     if (annotating_ && !p.digitizer) {
@@ -1022,6 +1046,13 @@ void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
         case ButtonAction::Gesture:
             if (down) beginGesture(p, physical);
             else if (p.gestureButton == physical) endGesture(p, plain);
+            return;
+        case ButtonAction::AutoClickHold:
+        case ButtonAction::AutoClickToggle:
+        case ButtonAction::Macro:
+        case ButtonAction::DragLock:
+        case ButtonAction::Precision:
+            macroButtonAction(p, binding, physical, down);
             return;
     }
     if (down) p.heldLogical[physical] = logical;
@@ -1207,6 +1238,7 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
     if (on(Feature::ScrollInvert) && (horizontal ? p.settings.buttons.invertHWheel : p.settings.buttons.invertWheel)) {
         delta = -delta;
     }
+    recordWheel(p, delta, horizontal);
     const MouseValues& sys = guard_.original();
     int out = delta;
     if (!horizontal) {
@@ -1310,6 +1342,9 @@ void Engine::Impl::releaseAll() {
         }
         p->logicalDown = 0;
         p->droppedDown = 0;
+        p->runDown = 0;
+        p->dragLocked = false;
+        p->precisionHeld = 0;
         p->touchContact = -1;
         p->clickLocked = false;
         p->releaseOnNextUp = false;
@@ -1408,6 +1443,13 @@ void Engine::Impl::renderPointer(Pointer& p) {
         std::string action = p.settings.gestures.actionFor(p.gestureShown);
         if (!action.empty()) text += "  " + gestureActionName(action, lang::english());
         v.label = widen(text);
+        v.showLabel = true;
+    }
+    if (p.run != Pointer::Run::None) {
+        v.label = L"\u25B6 " + widen(p.runName);  // "▶ auto click" / the macro's name
+        v.showLabel = true;
+    } else if (recordingPointer_ != 0 && recordingPointer_ == p.id) {
+        v.label = lang::english() ? L"\u25CF Recording" : L"\u25CF 記録中";
         v.showLabel = true;
     }
     p.window->render(v);

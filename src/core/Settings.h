@@ -265,6 +265,12 @@ enum class ButtonAction {
     Autoscroll,   // middle-button style autoscroll (click or hold, then move)
     Gesture,      // hold and move: mouse gesture (GestureSettings)
     Disabled,     // does nothing
+    // Feature::Macros
+    AutoClickHold,    // the auto clicker runs while the button is held
+    AutoClickToggle,  // each press turns the auto clicker on / off
+    Macro,            // runs the macro named in ButtonBinding::keys (again: stops it)
+    DragLock,         // each press holds / lets go of the left button
+    Precision,        // slow, precise movement while the button is held
 };
 const char* toString(ButtonAction a);
 ButtonAction buttonActionFromString(const std::string& s);
@@ -273,7 +279,7 @@ inline constexpr int kMouseButtonCount = 5;  // left, right, middle, X1 (back), 
 
 struct ButtonBinding {
     ButtonAction action = ButtonAction::Default;
-    std::string keys;  // ButtonAction::Keys, e.g. "Ctrl+C"
+    std::string keys;  // ButtonAction::Keys, e.g. "Ctrl+C"; ButtonAction::Macro: the macro's name
     bool operator==(const ButtonBinding& o) const { return action == o.action && keys == o.keys; }
 };
 
@@ -301,6 +307,39 @@ struct GestureSettings {
     bool showTrail = true;
     int minStroke = 24;  // px (96 DPI) of movement that makes one stroke
     std::string actionFor(const std::string& pattern) const;
+};
+
+// ---- auto clicker and macros (Feature::Macros, see core/Macro.h)
+
+struct AutoClickSettings {
+    int button = 0;           // 0 left, 1 right, 2 middle, 3 back, 4 forward
+    int clicks = 1;           // clicks each time: 1 single, 2 double, 3 triple
+    int intervalMs = 100;     // from one click to the next (10 .. 600000)
+    int randomPercent = 0;    // the interval varies by up to this much (0 .. 50)
+    int holdMs = 20;          // how long the button stays down per click
+    int count = 0;            // stop after this many clicks (0 = until stopped)
+    bool fixedPosition = false;  // click at x, y instead of where the pointer is
+    int x = 0, y = 0;         // screen position (pixels)
+    bool stopOnMove = true;   // moving the mouse stops an auto clicker turned on
+    std::string hotkey;       // turns it on / off ("" = none)
+    bool operator==(const AutoClickSettings&) const = default;
+};
+
+struct MacroDef {
+    std::string name;
+    std::string script;       // see core/Macro.h
+    int repeat = 1;           // how often it runs (0 = until stopped)
+    int speed = 100;          // percent: 200 = waits are halved
+    std::string hotkey;       // runs / stops it ("" = none)
+    bool operator==(const MacroDef&) const = default;
+};
+inline constexpr size_t kMaxMacros = 32;
+
+struct MacroSettings {
+    AutoClickSettings autoClick;
+    std::vector<MacroDef> macros;
+    bool stopOnButton = true;    // another button of this mouse stops what runs
+    int precisionPercent = 30;   // speed while a "precision" button is held
 };
 
 // ---- accessibility and roles
@@ -347,6 +386,7 @@ struct PointerSettings {
     GestureSettings gestures;
     AssistSettings assist;
     PenSettings pen;
+    MacroSettings macro;
     // Informational, refreshed whenever the device is seen.
     std::string product;
     DeviceKind kind = DeviceKind::Unknown;
@@ -396,6 +436,7 @@ struct GlobalSettings {
     std::string spotlightHotkey = "Ctrl+Alt+Shift+S";
     std::string magnifierHotkey = "Ctrl+Alt+Shift+Z";
     std::string lockOthersHotkey = "Ctrl+Alt+Shift+L";  // only priority pointers may click
+    std::string macroStopHotkey = "Ctrl+Alt+Shift+X";   // stops every auto clicker, macro and recording
     int annotateWidth = 4;        // px (96 DPI)
     bool annotateKeep = false;    // drawings stay visible after leaving the drawing mode
     int spotlightRadius = 150;    // px (96 DPI)

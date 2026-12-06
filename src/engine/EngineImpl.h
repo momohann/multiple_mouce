@@ -19,6 +19,7 @@
 #include "core/Edges.h"
 #include "core/Features.h"
 #include "core/Gesture.h"
+#include "core/Macro.h"
 #include "core/Settings.h"
 #include "engine/Engine.h"
 #include "platform/AppTabs.h"
@@ -159,6 +160,18 @@ struct Pointer {
     // Drawing on the screen: 1 = drawing, 2 = erasing.
     int drawing = 0;
     PointD drawLast;
+    // Auto clicker / macro (Feature::Macros).
+    MacroPlayer player;
+    enum class Run { None, AutoClick, Macro } run = Run::None;
+    int runMacro = -1;          // Run::Macro: index in settings.macro.macros
+    std::string runName;        // shown next to the pointer
+    int runTrigger = -1;        // physical button that started it (-1: hotkey / settings window)
+    bool runHold = false;       // runs only while runTrigger is held
+    PointD runStart;            // where it started ("return" step)
+    double runMoved = 0.0;      // the mouse's own movement since then (stop on move)
+    uint32_t runDown = 0;       // logical buttons it pressed and did not release yet
+    bool dragLocked = false;    // drag lock: the left button is held for the user
+    uint32_t precisionHeld = 0; // physical buttons with the "precision" action held
 
     // Visuals.
     std::unique_ptr<CursorWindow> window;
@@ -353,6 +366,29 @@ public:
     void testKeyboard(HANDLE h, const RAWKEYBOARD& k);
     void testGamepad(int index, const DeviceRuntime& d, double lx, double ly, uint32_t buttons);
 
+    // ---- auto clicker and macros (Macros.cpp)
+    void startRun(Pointer& p, Pointer::Run kind, int macro, int trigger, bool hold);
+    void stopRun(Pointer& p, const char* why);
+    void stopAllRuns(const char* why);
+    void toggleAutoClickFor(const std::string& key);
+    void toggleMacroFor(const std::string& key, int index);
+    Pointer* mousePointerByKey(const std::string& key);
+    void macroTick();
+    void updateMacroTimer();
+    void performMacro(Pointer& p, const MacroAction& a);
+    bool macroBlocked(Pointer& p, HWND target);
+    // A button with an action of the auto clicker / macro feature (true: handled).
+    bool macroButtonAction(Pointer& p, const ButtonBinding& b, int physical, bool down);
+    // Stops what runs when another button of its mouse is pressed (true: swallow it).
+    bool macroStopByButton(Pointer& p, int physical, bool down);
+    void macroMouseMoved(Pointer& p, PointD delta);
+    void startRecording(const std::string& key, int macro);
+    void finishRecording();
+    void recordButton(Pointer& p, MouseButton plain, int physical, bool down);
+    void recordMove(Pointer& p);
+    void recordWheel(Pointer& p, int delta, bool horizontal);
+    void publishMacroState();
+
     // ---- keeping every click with its pointer (Routing.cpp)
     void revealPointer(Pointer& p, uint64_t now);  // a mouse's first press before it moved
     void onForeignMouse(UINT msg, DWORD data);     // WM_MM_FOREIGN_MOUSE from the hook
@@ -519,6 +555,15 @@ public:
     std::map<std::string, DeviceTestInfo> testInfo_;  // statusMutex_
     std::vector<KeyboardInfo> keyboardInfos_;          // statusMutex_
     std::atomic<unsigned> featureFlags_{0};            // FeatureState bits for other threads
+    // Auto clicker / macros.
+    bool macroTimer_ = false;
+    uint32_t recordingPointer_ = 0;  // pointer being recorded (0 = none)
+    int recordingMacro_ = -1;
+    std::string recordingKey_;
+    MacroRecorder recorder_;
+    uint32_t recordSkip_ = 0;        // physical buttons pressed on MultiMouse's own windows (not recorded)
+    uint64_t lastMacroBlockedNotify_ = 0;
+    MacroState macroState_;                            // statusMutex_
 
     // The hook still sees the mice (see input_hook::eventsSeen).
     click_routing::HookHealth hookHealth_;
@@ -559,6 +604,7 @@ enum : UINT_PTR {
     kTimerPenPoll = 7,   // 15 ms while active and a pen exists: real cursor moved by the pen
     kTimerDwell = 9,     // 50 ms while a pointer uses dwell clicking
     kTimerGamepad = 10,  // 10 ms while gamepads are used as pointers
+    kTimerMacro = 11,    // 10 ms while an auto clicker / macro runs
 };
 inline constexpr uint64_t kIdentifyMs = 5000;
 

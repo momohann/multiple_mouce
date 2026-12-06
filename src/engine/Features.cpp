@@ -118,6 +118,11 @@ ButtonBinding Engine::Impl::bindingFor(const Pointer& p, int physical) const {
         case ButtonAction::Default: return b;
         case ButtonAction::Autoscroll: allowed = on(Feature::Autoscroll); break;
         case ButtonAction::Gesture: allowed = on(Feature::Gestures); break;
+        case ButtonAction::AutoClickHold:
+        case ButtonAction::AutoClickToggle:
+        case ButtonAction::Macro:
+        case ButtonAction::DragLock:
+        case ButtonAction::Precision: allowed = on(Feature::Macros); break;
         default: allowed = on(Feature::ButtonMapping); break;
     }
     return allowed ? b : ButtonBinding{};
