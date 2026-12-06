@@ -1,6 +1,6 @@
 {
-  "version": "0.4.1",
+  "version": "0.4.2",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "5c05273b6e474d1e355e2416397fddbb8b848db992d11df1eb5f4d836db1cf9c",
-  "notes": "ゲームのカーソル・ペンのタップとサイドボタン・同じ機器が別のポインタになる問題・アンインストール後のロック画面・設定画面の見やすさを修正"
+  "sha256": "a38c3870034ce83f6d179d514ceab5526cbf1da500c0f85a5196b5697b76bfbd",
+  "notes": "GitHub のこのブランチに新しいバージョンが公開されると、通知・トレイメニュー・設定画面でお知らせ（非公開のあいだは GitHub のトークンが必要）"
 }
