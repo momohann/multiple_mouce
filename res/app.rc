@@ -2,7 +2,9 @@
 
 #include "version.h"  // generated from the CMake project version
 
-// Application manifest (common controls v6, per-monitor DPI v2, asInvoker).
+// Icon (res/make_icons.py) and application manifest (common controls v6,
+// per-monitor DPI v2, asInvoker).
+1 ICON "app.ico"
 1 24 "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO

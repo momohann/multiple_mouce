@@ -19,6 +19,7 @@ struct DigitizerContact {
     bool eraser = false;
     double x = 0.0;        // normalized 0..1 over the logical range
     double y = 0.0;
+    double pressure = -1.0;  // tip pressure 0..1, < 0 when the device reports none
 };
 
 class HidDigitizerParser {
@@ -45,6 +46,7 @@ private:
     struct Collection {
         USHORT link = 0;
         Axis x, y;
+        Axis pressure;
         bool hasContactId = false;
         bool hasTip = false;
         bool hasInRange = false;

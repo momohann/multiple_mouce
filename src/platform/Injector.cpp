@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "core/Settings.h"
 #include "platform/InputHook.h"
 #include "platform/Log.h"
 
@@ -122,6 +123,71 @@ void Injector::postWheel(int x, int y, int delta, bool horizontal) {
     WPARAM wp = MAKEWPARAM(static_cast<WORD>(keys), static_cast<WORD>(static_cast<short>(delta)));
     LPARAM lp = MAKELPARAM(static_cast<WORD>(static_cast<short>(x)), static_cast<WORD>(static_cast<short>(y)));
     PostMessageW(target, horizontal ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL, wp, lp);
+}
+
+// ---------------------------------------------------------------- keyboard
+
+namespace {
+bool extendedKey(unsigned vk) {
+    switch (vk) {
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
+        case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+        case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_NUMLOCK:
+        case VK_RCONTROL: case VK_RMENU: case VK_LWIN: case VK_RWIN: case VK_APPS:
+        case VK_SNAPSHOT:
+        case VK_VOLUME_MUTE: case VK_VOLUME_DOWN: case VK_VOLUME_UP:
+        case VK_MEDIA_NEXT_TRACK: case VK_MEDIA_PREV_TRACK: case VK_MEDIA_STOP: case VK_MEDIA_PLAY_PAUSE:
+        case VK_BROWSER_BACK: case VK_BROWSER_FORWARD: case VK_BROWSER_REFRESH: case VK_BROWSER_STOP:
+        case VK_BROWSER_SEARCH: case VK_BROWSER_FAVORITES: case VK_BROWSER_HOME:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void fillKey(INPUT& in, unsigned vk, bool down) {
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = static_cast<WORD>(vk);
+    in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    in.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) | (extendedKey(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
+    in.ki.dwExtraInfo = input_hook::kInjectedTag;
+}
+}  // namespace
+
+void Injector::keys(const Hotkey& h) {
+    if (!h.valid()) return;
+    INPUT in[10] = {};
+    UINT n = 0;
+    unsigned mods[4] = {};
+    int m = 0;
+    if (h.ctrl) mods[m++] = VK_CONTROL;
+    if (h.alt) mods[m++] = VK_MENU;
+    if (h.shift) mods[m++] = VK_SHIFT;
+    if (h.win) mods[m++] = VK_LWIN;
+    for (int i = 0; i < m; ++i) fillKey(in[n++], mods[i], true);
+    fillKey(in[n++], h.vk, true);
+    fillKey(in[n++], h.vk, false);
+    for (int i = m - 1; i >= 0; --i) fillKey(in[n++], mods[i], false);
+    SendInput(n, in, sizeof(INPUT));
+}
+
+void Injector::rawKey(USHORT vk, USHORT makeCode, USHORT flags) {
+    if (vk == 0xFF) return;  // "fake" key of an escape sequence (Pause, Print Screen ...)
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.dwExtraInfo = input_hook::kInjectedTag;
+    DWORD up = (flags & RI_KEY_BREAK) ? KEYEVENTF_KEYUP : 0;
+    if (makeCode != 0 && !(flags & RI_KEY_E1)) {
+        // The scan code, as the keyboard sent it: Windows translates it with the
+        // current layout exactly like hardware input (IME keys, left / right keys).
+        in.ki.wScan = makeCode;
+        in.ki.dwFlags = KEYEVENTF_SCANCODE | up | ((flags & RI_KEY_E0) ? KEYEVENTF_EXTENDEDKEY : 0);
+    } else {
+        in.ki.wVk = vk;
+        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+        in.ki.dwFlags = up | (extendedKey(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
+    }
+    SendInput(1, &in, sizeof(INPUT));
 }
 
 // ---------------------------------------------------------------- touch

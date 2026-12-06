@@ -236,6 +236,33 @@ void drawGlyph(Gdiplus::Graphics& gr, const CursorVisual& v, float s, const Glyp
             }
         }
     }
+    if (v.ownerBadge) {
+        // Owner indicator: a small green dot at the top right of the pointer.
+        float r = 3.2f * std::max(1.0f, s);
+        float cx = glyph.bounds.X + glyph.bounds.Width + r * 0.4f;
+        float cy = glyph.bounds.Y + r * 0.6f;
+        Gdiplus::SolidBrush b(Gdiplus::Color(255, 40, 200, 90));
+        Gdiplus::Pen p(Gdiplus::Color(255, 255, 255, 255), 1.4f);
+        gr.FillEllipse(&b, cx - r, cy - r, 2 * r, 2 * r);
+        gr.DrawEllipse(&p, cx - r, cy - r, 2 * r, 2 * r);
+    }
+    if (v.mark != 0) {
+        // The last click was sent as touch (blue) or could not be delivered (red cross).
+        float r = 4.5f * std::max(1.0f, s);
+        float cx = glyph.bounds.X + glyph.bounds.Width + r * 0.4f;
+        float cy = glyph.bounds.Y + glyph.bounds.Height - r * 0.4f;
+        Gdiplus::Color c = v.mark == 1 ? Gdiplus::Color(240, 40, 120, 255) : Gdiplus::Color(240, 230, 40, 40);
+        Gdiplus::SolidBrush b(c);
+        gr.FillEllipse(&b, cx - r, cy - r, 2 * r, 2 * r);
+        Gdiplus::Pen w(Gdiplus::Color(255, 255, 255, 255), std::max(1.2f, r * 0.3f));
+        if (v.mark == 1) {
+            gr.DrawLine(&w, cx - r * 0.45f, cy - r * 0.45f, cx + r * 0.45f, cy - r * 0.45f);  // a "T"
+            gr.DrawLine(&w, cx, cy - r * 0.45f, cx, cy + r * 0.5f);
+        } else {
+            gr.DrawLine(&w, cx - r * 0.45f, cy - r * 0.45f, cx + r * 0.45f, cy + r * 0.45f);
+            gr.DrawLine(&w, cx + r * 0.45f, cy - r * 0.45f, cx - r * 0.45f, cy + r * 0.45f);
+        }
+    }
     if (v.clickLocked) {
         // Small badge showing that ClickLock holds the button.
         float r = 3.5f * std::max(1.0f, s);
@@ -261,7 +288,19 @@ float highlightExtent(const CursorVisual& v, float ds) {
         case HighlightAnim::Flash: ext = std::max(ext, R * 1.3f + 1.5f * T); break;
         case HighlightAnim::None: break;
     }
+    if (v.dwellProgress >= 0.0) ext = std::max(ext, 15.0f * ds + 3.0f);
     return ext;
+}
+
+// Dwell click: an arc that closes when the click happens.
+void drawDwell(Gdiplus::Graphics& gr, const CursorVisual& v, float ds) {
+    if (v.dwellProgress < 0.0) return;
+    float r = 13.0f * ds;
+    Gdiplus::Pen back(Gdiplus::Color(110, 0, 0, 0), 4.0f * ds);
+    gr.DrawEllipse(&back, -r, -r, 2 * r, 2 * r);
+    Gdiplus::Pen arc(gp(v.highlight.color, 1.0), 3.0f * ds);
+    float sweep = static_cast<float>(std::clamp(v.dwellProgress, 0.0, 1.0) * 360.0);
+    if (sweep > 0.5f) gr.DrawArc(&arc, -r, -r, 2 * r, 2 * r, -90.0f, sweep);
 }
 
 void drawRing(Gdiplus::Graphics& gr, const Color& c, double alphaScale, float r, float t, bool filled) {
@@ -405,6 +444,19 @@ static HWND createLayered() {
     return CreateWindowExW(ex, kClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
 }
 
+HWND createBandWindow(ATOM atom, const wchar_t* className, DWORD exStyle, int x, int y, int w, int h, void* param) {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    exStyle |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    static auto createInBand = reinterpret_cast<CreateWindowInBandFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "CreateWindowInBand")));
+    if (createInBand && atom && hasUiAccess() && CursorWindow::inUiAccessBand()) {
+        if (HWND hw = createInBand(exStyle, atom, L"", WS_POPUP, x, y, w, h, nullptr, nullptr, inst, param, kZbidUiAccess)) {
+            return hw;
+        }
+    }
+    return CreateWindowExW(exStyle, className, L"", WS_POPUP, x, y, w, h, nullptr, nullptr, inst, param);
+}
+
 bool CursorWindow::isPointer(HWND h) { return isPointerWindow(h); }
 
 bool CursorWindow::inUiAccessBand() {
@@ -496,6 +548,7 @@ void CursorWindow::render(const CursorVisual& v) {
         gr.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
         gr.TranslateTransform(static_cast<float>(hx), static_cast<float>(hy));
         drawHighlight(gr, v, ds);
+        drawDwell(gr, v, ds);
         drawGlyph(gr, v, s, glyph);
         if (label) {
             const Color& f = v.appearance.fill;
@@ -528,6 +581,8 @@ void CursorWindow::render(const CursorVisual& v) {
             glyphHot_ = {gx, gy};
             CursorVisual plain = v;
             plain.clickLocked = false;
+            plain.ownerBadge = false;
+            plain.mark = 0;
             Gdiplus::Bitmap bmp(glyph_.w, glyph_.h, glyph_.w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(glyph_.bits));
             Gdiplus::Graphics gr(&bmp);
             gr.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -559,6 +614,31 @@ void CursorWindow::setVisible(bool visible) {
     }
 }
 
+bool CursorWindow::captureExclusionSupported() {
+    // WDA_EXCLUDEFROMCAPTURE exists since Windows 10 2004 (build 19041); older systems
+    // would show a black box instead.
+    static int supported = -1;
+    if (supported < 0) {
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        auto fn = reinterpret_cast<RtlGetVersionFn>(
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")));
+        OSVERSIONINFOW vi{};
+        vi.dwOSVersionInfoSize = sizeof(vi);
+        supported = fn && fn(&vi) == 0 && (vi.dwMajorVersion > 10 || (vi.dwMajorVersion == 10 && vi.dwBuildNumber >= 19041));
+    }
+    return supported == 1;
+}
+
+void CursorWindow::setExcludeFromCapture(bool exclude) {
+    if (exclude == excludeCapture_ || !hwnd_) return;
+    if (exclude && !captureExclusionSupported()) return;
+    excludeCapture_ = exclude;
+    constexpr DWORD kExcludeFromCapture = 0x00000011;  // WDA_EXCLUDEFROMCAPTURE
+    DWORD affinity = exclude ? kExcludeFromCapture : 0;
+    SetWindowDisplayAffinity(hwnd_, affinity);
+    for (HWND t : trails_) SetWindowDisplayAffinity(t, affinity);
+}
+
 void CursorWindow::bringToTop() {
     if (!hwnd_ || !visible_) return;
     const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
@@ -586,6 +666,7 @@ void CursorWindow::setTrailCount(int count) {
     while (static_cast<int>(trails_.size()) < count) {
         HWND t = createLayered();
         if (!t) break;
+        if (excludeCapture_) SetWindowDisplayAffinity(t, 0x00000011);
         trails_.push_back(t);
     }
 }

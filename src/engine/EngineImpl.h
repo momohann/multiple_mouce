@@ -14,6 +14,10 @@
 
 #include "core/Acceleration.h"
 #include "core/DeviceId.h"
+#include "core/Dwell.h"
+#include "core/Edges.h"
+#include "core/Features.h"
+#include "core/Gesture.h"
 #include "core/Settings.h"
 #include "engine/Engine.h"
 #include "platform/AppTabs.h"
@@ -22,6 +26,7 @@
 #include "platform/HidDigitizer.h"
 #include "platform/Injector.h"
 #include "platform/Monitors.h"
+#include "platform/Overlay.h"
 #include "platform/RawDevices.h"
 #include "platform/SystemMouse.h"
 
@@ -96,6 +101,42 @@ struct Pointer {
     uint64_t lastTabSwitch = 0;
     std::string tabSettledTitle; // window title when the tab question was last settled
 
+    // Button mapping: what each physical button started, applied again on release.
+    uint32_t physicalDown = 0;  // physical buttons held (bit per button)
+    ButtonAction heldAction[kMouseButtonCount] = {};
+    MouseButton heldLogical[kMouseButtonCount] = {};
+    uint64_t lastActivityTick = 0;  // movement, buttons or wheel (auto-hide)
+    // Mouse gesture in progress (a button with the "gesture" action is held).
+    GestureTracker gesture;
+    int gestureButton = -1;
+    PointD gestureStart;
+    std::string gestureShown;   // strokes shown in the label
+    // Middle button autoscroll.
+    bool autoscroll = false;
+    int autoscrollButton = -1;  // physical button still held (-1: toggled on by a click)
+    PointD autoscrollOrigin;
+    uint64_t autoscrollStart = 0;
+    uint64_t autoscrollTick = 0;
+    double autoscrollAccum = 0.0;
+    double autoscrollAccumH = 0.0;
+    // Wrap / sticky display edges.
+    EdgeState edge;
+    // Dwell click.
+    DwellDetector dwell;
+    double dwellShown = -1.0;
+    // Hidden after idling (auto-hide).
+    bool idleHidden = false;
+    // Owner indicator: brief mark after a click went out as touch (1) or was dropped (2).
+    int mark = 0;
+    uint64_t markUntil = 0;
+    // Pens: tip pressure (0..1, < 0 none) and eraser end.
+    double pressure = -1.0;
+    bool eraser = false;
+    double pressureShown = -1.0;
+    // Drawing on the screen: 1 = drawing, 2 = erasing.
+    int drawing = 0;
+    PointD drawLast;
+
     // Visuals.
     std::unique_ptr<CursorWindow> window;
     bool visualDirty = true;
@@ -168,7 +209,7 @@ public:
     Pointer* findPointer(uint32_t id);
 
     void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
-    void onDigitizer(DeviceRuntime& d, const RAWHID& hid);
+    void onDigitizer(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts);
     void routeButtonsWithoutPointer(const RAWMOUSE& m);
     void pollPenCursor();
     void updatePromotionBlock();
@@ -180,6 +221,10 @@ public:
     void expireContacts();
 
     void setPosition(Pointer& p, PointD np);
+    // Relative movement (mouse, gamepad) with the display limits / wrap / sticky edges.
+    void moveRelative(Pointer& p, PointD delta);
+    // Puts a pointer somewhere without touching the real cursor (gather / summon).
+    void placePointer(Pointer& p, PointD pos);
     void onButton(Pointer& p, int physical, bool down);
     void pressLogical(Pointer& p, MouseButton b);
     void releaseLogical(Pointer& p, MouseButton b);
@@ -203,6 +248,63 @@ public:
     void expireRoles();
     bool identifying() const { return identifyUntil_ != 0; }
     void setIdentify(bool on);
+
+    // ---- optional features (Features.cpp)
+    bool on(Feature f) const { return featureOn(config_.global, f); }
+    ButtonBinding bindingFor(const Pointer& p, int physical) const;
+    bool clickAllowed(Pointer& p);  // view-only, priority pointer, pen first
+    bool priorityHolds(const Pointer& p, uint64_t now) const;  // another pointer has priority now
+    void markPointer(Pointer& p, int mark);
+    bool ownerIndicatorOn() const;
+    uint32_t realCursorOwner() const;
+    void refreshOwnerBadge();
+    void runKeys(Pointer& p, const std::string& keys, HWND target);
+    void runButtonAction(Pointer& p, ButtonAction a, const std::string& keys);
+    void beginGesture(Pointer& p, int physical);
+    void gestureMove(Pointer& p);
+    void endGesture(Pointer& p, MouseButton fallback);
+    void runGestureAction(const std::string& action, PointD at);
+    void startAutoscroll(Pointer& p, int physical);
+    void stopAutoscroll(Pointer& p);
+    bool autoscrollTickAll(uint64_t now);
+    void deliverWheel(Pointer& p, int delta, bool horizontal, PointD at);
+    void playClick(const Pointer& p);
+    void updateDwellTimer();
+    void dwellTick();
+    void idleTick(uint64_t now);
+    void expireMarks(uint64_t now);
+    void gatherPointers(const std::string& key);
+    bool penActive(uint64_t now) const;
+    void updatePenState(uint64_t now);
+    bool touchFiltered(const DeviceRuntime& d, int slot, uint64_t now) const;
+    // overlays
+    void setAnnotating(bool on);
+    bool annotateButton(Pointer& p, MouseButton logical, bool down);
+    void annotateMove(Pointer& p);
+    void onNativeStroke(const AnnotationOverlay::NativeStroke& s);
+    void clearAnnotation();
+    void setSpotlight(bool on);
+    void setMagnifier(bool on);
+    bool overlayTick(uint64_t now);
+    void raiseOverlays();
+    void dropOverlays();
+    void toggleLockOthers();
+    void publishFeatureState();
+    // gamepads (XInput)
+    void updateGamepadTimer();
+    void pollGamepads();
+    void dropGamepads();
+    // keyboards: pairing and the device list
+    void addKeyboard(const RawDeviceInfo& info);
+    void onKeyboardDevice(HANDLE h, const RAWKEYBOARD& k);
+    void updateKeyboardCapture();
+    void publishKeyboards();
+    // device test
+    DeviceTestInfo& testEntry(const std::string& key, const std::string& name, DeviceKind kind, uint64_t now);
+    void testMouse(const DeviceRuntime* d, const RAWMOUSE& m);
+    void testDigitizer(const DeviceRuntime& d, const std::vector<DigitizerContact>& contacts);
+    void testKeyboard(HANDLE h, const RAWKEYBOARD& k);
+    void testGamepad(int index, const DeviceRuntime& d, double lx, double ly, uint32_t buttons);
 
     // ---- windows / tabs (WindowTargets.cpp)
     void setUsingWindow(Pointer& p, HWND w);
@@ -292,6 +394,38 @@ public:
     bool systemHasPen_ = false;  // Windows knows a pen (GetPointerDevices)
     void refreshSystemPen();
 
+    // Optional features.
+    bool othersLocked_ = false;     // only the priority pointer(s) may click
+    uint32_t lockOwner_ = 0;        // ... or this pointer when none is marked priority
+    uint32_t priorityPointer_ = 0;  // priority pointer that acted last
+    uint64_t priorityTick_ = 0;
+    bool dwellTimer_ = false;
+    bool penActive_ = false;        // a pen is in use (pen first: dim / block mice)
+    uint32_t drawnOwner_ = 0;       // pointer drawn with the owner badge
+    std::unique_ptr<AnnotationOverlay> annotation_;
+    bool annotating_ = false;       // drawing mode (the overlay catches input)
+    std::map<uint32_t, PointD> nativeStrokes_;  // Windows pointer id -> last point
+    std::unique_ptr<SpotlightOverlay> spotlight_;
+    std::unique_ptr<Magnifier> magnifier_;
+    uint64_t lastMagnifierTick_ = 0;
+    struct Gamepad {
+        bool connected = false;
+        uint64_t lastProbe = 0;
+        unsigned buttons = 0;
+        double wheel = 0.0;
+        double hwheel = 0.0;
+        std::unique_ptr<DeviceRuntime> device;
+    };
+    Gamepad gamepads_[4];
+    bool gamepadTimer_ = false;
+    uint64_t lastGamepadTick_ = 0;
+    std::map<HANDLE, RawDeviceInfo> keyboards_;
+    bool keyboardCaptureOn_ = false;
+    std::atomic<bool> deviceTestOn_{false};
+    std::map<std::string, DeviceTestInfo> testInfo_;  // statusMutex_
+    std::vector<KeyboardInfo> keyboardInfos_;          // statusMutex_
+    std::atomic<unsigned> featureFlags_{0};            // FeatureState bits for other threads
+
     // Raw Input sanity check (see input_hook::blockedCount).
     uint64_t rawMouseCount_ = 0;
     uint64_t lastBlockedSample_ = 0;
@@ -320,6 +454,8 @@ enum : UINT_PTR {
     kTimerIdentify = 6,  // end of "identify" (names shown)
     kTimerLockLog = 8,   // once, shortly after locking: diagnostics
     kTimerPenPoll = 7,   // 15 ms while active and a pen exists: real cursor moved by the pen
+    kTimerDwell = 9,     // 50 ms while a pointer uses dwell clicking
+    kTimerGamepad = 10,  // 10 ms while gamepads are used as pointers
 };
 inline constexpr uint64_t kIdentifyMs = 5000;
 

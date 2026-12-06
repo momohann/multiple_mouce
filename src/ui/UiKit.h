@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "core/Settings.h"
 #include "platform/Win.h"
 
 namespace mm::ui {
@@ -63,5 +64,8 @@ int comboSelected(HWND combo);
 void sliderSetup(HWND slider, int minV, int maxV, int page = 0);
 void sliderSet(HWND slider, int v);
 int sliderGet(HWND slider);
+
+// Short name of a device kind for lists ("マウス", "ペン" ...), translated.
+const wchar_t* deviceKindText(DeviceKind k);
 
 }  // namespace mm::ui

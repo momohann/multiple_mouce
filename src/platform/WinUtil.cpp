@@ -139,4 +139,20 @@ bool isWindowHigherIntegrity(HWND hwnd) {
     return integrityOfProcess(pid) > self;
 }
 
+bool bringToFront(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    HWND fg = GetForegroundWindow();
+    if (fg == hwnd) return true;
+    if (SetForegroundWindow(hwnd)) return true;
+    // Windows only lets the process with the last input change the foreground: share
+    // the input state with the current foreground thread for a moment.
+    DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    DWORD me = GetCurrentThreadId();
+    bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, TRUE);
+    BOOL ok = SetForegroundWindow(hwnd);
+    BringWindowToTop(hwnd);
+    if (attached) AttachThreadInput(me, fgThread, FALSE);
+    return ok != FALSE;
+}
+
 }  // namespace mm

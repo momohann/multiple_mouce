@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "core/Lang.h"
 #include "engine/EngineImpl.h"
 #include "platform/CursorImages.h"
 #include "platform/InputHook.h"
@@ -124,6 +125,10 @@ void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
     }
     p.mouse = resolve(s.windows, guard_.original());
     p.motion.movement = s.movement;
+    // A curve drawn with the curve editor counts only while that feature is on.
+    if (p.motion.movement.mode == MovementMode::Curve && !on(Feature::CurveEditor)) {
+        p.motion.movement.mode = MovementMode::Windows;
+    }
     p.motion.pointerSpeed = p.mouse.pointerSpeed;
     p.motion.enhancePrecision = p.mouse.enhancePrecision;
     p.motion.curve = curve_;
@@ -155,6 +160,7 @@ void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
         int trails = p.mouse.trails > 1 ? p.mouse.trails - 1 : 0;
         p.window->setTrailCount(trails);
         if (!trailsBefore || trails == 0) p.trail.clear();
+        p.window->setExcludeFromCapture(on(Feature::CaptureHide) && s.appearance.hideInCapture);
     }
     // Visual refresh only: flagging the pointer as moved would run the hover
     // arbitration for every pointer and pull the real cursor over to another pointer
@@ -234,6 +240,9 @@ void Engine::Impl::removePointer(uint32_t id) {
     if (p->touchContact >= 0) injector_.touchUp(p->touchContact);
     if (buttonOwner_ == id) buttonOwner_ = 0;
     if (hoverOwner_ == id) hoverOwner_ = 0;
+    if (priorityPointer_ == id) priorityPointer_ = 0;
+    if (lockOwner_ == id) lockOwner_ = 0;
+    if (drawnOwner_ == id) drawnOwner_ = 0;
     pointers_.erase(id);
     publishStatuses();
     publishPointerInfo();
@@ -275,9 +284,7 @@ void Engine::Impl::onMouse(DeviceRuntime& d, const RAWMOUSE& m) {
         PointD np = mapAbsolute(m.lLastX, m.lLastY, target);
         setPosition(*p, confinePoint(p->pos, np, p->allowed));
     } else if (hasMove) {
-        PointD delta = computeMotion(m.lLastX, m.lLastY, p->motion);
-        PointD np{p->pos.x + delta.x, p->pos.y + delta.y};
-        setPosition(*p, confinePoint(p->pos, np, p->allowed));
+        moveRelative(*p, computeMotion(m.lLastX, m.lLastY, p->motion));
     }
 
     USHORT f = m.usButtonFlags;
@@ -331,20 +338,18 @@ void Engine::Impl::routeButtonsWithoutPointer(const RAWMOUSE& m) {
     if (f & RI_MOUSE_HWHEEL) onWheel(*p, static_cast<short>(m.usButtonData), true);
 }
 
-void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
-    std::vector<DigitizerContact> contacts;
-    for (DWORD i = 0; i < hid.dwCount; ++i) {
-        d.digitizer->parse(hid.bRawData + static_cast<size_t>(i) * hid.dwSizeHid, hid.dwSizeHid, contacts);
-    }
+void Engine::Impl::onDigitizer(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts) {
     uint64_t now = nowMs();
     bool changed = false;
     if (d.reportsLogged < 3) {
         ++d.reportsLogged;
-        logf("digitizer report from %s: %u bytes, %zu contacts%s", d.info.product.c_str(),
-             static_cast<unsigned>(hid.dwSizeHid), contacts.size(),
+        logf("digitizer report from %s: %zu contacts%s", d.info.product.c_str(), contacts.size(),
              contacts.empty() ? "" : (contacts[0].inRange ? " (in range)" : " (out of range)"));
     }
-    if (d.info.kind == DeviceKind::Pen && !contacts.empty()) lastPenTick_ = now;
+    if (d.info.kind == DeviceKind::Pen && !contacts.empty()) {
+        lastPenTick_ = now;
+        if (!penActive_) updatePenState(now);
+    }
     for (const auto& c : contacts) {
         bool present = d.info.kind == DeviceKind::Pen ? c.inRange : c.tip;
         auto it = d.contacts.find(c.id);
@@ -382,6 +387,15 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
             changed = true;
         }
         it->second.lastSeen = now;
+        if (touchFiltered(d, it->second.slot, now)) {
+            // Extra fingers / the palm while the pen is in use: no pointer.
+            if (Pointer* hidden = pointerForDevice(d, it->second.slot, false); hidden && hidden->present) {
+                hidden->present = false;
+                hidden->digitizerTip = false;
+                updateVisibility(*hidden);
+            }
+            continue;
+        }
         Pointer* p = pointerForDevice(d, it->second.slot, true);
         if (!p) continue;
         RectI target = d.targetValid ? d.windowsTarget : RectI{};
@@ -407,7 +421,23 @@ void Engine::Impl::onDigitizer(DeviceRuntime& d, const RAWHID& hid) {
             p->dragging = false;
             p->visualDirty = true;
         }
+        bool tipChanged = p->digitizerTip != c.tip;
         p->digitizerTip = c.tip;
+        if (d.info.kind == DeviceKind::Pen) {
+            double pressure = c.tip ? c.pressure : -1.0;
+            bool eraserChanged = p->eraser != c.eraser;
+            p->pressure = pressure;
+            p->eraser = c.eraser;
+            if (on(Feature::PenPressure)) {
+                bool sized = p->settings.pen.pressureSize &&
+                             (tipChanged || std::abs(pressure - p->pressureShown) >= 0.04);
+                bool look = p->settings.pen.eraserLook && eraserChanged;
+                if (sized || look) {
+                    p->visualDirty = true;
+                    if (p->window && p->window->visible()) renderPointer(*p);
+                }
+            }
+        }
         if (!wasPresent) updateVisibility(*p);
     }
     if (changed) publishStatuses();
@@ -431,6 +461,7 @@ void Engine::Impl::onNativePen(int x, int y) {
     p->present = true;
     p->nativeTick = now;
     lastPenTick_ = now;
+    if (!penActive_) updatePenState(now);
     setPosition(*p, PointD{static_cast<double>(x), static_cast<double>(y)});
     if (!wasPresent) {
         updateVisibility(*p);
@@ -510,6 +541,7 @@ void Engine::Impl::onKeyboard(const RAWKEYBOARD& k) {
     bool up = (k.Flags & RI_KEY_BREAK) != 0;
     USHORT vk = k.VKey;
     uint64_t now = nowMs();
+    if (!up && vk == VK_ESCAPE && annotating_) setAnnotating(false);
     if (vk == VK_CONTROL) {
         if (!up) {
             if (!ctrlDown_) {
@@ -558,6 +590,7 @@ void Engine::Impl::setPosition(Pointer& p, PointD np) {
     p.pos = np;
     p.moved = true;
     p.lastMoveTick = now;
+    p.lastActivityTick = now;
     bool held = (p.logicalDown & buttonBit(MouseButton::Left)) || p.touchContact >= 0 || p.digitizerTip;
     if (held && !p.dragging &&
         (std::abs(np.x - p.pressPos.x) > GetSystemMetrics(SM_CXDRAG) ||
@@ -569,10 +602,49 @@ void Engine::Impl::setPosition(Pointer& p, PointD np) {
         p.hiddenByTyping = false;
         updateVisibility(p);
     }
+    if (p.idleHidden) {
+        p.idleHidden = false;
+        updateVisibility(p);
+    }
+    if (p.gestureButton >= 0) gestureMove(p);
+    if (p.drawing) annotateMove(p);
+}
+
+void Engine::Impl::moveRelative(Pointer& p, PointD delta) {
+    PointD np{p.pos.x + delta.x, p.pos.y + delta.y};
+    const EdgeSettings& edges = p.settings.display.edges;
+    if (on(Feature::ScreenEdges) && edges.mode != EdgeMode::Normal && !p.windowConfined) {
+        setPosition(p, moveWithEdges(p.pos, np, p.allowed, edges, p.dpi / 96.0, p.edge, nowMs()));
+    } else {
+        setPosition(p, confinePoint(p.pos, np, p.allowed));
+    }
+}
+
+void Engine::Impl::placePointer(Pointer& p, PointD pos) {
+    p.pos = pos;
+    p.lastMoveTick = p.lastActivityTick = nowMs();
+    p.edge = {};
+    p.idleHidden = false;
+    p.hiddenByTyping = false;
+    if (const MonitorInfo* m = monitorAt(monitors_, pos.x, pos.y); m && m->dpi != p.dpi) {
+        p.dpi = m->dpi;
+        p.visualDirty = true;
+    }
+    updateVisibility(p);
+}
+
+bool Engine::Impl::priorityHolds(const Pointer& p, uint64_t now) const {
+    if (!on(Feature::Priority)) return false;
+    auto it = pointers_.find(priorityPointer_);
+    if (it == pointers_.end() || it->second.get() == &p || !it->second->settings.assist.priority) return false;
+    return it->second->physicalDown != 0 || now - priorityTick_ < static_cast<uint64_t>(config_.global.priorityHoldMs);
 }
 
 void Engine::Impl::arbitrateMove(Pointer& p) {
     if (p.digitizer || !active_) return;
+    // Autoscroll keeps the real cursor at its origin; view-only pointers never take it.
+    if (p.autoscroll) return;
+    if (on(Feature::ViewOnly) && p.settings.assist.viewOnly) return;
     int x = roundi(p.pos.x);
     int y = roundi(p.pos.y);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
@@ -594,7 +666,11 @@ void Engine::Impl::arbitrateMove(Pointer& p) {
     // mouse. A click of the mouse still takes the cursor (pressLogical).
     if (now - lastPenTick_ < 300) return;
     bool ownerGone = findPointer(hoverOwner_) == nullptr;
-    if (hoverOwner_ == p.id || ownerGone ||
+    // The priority pointer takes the real cursor at once; the others leave it alone
+    // while the priority pointer is demonstrating something.
+    bool prio = on(Feature::Priority) && p.settings.assist.priority;
+    if (!prio && hoverOwner_ != p.id && priorityHolds(p, now)) return;
+    if (hoverOwner_ == p.id || ownerGone || prio ||
         now - hoverOwnerTick_ > static_cast<uint64_t>(config_.global.hoverStickyMs)) {
         if (hoverOwner_ != p.id && hoverOwner_ != 0) {
             if (Pointer* old = findPointer(hoverOwner_); old && old->hiddenByTyping) {
@@ -638,13 +714,105 @@ bool Engine::Impl::relayBlocked(const Pointer& p, HWND target) {
 }
 
 void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
-    MouseButton logical = static_cast<MouseButton>(physical);
-    if (p.mouse.swapButtons) {
-        if (logical == MouseButton::Left) logical = MouseButton::Right;
-        else if (logical == MouseButton::Right) logical = MouseButton::Left;
-    }
+    if (physical < 0 || physical >= kMouseButtonCount) return;
+    const uint32_t bit = 1u << physical;
+    if (down == ((p.physicalDown & bit) != 0)) return;  // repeated press, or a release we never saw pressed
+    if (down) p.physicalDown |= bit;
+    else p.physicalDown &= ~bit;
     uint64_t now = nowMs();
+    p.lastActivityTick = now;
+    if (p.idleHidden) {
+        p.idleHidden = false;
+        updateVisibility(p);
+    }
+    if (on(Feature::Priority) && p.settings.assist.priority) {
+        priorityPointer_ = p.id;
+        priorityTick_ = now;
+    }
+
+    // The button as Windows' "switch primary and secondary buttons" delivers it.
+    MouseButton plain = static_cast<MouseButton>(physical);
+    if (p.mouse.swapButtons) {
+        if (plain == MouseButton::Left) plain = MouseButton::Right;
+        else if (plain == MouseButton::Right) plain = MouseButton::Left;
+    }
+
+    // Drawing on the screen: the buttons draw instead of clicking.
+    if (annotating_ && !p.digitizer) {
+        p.heldAction[physical] = down ? ButtonAction::Disabled : ButtonAction::Default;
+        annotateButton(p, plain, down);
+        return;
+    }
+
+    // Autoscroll: any press ends it (and is not delivered). Releasing the button that
+    // started it ends it as well, unless it was only a click (then it stays on).
+    if (p.autoscroll) {
+        if (down) {
+            stopAutoscroll(p);
+            p.heldAction[physical] = ButtonAction::Disabled;
+            return;
+        }
+        if (physical == p.autoscrollButton) {
+            p.autoscrollButton = -1;
+            double moved = std::hypot(p.pos.x - p.autoscrollOrigin.x, p.pos.y - p.autoscrollOrigin.y);
+            if (now - p.autoscrollStart > 400 || moved > 16.0 * p.dpi / 96.0) stopAutoscroll(p);
+            p.heldAction[physical] = ButtonAction::Default;
+            return;
+        }
+    }
+
+    // Button mapping: the action chosen when the button went down also handles its release.
+    ButtonBinding binding;
+    if (down) {
+        binding = bindingFor(p, physical);
+        p.heldAction[physical] = binding.action;
+    } else {
+        binding.action = p.heldAction[physical];
+        p.heldAction[physical] = ButtonAction::Default;
+    }
+    MouseButton logical = plain;
+    switch (binding.action) {
+        case ButtonAction::Default: break;
+        case ButtonAction::Left: logical = MouseButton::Left; break;
+        case ButtonAction::Right: logical = MouseButton::Right; break;
+        case ButtonAction::Middle: logical = MouseButton::Middle; break;
+        case ButtonAction::Back: logical = MouseButton::X1; break;
+        case ButtonAction::Forward: logical = MouseButton::X2; break;
+        case ButtonAction::Disabled: return;
+        case ButtonAction::DoubleClick:
+            if (down && clickAllowed(p)) {
+                playClick(p);
+                for (int i = 0; i < 2; ++i) {
+                    pressLogical(p, MouseButton::Left);
+                    releaseLogical(p, MouseButton::Left);
+                }
+            }
+            return;
+        case ButtonAction::Copy:
+        case ButtonAction::Paste:
+        case ButtonAction::Cut:
+        case ButtonAction::Undo:
+        case ButtonAction::Redo:
+        case ButtonAction::Keys:
+            if (down && clickAllowed(p)) runButtonAction(p, binding.action, binding.keys);
+            return;
+        case ButtonAction::Autoscroll:
+            if (down && clickAllowed(p)) startAutoscroll(p, physical);
+            return;
+        case ButtonAction::Gesture:
+            if (down) beginGesture(p, physical);
+            else if (p.gestureButton == physical) endGesture(p, plain);
+            return;
+    }
+    if (down) p.heldLogical[physical] = logical;
+    else logical = p.heldLogical[physical];
     bool primary = logical == MouseButton::Left;
+
+    // View-only pointers, the priority pointer's turn, pen first.
+    if (down && !clickAllowed(p)) {
+        p.droppedDown |= buttonBit(logical);
+        return;
+    }
 
     // Fixed window / tab: a click into the window while another tab is active only
     // switches the tab.
@@ -666,6 +834,7 @@ void Engine::Impl::onButton(Pointer& p, int physical, bool down) {
             }
             p.primaryDownTick = now;
         }
+        playClick(p);
         pressLogical(p, logical);
         return;
     }
@@ -694,6 +863,18 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
     uint64_t now = nowMs();
     onPointerClick(p);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
+    // The priority pointer takes the real mouse over from a pointer holding a button.
+    if (buttonOwner_ != 0 && buttonOwner_ != p.id && on(Feature::Priority) && p.settings.assist.priority) {
+        if (Pointer* o = findPointer(buttonOwner_); o && !o->settings.assist.priority) {
+            for (int i = 0; i < static_cast<int>(MouseButton::Count); ++i) {
+                auto ob = static_cast<MouseButton>(i);
+                if (o->logicalDown & buttonBit(ob)) releaseLogical(*o, ob);
+            }
+            o->clickLocked = false;
+            o->releaseOnNextUp = false;
+            markPointer(*o, 2);
+        }
+    }
     // While the pen is pressed, the real cursor (and its button) belongs to the pen:
     // the mouse clicks through a synthetic touch instead, so both work at once.
     bool penHolds = buttonOwner_ != p.id && penHoldsButton();
@@ -723,6 +904,7 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         }
         if (relayBlocked(p, WindowFromPoint(POINT{x, y}))) {
             p.droppedDown |= buttonBit(b);
+            markPointer(p, 2);
             return;
         }
 
@@ -751,6 +933,7 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         if (p.touchContact >= 0) {
             p.pressPos = p.pos;
             p.dragging = false;
+            markPointer(p, 1);
             ensureAnimTimer();  // keeps the contact alive
             if (p.settings.highlight.onClick) {
                 startAnim(p, HighlightAnim::Ripple, static_cast<uint64_t>(p.settings.highlight.durationMs));
@@ -759,6 +942,7 @@ void Engine::Impl::pressLogical(Pointer& p, MouseButton b) {
         }
     }
     p.droppedDown |= buttonBit(b);
+    markPointer(p, 2);
 }
 
 void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
@@ -785,6 +969,17 @@ void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
 }
 
 void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
+    if (annotating_ && !p.digitizer) return;
+    if (on(Feature::ViewOnly) && p.settings.assist.viewOnly) return;
+    p.lastActivityTick = nowMs();
+    if (p.idleHidden) {
+        p.idleHidden = false;
+        updateVisibility(p);
+    }
+    if (p.autoscroll) stopAutoscroll(p);
+    if (on(Feature::ScrollInvert) && (horizontal ? p.settings.buttons.invertHWheel : p.settings.buttons.invertWheel)) {
+        delta = -delta;
+    }
     const MouseValues& sys = guard_.original();
     int out = delta;
     if (!horizontal) {
@@ -811,14 +1006,20 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
         }
     }
     if (out == 0) return;
+    deliverWheel(p, out, horizontal, p.pos);
+}
+
+void Engine::Impl::deliverWheel(Pointer& p, int delta, bool horizontal, PointD at) {
+    int x = roundi(at.x);
+    int y = roundi(at.y);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
-    if (relayBlocked(p, WindowFromPoint(POINT{roundi(p.pos.x), roundi(p.pos.y)}))) return;
+    if (relayBlocked(p, WindowFromPoint(POINT{x, y}))) return;
     if ((buttonOwner_ == 0 || buttonOwner_ == p.id) && !penHoldsButton()) {
         hoverOwner_ = p.id;
         hoverOwnerTick_ = nowMs();
-        injector_.wheelAt(out, horizontal, roundi(p.pos.x), roundi(p.pos.y));
+        injector_.wheelAt(delta, horizontal, x, y);
     } else {
-        Injector::postWheel(roundi(p.pos.x), roundi(p.pos.y), out, horizontal);
+        Injector::postWheel(x, y, delta, horizontal);
     }
 }
 
@@ -830,7 +1031,9 @@ void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
 void Engine::Impl::updatePromotionBlock() {
     bool mouseHolding = false;
     if (Pointer* o = findPointer(buttonOwner_)) mouseHolding = !o->digitizer && o->logicalDown != 0;
-    bool touching = injector_.hasTouchContacts();
+    // Palm rejection: touch does not move the real cursor while the pen is in use.
+    bool touching = injector_.hasTouchContacts() ||
+                    (penActive_ && on(Feature::TouchOptions) && config_.global.palmRejection);
     if (touching != touchPromotionBlocked_) {
         touchPromotionBlocked_ = touching;
         input_hook::setBlockTouchPromotion(touching);
@@ -858,6 +1061,7 @@ bool Engine::Impl::penHoldsButton() const {
 void Engine::Impl::onNativePenTip(bool down) {
     penTipDown_ = down;
     lastPenTick_ = nowMs();
+    if (!penActive_) updatePenState(lastPenTick_);
 }
 
 void Engine::Impl::releaseAll() {
@@ -873,6 +1077,17 @@ void Engine::Impl::releaseAll() {
         p->clickLocked = false;
         p->releaseOnNextUp = false;
         p->swallowed = 0;
+        p->physicalDown = 0;
+        for (auto& a : p->heldAction) a = ButtonAction::Default;
+        p->autoscroll = false;
+        p->autoscrollButton = -1;
+        p->drawing = 0;
+        if (p->gestureButton >= 0) {
+            p->gesture.end();
+            p->gestureButton = -1;
+            p->gestureShown.clear();
+            p->visualDirty = true;
+        }
         if (p->dragging) {
             p->dragging = false;
             p->visualDirty = true;
@@ -887,7 +1102,7 @@ void Engine::Impl::releaseAll() {
 // ====================================================================== visuals
 
 bool Engine::Impl::shouldShow(const Pointer& p) const {
-    if (!active_ || yielding_ || !p.settings.enabled || p.hiddenByTyping) return false;
+    if (!active_ || yielding_ || !p.settings.enabled || p.hiddenByTyping || p.idleHidden) return false;
     if (p.digitizer && (!p.present || !config_.global.showDigitizerPointers)) return false;
     if (p.hiddenByApp) return false;  // a game / video hid the cursor (HiddenCursorRule)
     return true;
@@ -916,8 +1131,32 @@ void Engine::Impl::renderPointer(Pointer& p) {
     v.dpi = p.dpi;
     v.clickLocked = p.clickLocked;
     v.anim = p.anim;
+    uint64_t now = nowMs();
     if (p.anim != HighlightAnim::None && p.animDuration > 0) {
-        v.animProgress = static_cast<double>(nowMs() - p.animStart) / static_cast<double>(p.animDuration);
+        v.animProgress = static_cast<double>(now - p.animStart) / static_cast<double>(p.animDuration);
+    }
+    // Pens: size by pressure, eraser look.
+    if (p.kind == DeviceKind::Pen && on(Feature::PenPressure)) {
+        const PenSettings& pen = p.settings.pen;
+        if (pen.pressureSize && p.digitizerTip && p.pressure >= 0) {
+            v.appearance.size *= pen.pressureMin + (pen.pressureMax - pen.pressureMin) * p.pressure;
+        }
+        if (pen.eraserLook && p.eraser) v.appearance.fill = pen.eraserColor;
+    }
+    p.pressureShown = p.digitizerTip ? p.pressure : -1.0;
+    // Pen first: mice fade while the pen is in use.
+    if (!p.digitizer && penActive_ && on(Feature::PenPriority) && config_.global.penDimsMice) {
+        v.appearance.opacity = std::min(v.appearance.opacity, std::clamp(config_.global.penDimOpacity, 5, 100) / 100.0);
+    }
+    v.ownerBadge = drawnOwner_ != 0 && p.id == drawnOwner_;
+    v.mark = p.mark != 0 && now < p.markUntil ? p.mark : 0;
+    v.dwellProgress = p.dwellShown;
+    if (p.gestureButton >= 0 && !p.gestureShown.empty()) {
+        std::string text = gestureArrows(p.gestureShown);
+        std::string action = p.settings.gestures.actionFor(p.gestureShown);
+        if (!action.empty()) text += "  " + gestureActionName(action, lang::english());
+        v.label = widen(text);
+        v.showLabel = true;
     }
     p.window->render(v);
     p.visualDirty = false;
@@ -938,13 +1177,17 @@ void Engine::Impl::ensureAnimTimer() {
 }
 
 void Engine::Impl::flushVisuals() {
+    if (annotation_) annotation_->flush();
     if (pointers_.empty()) return;
     // Movement in the order it happened so the hover arbitration is fair.
     std::vector<Pointer*> moved;
     for (auto& [id, p] : pointers_) {
         if (p->moved) moved.push_back(p.get());
     }
-    if (moved.empty()) return;
+    if (moved.empty()) {
+        refreshOwnerBadge();
+        return;
+    }
     std::sort(moved.begin(), moved.end(), [](Pointer* a, Pointer* b) { return a->lastMoveTick < b->lastMoveTick; });
     for (Pointer* p : moved) {
         arbitrateMove(*p);
@@ -962,6 +1205,7 @@ void Engine::Impl::flushVisuals() {
         }
     }
     raiseAll(false);
+    refreshOwnerBadge();
 }
 
 void Engine::Impl::animationTick() {
@@ -993,6 +1237,8 @@ void Engine::Impl::animationTick() {
             p->window->updateTrail(ghosts);
         }
     }
+    if (autoscrollTickAll(now)) keep = true;
+    if (overlayTick(now)) keep = true;
     bool touching = injector_.hasTouchContacts();
     updatePromotionBlock();
     if (touching) {
@@ -1012,6 +1258,8 @@ void Engine::Impl::animationTick() {
 // ====================================================================== cursor state
 
 CursorRole Engine::Impl::effectiveRole(const Pointer& p) const {
+    if (p.autoscroll) return CursorRole::Move;
+    if (annotating_ && !p.digitizer) return CursorRole::Precision;
     // Dragging something with the normal arrow: the drag image (if one was chosen).
     if (p.dragging && p.role == CursorRole::Normal) return CursorRole::Drag;
     return p.role;

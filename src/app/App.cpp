@@ -8,15 +8,18 @@
 
 #include <psapi.h>
 
+#include "core/Features.h"
 #include "core/Settings.h"
 #include "engine/Engine.h"
 #include "platform/Autostart.h"
 #include "platform/ConfigStore.h"
 #include "platform/GdiPlus.h"
 #include "platform/Log.h"
+#include "platform/Maintenance.h"
 #include "platform/SecureDesktop.h"
 #include "platform/SystemCursor.h"
 #include "platform/SystemMouse.h"
+#include "platform/Tr.h"
 #include "ui/MainWindow.h"
 
 namespace mm {
@@ -27,6 +30,8 @@ constexpr int kHotkeyToggle = ui::MainWindow::kHotkeyToggle;
 constexpr int kHotkeyHighlight = ui::MainWindow::kHotkeyHighlight;
 constexpr int kHotkeyIdentify = ui::MainWindow::kHotkeyIdentify;
 constexpr int kHotkeyMenu = ui::MainWindow::kHotkeyMenu;
+constexpr int kFirstHotkey = ui::MainWindow::kHotkeyToggle;
+constexpr int kLastHotkey = ui::MainWindow::kHotkeyLockOthers;
 
 LONG WINAPI crashFilter(EXCEPTION_POINTERS*) {
     // Never leave the user with an invisible cursor or changed mouse settings.
@@ -100,7 +105,11 @@ int App::run(const std::wstring& cmdLine) {
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    if (argPresent(args, L"--uninstall")) return runUninstall(argPresent(args, L"--remove-settings"));
+    if (argPresent(args, L"--uninstall")) {
+        // "--keep-service": the setup removes the helper service itself (one UAC prompt).
+        return runUninstall(argPresent(args, L"--remove-settings"), argPresent(args, L"--quiet"),
+                            argPresent(args, L"--keep-service"));
+    }
 
     if (hasArg(cmdLine, L"--restore") || argPresent(args, L"--secure-restore")) {
         // Manual recovery: put the cursor and mouse settings back and quit.
@@ -109,16 +118,21 @@ int App::run(const std::wstring& cmdLine) {
         return 0;
     }
 
+    // Safe mode (Shift held while starting, or --safe): nothing touches the input.
+    safeMode_ = argPresent(args, L"--safe") || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+
     // With the helper service installed, run as the copy it starts with UI Access
     // (pointers above the taskbar / lock screen, administrator windows usable).
-    if (!argPresent(args, L"--ui-access-child") && !argPresent(args, L"--no-ui-access") && relaunchWithUiAccess(cmdLine)) {
+    if (!safeMode_ && !argPresent(args, L"--ui-access-child") && !argPresent(args, L"--no-ui-access") &&
+        relaunchWithUiAccess(cmdLine)) {
         return 0;
     }
 
     mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
     bool already = GetLastError() == ERROR_ALREADY_EXISTS;
-    // Started by the service: the copy that asked for us may still be exiting.
-    for (int i = 0; already && argPresent(args, L"--ui-access-child") && i < 50; ++i) {
+    // Started by the service or restarted: the copy that asked for us may still be exiting.
+    bool waitForOld = argPresent(args, L"--ui-access-child") || argPresent(args, L"--restarted");
+    for (int i = 0; already && waitForOld && i < 50; ++i) {
         CloseHandle(mutex_);
         Sleep(100);
         mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
@@ -133,11 +147,14 @@ int App::run(const std::wstring& cmdLine) {
     }
 
     logInit(localDataDir() + L"\\multimouse.log");
-    logf("MultiMouse %s starting (elevated=%d, uiAccess=%d%s)", MM_VERSION, isProcessElevated(), hasUiAccess(),
-         argPresent(args, L"--ui-access-child") ? ", started by the service" : "");
+    logf("MultiMouse %s starting (elevated=%d, uiAccess=%d%s%s)", MM_VERSION, isProcessElevated(), hasUiAccess(),
+         argPresent(args, L"--ui-access-child") ? ", started by the service" : "", safeMode_ ? ", SAFE MODE" : "");
     SetUnhandledExceptionFilter(crashFilter);
     restore_record::recoverFromPreviousRun();
     autostart::repairTarget();
+    // Left behind by an update of the portable version.
+    DeleteFileW((exePath() + L".old").c_str());
+    maintenance::loadInstalledFeatures();
 
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
@@ -148,27 +165,39 @@ int App::run(const std::wstring& cmdLine) {
     store_ = std::make_unique<ConfigStore>(appDataDir() + L"\\config.json");
     bool firstRun = !store_->load();
     if (firstRun) store_->save();
+    if (!initLanguage(store_->snapshot().global.language)) logf("English UI selected but lang\\en.txt is missing");
 
     engine_ = std::make_unique<Engine>(*store_);
     window_ = std::make_unique<ui::MainWindow>(*store_, *engine_);
+    window_->setSafeMode(safeMode_);
     window_->onExit = [this] { exit(); };
     window_->onUninstall = [this] { startUninstall(); };
     window_->onHotkeysChanged = [this] { registerHotkeys(); };
     window_->onRestartElevated = [this] { restartElevated(); };
     window_->onRestartUiAccess = [this] { restartWithUiAccess(); };
+    window_->onRestart = [this](const std::wstring& a) { restart(a); };
     if (!window_->create()) {
         logf("main window creation failed");
         return 1;
     }
-    if (!engine_->start(window_->hwnd())) {
-        MessageBoxW(window_->hwnd(), L"入力エンジンを開始できませんでした。", L"MultiMouse", MB_ICONERROR);
+    if (!safeMode_ && !engine_->start(window_->hwnd())) {
+        MessageBoxW(window_->hwnd(), tr(L"入力エンジンを開始できませんでした。"), L"MultiMouse", MB_ICONERROR);
     }
     registerHotkeys();
 
     AppConfig cfg = store_->snapshot();
-    bool show = firstRun || hasArg(cmdLine, L"--show") || (!cfg.global.startMinimized && !hasArg(cmdLine, L"--autostart"));
+    bool show = safeMode_ || firstRun || hasArg(cmdLine, L"--show") ||
+                (!cfg.global.startMinimized && !hasArg(cmdLine, L"--autostart"));
     if (show) window_->showWindow();
+    if (safeMode_) {
+        MessageBoxW(window_->hwnd(),
+                    tr(L"セーフモードで起動しました。ポインタの機能は動いていません（マウスは通常どおり使えます）。\n\n"
+                       L"設定の確認・バックアップからの復元・診断情報の保存ができます。元に戻すには「全体設定」の"
+                       L"「メンテナンス」で「通常モードで再起動」を押してください。"),
+                    L"MultiMouse", MB_ICONINFORMATION);
+    }
     window_->maybeOfferService();
+    window_->startupTasks();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -209,6 +238,8 @@ int App::runSecureDesktop() {
     // Settings exported by an administrator; never written back from here.
     store_ = std::make_unique<ConfigStore>(secure_desktop::configPath());
     store_->load();
+    maintenance::loadInstalledFeatures();
+    initLanguage(store_->snapshot().global.language);
     EngineOptions opts;
     opts.secureDesktop = true;
     opts.trustedImageDir = secure_desktop::imageDir();
@@ -308,6 +339,7 @@ int App::runSecureDesktop() {
 void App::registerHotkeys() {
     unregisterHotkeys();
     AppConfig cfg = store_->snapshot();
+    auto on = [&](Feature f) { return featureOn(cfg.global, f); };
     auto reg = [&](int id, const std::string& text) {
         Hotkey h = parseHotkey(text);
         if (!h.valid()) return;
@@ -320,18 +352,48 @@ void App::registerHotkeys() {
             logf("RegisterHotKey(%s) failed: %lu", text.c_str(), GetLastError());
         }
     };
+    reg(kHotkeyMenu, cfg.global.menuHotkey);
+    if (safeMode_) return;
     reg(kHotkeyToggle, cfg.global.toggleHotkey);
     reg(kHotkeyHighlight, cfg.global.highlightHotkey);
     reg(kHotkeyIdentify, cfg.global.identifyHotkey);
-    reg(kHotkeyMenu, cfg.global.menuHotkey);
+    if (on(Feature::Gather)) reg(ui::MainWindow::kHotkeyGather, cfg.global.gatherHotkey);
+    if (on(Feature::Annotation)) reg(ui::MainWindow::kHotkeyAnnotate, cfg.global.annotateHotkey);
+    if (on(Feature::Spotlight)) {
+        reg(ui::MainWindow::kHotkeySpotlight, cfg.global.spotlightHotkey);
+        reg(ui::MainWindow::kHotkeyMagnifier, cfg.global.magnifierHotkey);
+    }
+    if (on(Feature::Priority)) reg(ui::MainWindow::kHotkeyLockOthers, cfg.global.lockOthersHotkey);
 }
 
 void App::unregisterHotkeys() {
     if (!window_ || !window_->hwnd()) return;
-    UnregisterHotKey(window_->hwnd(), kHotkeyToggle);
-    UnregisterHotKey(window_->hwnd(), kHotkeyHighlight);
-    UnregisterHotKey(window_->hwnd(), kHotkeyIdentify);
-    UnregisterHotKey(window_->hwnd(), kHotkeyMenu);
+    for (int id = kFirstHotkey; id <= kLastHotkey; ++id) UnregisterHotKey(window_->hwnd(), id);
+}
+
+void App::restart(const std::wstring& args) {
+    store_->saveIfDirty();
+    engine_->stop();
+    if (mutex_) {
+        CloseHandle(mutex_);
+        mutex_ = nullptr;
+    }
+    std::wstring exe = exePath();
+    // The new copy waits for this one to release the single instance lock.
+    std::wstring params = args + L" --restarted";
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) {
+        exit();
+        return;
+    }
+    mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
+    if (!safeMode_) engine_->start(window_->hwnd());
+    MessageBoxW(window_->hwnd(), tr(L"再起動できませんでした。MultiMouse を終了してもう一度起動してください。"), L"MultiMouse",
+                MB_ICONWARNING);
 }
 
 bool App::relaunchWithUiAccess(const std::wstring& cmdLine) {
@@ -377,7 +439,7 @@ void App::restartWithUiAccess() {
     mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
     engine_->start(window_->hwnd());
     MessageBoxW(window_->hwnd(),
-                L"補助サービスから再起動できませんでした。MultiMouse を終了してもう一度起動してください。",
+                tr(L"補助サービスから再起動できませんでした。MultiMouse を終了してもう一度起動してください。"),
                 L"MultiMouse", MB_ICONWARNING);
 }
 
@@ -449,9 +511,10 @@ void removeTree(const std::wstring& dir) {
 }  // namespace
 
 // Removes everything MultiMouse put on this PC except the exe that runs this:
-// running copies, autostart, the helper service and its Program Files copy (UAC),
-// the crash-restore record, and with removeSettings the settings and logs.
-int App::runUninstall(bool removeSettings) {
+// running copies, autostart, the helper service and its Program Files copy (UAC,
+// unless keepService), the crash-restore record, and with removeSettings the
+// settings and logs.
+int App::runUninstall(bool removeSettings, bool quiet, bool keepService) {
     stopOtherInstances();
     // Put the Windows pointers and mouse settings back (a copy that was terminated
     // could not do it itself).
@@ -460,15 +523,21 @@ int App::runUninstall(bool removeSettings) {
     bool autostartRemoved = autostart::remove();
 
     std::wstring problems;
-    if (!autostartRemoved) problems += L"・自動起動の登録を削除できませんでした。\n";
-    bool serviceThere = secure_desktop::queryState() != secure_desktop::State::NotInstalled ||
-                        GetFileAttributesW(secure_desktop::installDir().c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!autostartRemoved) problems += std::wstring(tr(L"・自動起動の登録を削除できませんでした。")) + L"\n";
+    bool serviceThere = !keepService &&
+                        (secure_desktop::queryState() != secure_desktop::State::NotInstalled ||
+                         GetFileAttributesW(secure_desktop::installDir().c_str()) != INVALID_FILE_ATTRIBUTES);
     if (serviceThere) {
         DWORD code = 1;
-        if (!secure_desktop::runElevated(nullptr, L"--secure-uninstall", code)) {
-            problems += L"・補助サービスを削除できませんでした（管理者の確認が取り消されました）。\n";
+        if (isProcessElevated()) {
+            code = secure_desktop::uninstall();
+            if (code != secure_desktop::kOk) {
+                problems += trf(L"・補助サービス: %1", {secure_desktop::describeExitCode(code)}) + L"\n";
+            }
+        } else if (!secure_desktop::runElevated(nullptr, L"--secure-uninstall", code)) {
+            problems += std::wstring(tr(L"・補助サービスを削除できませんでした（管理者の確認が取り消されました）。")) + L"\n";
         } else if (code != secure_desktop::kOk) {
-            problems += L"・補助サービス: " + std::wstring(secure_desktop::describeExitCode(code)) + L"\n";
+            problems += trf(L"・補助サービス: %1", {secure_desktop::describeExitCode(code)}) + L"\n";
         }
     }
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\MultiMouse");
@@ -477,12 +546,15 @@ int App::runUninstall(bool removeSettings) {
         removeTree(localDataDir());
     }
 
-    std::wstring text = problems.empty() ? L"MultiMouse をアンインストールしました。\n\n"
-                                         : L"MultiMouse をアンインストールしましたが、次の問題がありました。\n\n" + problems + L"\n";
-    text += L"残っている作業:\n"
-            L"・この MultiMouse.exe ファイルを削除してください。\n"
-            L"・サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。";
-    if (!removeSettings) text += L"\n\n設定とログは残しています: " + appDataDir();
+    if (quiet) return problems.empty() ? 0 : 1;
+    std::wstring text = problems.empty()
+                            ? std::wstring(tr(L"MultiMouse をアンインストールしました。")) + L"\n\n"
+                            : std::wstring(tr(L"MultiMouse をアンインストールしましたが、次の問題がありました。")) +
+                                  L"\n\n" + problems + L"\n";
+    text += tr(L"残っている作業:\n"
+               L"・この MultiMouse.exe ファイルを削除してください。\n"
+               L"・サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。");
+    if (!removeSettings) text += L"\n\n" + trf(L"設定とログは残しています: %1", {appDataDir()});
     MessageBoxW(nullptr, text.c_str(), L"MultiMouse", problems.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
     return problems.empty() ? 0 : 1;
 }
@@ -490,12 +562,12 @@ int App::runUninstall(bool removeSettings) {
 void App::startUninstall() {
     HWND owner = window_ ? window_->hwnd() : nullptr;
     int r = MessageBoxW(owner,
-                        L"MultiMouse をアンインストールします。\n"
-                        L"自動起動・補助サービス（Program Files 内のコピー）・復元用の記録を削除し、"
-                        L"Windows のマウスの設定を元に戻します。\n\n"
-                        L"設定ファイルとログも削除しますか？\n"
-                        L"［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止",
-                        L"MultiMouse のアンインストール", MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2);
+                        tr(L"MultiMouse をアンインストールします。\n"
+                           L"自動起動・補助サービス（Program Files 内のコピー）・復元用の記録を削除し、"
+                           L"Windows のマウスの設定を元に戻します。\n\n"
+                           L"設定ファイルとログも削除しますか？\n"
+                           L"［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止"),
+                        tr(L"MultiMouse のアンインストール"), MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2);
     if (r == IDCANCEL) return;
     std::wstring exe = exePath();
     std::wstring params = r == IDYES ? L"--uninstall --remove-settings" : L"--uninstall";
@@ -513,7 +585,7 @@ void App::startUninstall() {
     if (!ShellExecuteExW(&sei)) {
         mutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
         engine_->start(window_->hwnd());
-        MessageBoxW(owner, L"アンインストールを開始できませんでした。", L"MultiMouse", MB_ICONWARNING);
+        MessageBoxW(owner, tr(L"アンインストールを開始できませんでした。"), L"MultiMouse", MB_ICONWARNING);
         return;
     }
     exit();

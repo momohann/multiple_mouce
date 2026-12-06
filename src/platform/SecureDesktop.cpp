@@ -15,6 +15,7 @@
 #include "core/Settings.h"
 #include "platform/ConfigStore.h"
 #include "platform/Log.h"
+#include "platform/Tr.h"
 
 namespace mm::secure_desktop {
 
@@ -77,8 +78,14 @@ std::wstring lowerExt(const std::wstring& path) {
 bool exportConfig(const std::wstring& source) {
     std::string text;
     if (!readWholeFile(source, text)) {
-        logf("secure: cannot read %s", narrow(source).c_str());
-        return false;
+        DWORD err = GetLastError();
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+            logf("secure: cannot read %s (%lu)", narrow(source).c_str(), err);
+            return false;
+        }
+        // The setup installs the service before MultiMouse first ran: use the defaults.
+        logf("secure: %s does not exist yet, using the default settings", narrow(source).c_str());
+        text = "{}";
     }
     auto parsed = json::parse(text);
     if (!parsed.ok) {
@@ -189,11 +196,11 @@ State queryState() {
 
 const wchar_t* describe(State s) {
     switch (s) {
-        case State::NotInstalled: return L"オフ";
-        case State::Stopped: return L"停止中（サービスが動いていません）";
-        case State::Starting: return L"開始中";
-        case State::Running: return L"オン（サービス実行中）";
-        default: return L"不明";
+        case State::NotInstalled: return tr(L"オフ");
+        case State::Stopped: return tr(L"停止中（サービスが動いていません）");
+        case State::Starting: return tr(L"開始中");
+        case State::Running: return tr(L"オン（サービス実行中）");
+        default: return tr(L"不明");
     }
 }
 
@@ -250,13 +257,13 @@ bool requestUiAccessLaunch(const std::wstring& mode) {
 
 const wchar_t* describeExitCode(DWORD code) {
     switch (code) {
-        case kOk: return L"完了しました。";
-        case kNotElevated: return L"管理者権限がありません。";
-        case kCopyFailed: return L"プログラムを Program Files にコピーできませんでした。";
-        case kExportFailed: return L"設定または画像をコピーできませんでした。";
-        case kServiceFailed: return L"サービスを登録または開始できませんでした。";
-        case kBadArguments: return L"引数が正しくありません。";
-        default: return L"失敗しました。";
+        case kOk: return tr(L"完了しました。");
+        case kNotElevated: return tr(L"管理者権限がありません。");
+        case kCopyFailed: return tr(L"プログラムを Program Files にコピーできませんでした。");
+        case kExportFailed: return tr(L"設定または画像をコピーできませんでした。");
+        case kServiceFailed: return tr(L"サービスを登録または開始できませんでした。");
+        case kBadArguments: return tr(L"引数が正しくありません。");
+        default: return tr(L"失敗しました。");
     }
 }
 
@@ -273,13 +280,27 @@ DWORD install(const std::wstring& sourceConfig) {
 
     std::wstring self = exePath();
     std::wstring target = installedExe();
-    if (_wcsicmp(self.c_str(), target.c_str()) != 0) {
+    // MultiMouse installed for all users by the setup lives in this very folder: the
+    // service uses that program as it is (a copy of another version would replace it).
+    bool setupManaged = GetFileAttributesW((installDir() + L"\\install.json").c_str()) != INVALID_FILE_ATTRIBUTES &&
+                        GetFileAttributesW((installDir() + L"\\" + kMarkerFile).c_str()) == INVALID_FILE_ATTRIBUTES &&
+                        GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (_wcsicmp(self.c_str(), target.c_str()) != 0 && !setupManaged) {
         if (!copyWithRetry(self, target)) {
             if (svc) CloseServiceHandle(svc);
             CloseServiceHandle(scm);
             return kCopyFailed;
         }
         writeFileAtomic(installDir() + L"\\" + kMarkerFile, "MultiMouse secure desktop service binary\r\n");
+        // The English text for the helper (lock screen messages).
+        size_t slash = self.find_last_of(L"\\/");
+        std::wstring table = (slash == std::wstring::npos ? std::wstring(L".") : self.substr(0, slash)) + L"\\lang\\en.txt";
+        std::wstring langDir = installDir() + L"\\lang";
+        if (GetFileAttributesW(table.c_str()) != INVALID_FILE_ATTRIBUTES && ensureDirectory(langDir)) {
+            CopyFileW(table.c_str(), (langDir + L"\\en.txt").c_str(), FALSE);
+        }
+    } else if (setupManaged) {
+        logf("secure: using the program installed by the setup");
     }
     if (!exportConfig(sourceConfig)) {
         if (svc) CloseServiceHandle(svc);
@@ -349,6 +370,8 @@ DWORD uninstall() {
     std::wstring marker = dir + L"\\" + kMarkerFile;
     if (GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
         if (!DeleteFileW(installedExe().c_str())) MoveFileExW(installedExe().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        DeleteFileW((dir + L"\\lang\\en.txt").c_str());
+        RemoveDirectoryW((dir + L"\\lang").c_str());
         DeleteFileW(marker.c_str());
         if (!RemoveDirectoryW(dir.c_str())) MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     }

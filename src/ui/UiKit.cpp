@@ -2,6 +2,8 @@
 
 #include <commctrl.h>
 
+#include "platform/Tr.h"
+
 namespace mm::ui {
 
 namespace {
@@ -151,5 +153,19 @@ void sliderSetup(HWND slider, int minV, int maxV, int page) {
 }
 void sliderSet(HWND slider, int v) { SendMessageW(slider, TBM_SETPOS, TRUE, v); }
 int sliderGet(HWND slider) { return static_cast<int>(SendMessageW(slider, TBM_GETPOS, 0, 0)); }
+
+const wchar_t* deviceKindText(DeviceKind k) {
+    switch (k) {
+        case DeviceKind::Mouse: return tr(L"マウス");
+        case DeviceKind::AbsoluteMouse: return tr(L"絶対座標");
+        case DeviceKind::Touchpad: return tr(L"タッチパッド");
+        case DeviceKind::Touchscreen: return tr(L"タッチ");
+        case DeviceKind::Pen: return tr(L"ペン");
+        case DeviceKind::Synthetic: return tr(L"合成入力");
+        case DeviceKind::Gamepad: return tr(L"ゲームパッド");
+        case DeviceKind::Unknown: break;
+    }
+    return L"-";
+}
 
 }  // namespace mm::ui

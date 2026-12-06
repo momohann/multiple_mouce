@@ -1,0 +1,730 @@
+// Settings window tools: profiles and per application rules, settings backups,
+// the diagnostic report, the update check and the device test window.
+#include "platform/Win.h"
+
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <ctime>
+#include <memory>
+
+#include "core/Json.h"
+#include "core/Lang.h"
+#include "core/Profiles.h"
+#include "core/Sha256.h"
+#include "core/Version.h"
+#include "core/Zip.h"
+#include "platform/Autostart.h"
+#include "platform/Log.h"
+#include "platform/Maintenance.h"
+#include "platform/Monitors.h"
+#include "platform/SecureDesktop.h"
+#include "platform/Tr.h"
+#include "ui/Bindings.h"
+#include "ui/MainWindow.h"
+
+namespace mm::ui {
+
+namespace {
+std::string trimmed(const std::wstring& w) {
+    std::string s = narrow(w);
+    size_t a = s.find_first_not_of(" \t\r\n");
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+std::wstring knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring s;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p)) && p) s = p;
+    CoTaskMemFree(p);
+    return s;
+}
+
+// Open / save dialogs. `filter` uses '|' between parts ("名前|*.json").
+bool fileDialog(HWND owner, bool save, const std::wstring& filter, const std::wstring& dir, const std::wstring& defExt,
+                std::wstring& path) {
+    std::wstring f = filter + L"||";
+    for (auto& c : f) {
+        if (c == L'|') c = L'\0';
+    }
+    wchar_t buf[MAX_PATH] = {};
+    wcsncpy_s(buf, path.c_str(), _TRUNCATE);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = f.c_str();
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrInitialDir = dir.empty() ? nullptr : dir.c_str();
+    ofn.lpstrDefExt = defExt.empty() ? nullptr : defExt.c_str();
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    BOOL ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+    if (!ok) return false;
+    path = buf;
+    return true;
+}
+
+std::string safeVersion(const std::string& v) {
+    std::string out;
+    for (char c : v) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-') {
+            out.push_back(c);
+        }
+    }
+    return out.substr(0, 32);
+}
+
+std::string boolText(bool b) { return b ? "yes" : "no"; }
+}  // namespace
+
+// ====================================================================== profiles
+
+void MainWindow::refreshProfiles() {
+    if (!profileList_) return;
+    bool old = loading_;
+    loading_ = true;
+    std::string keep = selectedProfile();
+    profileNames_.clear();
+    for (const auto& p : snapshot_.profiles) profileNames_.push_back(p.name);
+    const std::string& active = snapshot_.global.activeProfile;
+    if (keep.empty()) keep = active;
+
+    SendMessageW(profileList_, LB_RESETCONTENT, 0, 0);
+    int sel = -1;
+    for (size_t i = 0; i < profileNames_.size(); ++i) {
+        std::wstring t = widen(profileNames_[i]);
+        if (profileNames_[i] == active) t += tr(L"（使用中）");
+        SendMessageW(profileList_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(t.c_str()));
+        if (profileNames_[i] == keep) sel = static_cast<int>(i);
+    }
+    SendMessageW(profileList_, LB_SETCURSEL, static_cast<WPARAM>(sel), 0);
+    setText(profileStatus_, active.empty() ? std::wstring(tr(L"使用中のプロファイル: なし"))
+                                           : trf(L"使用中のプロファイル: %1", {widen(active)}));
+
+    std::wstring ruleSel = getText(ruleProfile_);
+    SendMessageW(ruleProfile_, CB_RESETCONTENT, 0, 0);
+    int rs = profileNames_.empty() ? -1 : 0;
+    for (size_t i = 0; i < profileNames_.size(); ++i) {
+        comboAdd(ruleProfile_, widen(profileNames_[i]).c_str());
+        if (widen(profileNames_[i]) == ruleSel) rs = static_cast<int>(i);
+    }
+    comboSelect(ruleProfile_, rs);
+
+    SendMessageW(ruleFallback_, CB_RESETCONTENT, 0, 0);
+    comboAdd(ruleFallback_, tr(L"切り替えない"));
+    int fs = 0;
+    for (size_t i = 0; i < profileNames_.size(); ++i) {
+        comboAdd(ruleFallback_, widen(profileNames_[i]).c_str());
+        if (profileNames_[i] == global_.ruleFallbackProfile) fs = static_cast<int>(i) + 1;
+    }
+    comboSelect(ruleFallback_, fs);
+    fillRuleList();
+    loading_ = old;
+}
+
+std::string MainWindow::selectedProfile() const {
+    if (!profileList_) return {};
+    int i = static_cast<int>(SendMessageW(profileList_, LB_GETCURSEL, 0, 0));
+    return i >= 0 && i < static_cast<int>(profileNames_.size()) ? profileNames_[static_cast<size_t>(i)] : std::string();
+}
+
+void MainWindow::reloadAll() {
+    snapshot_ = store_.snapshot();
+    global_ = snapshot_.global;
+    refreshList();
+    loadCurrent();
+    fillTagCombo();
+    refreshProfiles();
+    applyFeatureVisibility();
+    updateStatusText();
+}
+
+void MainWindow::profileSwitch(const std::string& name) {
+    if (name.empty() || name == snapshot_.global.activeProfile) return;
+    bool ok = false;
+    store_.modify([&](AppConfig& c) { ok = switchProfile(c, name); }, hwnd_);
+    if (!ok) return;
+    logf("profile: switched to %s", name.c_str());
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::profileSaveNew() {
+    std::string name = trimmed(getText(profileName_));
+    if (name.empty()) {
+        for (int i = static_cast<int>(snapshot_.profiles.size()) + 1;; ++i) {
+            name = narrow(trf(L"プロファイル %1", {std::to_wstring(i)}));
+            if (!findProfile(snapshot_, name)) break;
+        }
+    }
+    if (findProfile(snapshot_, name) &&
+        MessageBoxW(hwnd_, trf(L"「%1」はすでにあります。今の設定で上書きしますか？", {widen(name)}).c_str(), L"MultiMouse",
+                    MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        return;
+    }
+    store_.modify([&](AppConfig& c) { saveProfileAs(c, name); }, hwnd_);
+    setText(profileName_, L"");
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::profileOverwrite() {
+    std::string name = selectedProfile();
+    if (name.empty()) return;
+    if (MessageBoxW(hwnd_, trf(L"「%1」を今の設定で上書きしますか？", {widen(name)}).c_str(), L"MultiMouse",
+                    MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        return;
+    }
+    store_.modify([&](AppConfig& c) { saveProfileAs(c, name); }, hwnd_);
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::profileRename() {
+    std::string from = selectedProfile();
+    std::string to = trimmed(getText(profileName_));
+    if (from.empty() || to.empty() || from == to) {
+        MessageBoxW(hwnd_, tr(L"一覧でプロファイルを選び、「名前」に新しい名前を入力してください。"), L"MultiMouse",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    bool ok = false;
+    store_.modify([&](AppConfig& c) { ok = renameProfile(c, from, to); }, hwnd_);
+    if (!ok) {
+        MessageBoxW(hwnd_, tr(L"その名前は使えません（同じ名前のプロファイルがあります）。"), L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    setText(profileName_, L"");
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::profileDelete() {
+    std::string name = selectedProfile();
+    if (name.empty()) return;
+    if (MessageBoxW(hwnd_,
+                    trf(L"プロファイル「%1」を削除しますか？\n（今の設定はそのまま残ります。このプロファイルを使う自動切り替えも削除されます）",
+                        {widen(name)})
+                        .c_str(),
+                    L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        return;
+    }
+    store_.modify([&](AppConfig& c) { deleteProfile(c, name); }, hwnd_);
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::profileDetach() {
+    store_.modify([](AppConfig& c) {
+        syncActiveProfile(c);
+        c.global.activeProfile.clear();
+    }, hwnd_);
+    reloadAll();
+    scheduleSave();
+}
+
+void MainWindow::fillRuleList() {
+    if (!ruleList_) return;
+    int sel = ListView_GetNextItem(ruleList_, -1, LVNI_SELECTED);
+    ListView_DeleteAllItems(ruleList_);
+    for (size_t i = 0; i < snapshot_.appRules.size(); ++i) {
+        const AppRule& r = snapshot_.appRules[i];
+        std::wstring exe = r.process.empty() ? std::wstring(tr(L"（すべて）")) : widen(r.process);
+        std::wstring title = widen(r.titleContains);
+        std::wstring prof = widen(r.profile);
+        LVITEMW it{};
+        it.mask = LVIF_TEXT;
+        it.iItem = static_cast<int>(i);
+        it.pszText = exe.data();
+        ListView_InsertItem(ruleList_, &it);
+        ListView_SetItemText(ruleList_, static_cast<int>(i), 1, title.data());
+        ListView_SetItemText(ruleList_, static_cast<int>(i), 2, prof.data());
+    }
+    if (sel >= 0 && sel < static_cast<int>(snapshot_.appRules.size())) {
+        ListView_SetItemState(ruleList_, sel, LVIS_SELECTED, LVIS_SELECTED);
+    }
+}
+
+void MainWindow::ruleAdd(bool update) {
+    AppRule r;
+    r.process = trimmed(getText(ruleExe_));
+    r.titleContains = trimmed(getText(ruleTitle_));
+    int p = comboSelected(ruleProfile_);
+    if (p >= 0 && p < static_cast<int>(profileNames_.size())) r.profile = profileNames_[static_cast<size_t>(p)];
+    if (r.profile.empty()) {
+        MessageBoxW(hwnd_, tr(L"先にプロファイルを作ってから選んでください。"), L"MultiMouse", MB_ICONINFORMATION);
+        return;
+    }
+    if (r.process.empty() && r.titleContains.empty()) {
+        MessageBoxW(hwnd_, tr(L"アプリ（実行ファイル名）かウィンドウ名に含む文字を入力してください。"), L"MultiMouse",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    int sel = ListView_GetNextItem(ruleList_, -1, LVNI_SELECTED);
+    if (update && (sel < 0 || sel >= static_cast<int>(snapshot_.appRules.size()))) return;
+    store_.modify([&](AppConfig& c) {
+        if (update && sel < static_cast<int>(c.appRules.size())) c.appRules[static_cast<size_t>(sel)] = r;
+        else c.appRules.push_back(r);
+    }, hwnd_);
+    snapshot_ = store_.snapshot();
+    fillRuleList();
+    scheduleSave();
+}
+
+void MainWindow::ruleDelete() {
+    int sel = ListView_GetNextItem(ruleList_, -1, LVNI_SELECTED);
+    if (sel < 0 || sel >= static_cast<int>(snapshot_.appRules.size())) return;
+    store_.modify([&](AppConfig& c) {
+        if (sel < static_cast<int>(c.appRules.size())) c.appRules.erase(c.appRules.begin() + sel);
+    }, hwnd_);
+    snapshot_ = store_.snapshot();
+    fillRuleList();
+    scheduleSave();
+}
+
+void MainWindow::ruleFromForeground() {
+    if (!lastForeground_ || !IsWindow(lastForeground_)) {
+        MessageBoxW(hwnd_, tr(L"切り替えたいアプリを一度前面にしてから、もう一度押してください。"), L"MultiMouse",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(lastForeground_, &pid);
+    setText(ruleExe_, processImageName(pid));
+    setText(ruleTitle_, L"");
+}
+
+void MainWindow::onRulePicked(int index) {
+    if (index < 0 || index >= static_cast<int>(snapshot_.appRules.size())) return;
+    const AppRule& r = snapshot_.appRules[static_cast<size_t>(index)];
+    setText(ruleExe_, widen(r.process));
+    setText(ruleTitle_, widen(r.titleContains));
+    for (size_t i = 0; i < profileNames_.size(); ++i) {
+        if (profileNames_[i] == r.profile) comboSelect(ruleProfile_, static_cast<int>(i));
+    }
+}
+
+void MainWindow::onForegroundChanged(HWND w) {
+    if (safeMode_) return;
+    const GlobalSettings& g = snapshot_.global;
+    if (!featureOn(g, Feature::Profiles) || !featureOn(g, Feature::AppProfiles) || !g.appRulesEnabled) return;
+    if (snapshot_.appRules.empty() && g.ruleFallbackProfile.empty()) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    std::string exe = narrow(processImageName(pid));
+    std::string title = narrow(getText(w));
+    const AppRule* rule = matchAppRule(snapshot_, exe, title);
+    std::string target = rule ? rule->profile : g.ruleFallbackProfile;
+    if (target.empty() || target == g.activeProfile || !findProfile(snapshot_, target)) return;
+    profileSwitch(target);
+}
+
+// ====================================================================== backups
+
+void MainWindow::backupNow() {
+    store_.saveIfDirty();
+    std::wstring file = maintenance::backupSettings(store_.path(), std::max(1, snapshot_.global.backupKeep), true);
+    if (file.empty()) {
+        MessageBoxW(hwnd_, tr(L"バックアップを作成できませんでした。"), L"MultiMouse", MB_ICONWARNING);
+    }
+    updateMaintenanceStatus();
+}
+
+void MainWindow::restoreBackup() {
+    store_.saveIfDirty();
+    std::wstring path;
+    std::wstring filter = std::wstring(tr(L"設定ファイル (*.json)")) + L"|*.json";
+    if (!fileDialog(hwnd_, false, filter, maintenance::backupDir(), L"json", path)) return;
+    applyConfigFile(path);
+}
+
+void MainWindow::exportSettings() {
+    store_.save();
+    std::wstring path = knownFolder(FOLDERID_Documents) + L"\\MultiMouse-settings-" +
+                        widen(maintenance::localTimeStamp()) + L".json";
+    std::wstring filter = std::wstring(tr(L"設定ファイル (*.json)")) + L"|*.json";
+    if (!fileDialog(hwnd_, true, filter, std::wstring(), L"json", path)) return;
+    std::string data;
+    if (!readWholeFile(store_.path(), data) || !maintenance::writeFile(path, data)) {
+        MessageBoxW(hwnd_, tr(L"書き出せませんでした。"), L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    MessageBoxW(hwnd_, trf(L"設定を書き出しました。\n%1", {path}).c_str(), L"MultiMouse", MB_ICONINFORMATION);
+}
+
+void MainWindow::importSettings() {
+    std::wstring path;
+    std::wstring filter = std::wstring(tr(L"設定ファイル (*.json)")) + L"|*.json";
+    if (!fileDialog(hwnd_, false, filter, knownFolder(FOLDERID_Documents), L"json", path)) return;
+    applyConfigFile(path);
+}
+
+bool MainWindow::applyConfigFile(const std::wstring& path) {
+    std::string text;
+    if (!readWholeFile(path, text)) {
+        MessageBoxW(hwnd_, tr(L"ファイルを読めませんでした。"), L"MultiMouse", MB_ICONWARNING);
+        return false;
+    }
+    json::ParseResult r = json::parse(text);
+    if (!r.ok || !r.value.isObject() || (!r.value.contains("global") && !r.value.contains("pointers"))) {
+        MessageBoxW(hwnd_, tr(L"MultiMouse の設定ファイルではないか、壊れています。"), L"MultiMouse", MB_ICONWARNING);
+        return false;
+    }
+    if (MessageBoxW(hwnd_,
+                    trf(L"今の設定を次のファイルの内容に置き換えます。\n%1\n\n今の設定は先にバックアップします。続けますか？",
+                        {path})
+                        .c_str(),
+                    L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        return false;
+    }
+    store_.saveIfDirty();
+    maintenance::backupSettings(store_.path(), std::max(1, snapshot_.global.backupKeep), true);
+    AppConfig fresh = configFromJson(r.value);
+    store_.modify([&](AppConfig& c) { c = fresh; }, hwnd_);
+    store_.save();
+    if (fresh.global.startWithWindows != autostart::isEnabled()) autostart::setEnabled(fresh.global.startWithWindows);
+    reloadAll();
+    if (onHotkeysChanged) onHotkeysChanged();
+    updateMaintenanceStatus();
+    logf("settings restored from %s", narrow(path).c_str());
+    MessageBoxW(hwnd_, tr(L"設定を読み込みました。"), L"MultiMouse", MB_ICONINFORMATION);
+    return true;
+}
+
+// ====================================================================== diagnostics
+
+std::string MainWindow::systemReport() {
+    std::string s;
+    auto line = [&](const std::string& t) { s += t + "\r\n"; };
+    line(std::string("MultiMouse ") + MM_VERSION +
+#if defined(_MSC_VER)
+         " (MSVC)"
+#else
+         " (MinGW)"
+#endif
+    );
+    line("Created: " + maintenance::localTimeStamp());
+    line("Windows: " + maintenance::windowsVersion());
+    line("Elevated: " + boolText(isProcessElevated()) + ", UI Access: " + boolText(hasUiAccess()) +
+         ", Safe mode: " + boolText(safeMode_) + ", Language: " + (lang::english() ? "en" : "ja") + " (setting " +
+         snapshot_.global.language + ")");
+    secure_desktop::State st = secure_desktop::queryState();
+    line("Helper service: " + narrow(secure_desktop::describe(st)) +
+         (st != secure_desktop::State::NotInstalled
+              ? ", copy matches: " + boolText(secure_desktop::installedCopyMatches())
+              : std::string()));
+    line("Program: " + narrow(exePath()));
+    InstallManifest m;
+    if (maintenance::readInstallManifest(m)) line("Install: " + serializeInstallManifest(m));
+    else line("Install: portable (no install.json)");
+    line("");
+    line("[Features]");
+    for (int i = 0; i < kFeatureCount; ++i) {
+        Feature f = static_cast<Feature>(i);
+        line(std::string(featureInfo(f).key) + ": " +
+             (!featureInstalled(f) ? "not installed" : featureOn(snapshot_.global, f) ? "on" : "off"));
+    }
+    line("");
+    line("[Engine]");
+    FeatureState fs = engine_.featureState();
+    line("active: " + boolText(engine_.active()) + ", enabled: " + boolText(snapshot_.global.enabled) +
+         ", annotating: " + boolText(fs.annotating) + ", spotlight: " + boolText(fs.spotlight) +
+         ", magnifier: " + boolText(fs.magnifier) + ", locked: " + boolText(fs.othersLocked));
+    MouseValues mv = engine_.systemMouseValues();
+    line("Windows mouse: speed " + std::to_string(mv.pointerSpeed) + ", precision " + boolText(mv.enhancePrecision) +
+         ", swap " + boolText(mv.swapButtons) + ", double click " + std::to_string(mv.doubleClickTime) + " ms, wheel " +
+         std::to_string(mv.wheelScrollLines));
+    line("");
+    line("[Monitors]");
+    for (const auto& mon : enumerateMonitors()) line(narrow(describeMonitor(mon)) + "  id=" + mon.id);
+    line("");
+    line("[Devices]");
+    for (const auto& d : engine_.deviceStatuses()) {
+        line(std::string(toString(d.kind)) + " | " + d.product + " | group " + d.groupName + " | pointers " +
+             std::to_string(d.activePointers) + " | key " + d.configKey + (d.connected ? "" : " | disconnected"));
+    }
+    line("");
+    line("[Keyboards]");
+    for (const auto& k : engine_.keyboards()) line(k.name + " | " + k.key);
+    line("");
+    line("[Pointers]");
+    for (const auto& [key, p] : snapshot_.pointers) {
+        line(p.name + " | " + toString(p.kind) + " | " + toString(p.movement.mode) + (p.enabled ? "" : " | disabled") +
+             " | " + key);
+    }
+    line("");
+    line("[Profiles] active: " + snapshot_.global.activeProfile);
+    for (const auto& p : snapshot_.profiles) line("profile: " + p.name);
+    line("app rules: " + std::to_string(snapshot_.appRules.size()));
+    return s;
+}
+
+void MainWindow::saveDiagnostics() {
+    store_.saveIfDirty();
+    std::wstring path = knownFolder(FOLDERID_Desktop) + L"\\MultiMouse-diagnostics-" +
+                        widen(maintenance::localTimeStamp()) + L".zip";
+    std::wstring filter = std::wstring(tr(L"zip ファイル (*.zip)")) + L"|*.zip";
+    if (!fileDialog(hwnd_, true, filter, std::wstring(), L"zip", path)) return;
+    HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    ZipTime zt{t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond};
+    ZipWriter zip;
+    zip.add("system.txt", "\xEF\xBB\xBF" + systemReport(), zt);
+    std::string data;
+    if (readWholeFile(store_.path(), data)) zip.add("config.json", data, zt);
+    if (maintenance::readFileShared(maintenance::programDir() + L"\\install.json", data)) zip.add("install.json", data, zt);
+    auto addLogs = [&](const std::wstring& dir, const std::string& prefix) {
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((dir + L"\\*.log*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::string content;
+            if (maintenance::readFileShared(dir + L"\\" + fd.cFileName, content, 4u << 20)) {
+                zip.add(prefix + narrow(std::wstring(fd.cFileName)), content, zt);
+            }
+        } while (FindNextFileW(h, &fd) && zip.count() < 64);
+        FindClose(h);
+    };
+    addLogs(localDataDir(), "logs/");
+    addLogs(secure_desktop::logDir(), "secure-desktop-logs/");
+    bool ok = maintenance::writeFile(path, zip.finish());
+    SetCursor(old);
+    if (!ok) {
+        MessageBoxW(hwnd_, tr(L"診断情報を保存できませんでした。"), L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    if (MessageBoxW(hwnd_,
+                    trf(L"診断情報を保存しました。\n%1\n\n不具合の報告に添付してください（設定とログが入っています）。"
+                        L"フォルダを開きますか？",
+                        {path})
+                        .c_str(),
+                    L"MultiMouse", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+        std::wstring args = L"/select,\"" + path + L"\"";
+        ShellExecuteW(hwnd_, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+}
+
+// ====================================================================== updates
+
+void MainWindow::checkForUpdates(bool interactive) {
+    if (updateBusy_) return;
+    std::string url = snapshot_.global.updateUrl;
+    if (url.empty()) {
+        if (interactive) {
+            MessageBoxW(hwnd_, tr(L"「更新情報の URL」を入力してください（https:// で始まる JSON の URL）。"), L"MultiMouse",
+                        MB_ICONINFORMATION);
+        }
+        return;
+    }
+    updateBusy_ = true;
+    if (updateStatus_) setText(updateStatus_, tr(L"確認しています…"));
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    store_.modify([&](AppConfig& c) { c.global.updateLastCheck = now; }, hwnd_);
+    snapshot_.global.updateLastCheck = now;
+    global_.updateLastCheck = now;
+    scheduleSave();
+    HWND ui = hwnd_;
+    worker_.post([ui, url, interactive] {
+        auto* r = new UpdateResult;
+        r->stage = UpdateResult::Checked;
+        r->interactive = interactive;
+        std::string body;
+        std::wstring err;
+        if (maintenance::httpsGet(widen(url), body, err, 1u << 20)) {
+            UpdateManifest m;
+            if (parseUpdateManifest(body, m)) {
+                r->ok = true;
+                r->version = m.version;
+                r->url = m.url;
+                r->sha256 = m.sha256;
+                r->notes = m.notes;
+            } else {
+                r->error = tr(L"更新情報の形式が正しくありません。");
+            }
+        } else {
+            r->error = err;
+        }
+        if (!PostMessageW(ui, WM_MM_UPDATE_RESULT, 0, reinterpret_cast<LPARAM>(r))) delete r;
+    });
+}
+
+void MainWindow::onUpdateResult(UpdateResult* raw) {
+    std::unique_ptr<UpdateResult> r(raw);
+    updateBusy_ = false;
+    if (r->stage == UpdateResult::Checked) {
+        if (!r->ok) {
+            if (updateStatus_) setText(updateStatus_, trf(L"確認できませんでした: %1", {r->error}));
+            if (r->interactive) {
+                MessageBoxW(hwnd_, trf(L"更新を確認できませんでした。\n%1", {r->error}).c_str(), L"MultiMouse",
+                            MB_ICONWARNING);
+            }
+            return;
+        }
+        if (!isNewerVersion(r->version, MM_VERSION)) {
+            if (updateStatus_) setText(updateStatus_, trf(L"最新のバージョンです（%1）。", {widen(MM_VERSION)}));
+            if (r->interactive) {
+                MessageBoxW(hwnd_, trf(L"最新のバージョンです（%1）。", {widen(MM_VERSION)}).c_str(), L"MultiMouse",
+                            MB_ICONINFORMATION);
+            }
+            return;
+        }
+        if (!r->interactive && r->version == snapshot_.global.updateSkipVersion) return;
+        if (updateStatus_) setText(updateStatus_, trf(L"新しいバージョン %1 があります。", {widen(r->version)}));
+        std::wstring notes = widen(r->notes);
+        if (notes.size() > 600) notes = notes.substr(0, 600) + L"…";
+        int a = MessageBoxW(hwnd_,
+                            trf(L"MultiMouse の新しいバージョン %1 があります（今は %2）。\n\n%3\n\n"
+                                L"今すぐダウンロードして更新しますか？\n［いいえ］あとで　［キャンセル］このバージョンは知らせない",
+                                {widen(r->version), widen(MM_VERSION), notes})
+                                .c_str(),
+                            L"MultiMouse", MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (a == IDCANCEL) {
+            std::string v = r->version;
+            store_.modify([&](AppConfig& c) { c.global.updateSkipVersion = v; }, hwnd_);
+            snapshot_.global.updateSkipVersion = v;
+            global_.updateSkipVersion = v;
+            scheduleSave();
+            return;
+        }
+        if (a != IDYES) return;
+        updateBusy_ = true;
+        if (updateStatus_) setText(updateStatus_, tr(L"ダウンロードしています…"));
+        UpdateResult req = *r;
+        HWND ui = hwnd_;
+        worker_.post([ui, req] {
+            auto* d = new UpdateResult(req);
+            d->stage = UpdateResult::Downloaded;
+            d->ok = false;
+            std::string data;
+            std::wstring err;
+            if (!maintenance::httpsGet(widen(req.url), data, err, 200u << 20)) {
+                d->error = err;
+            } else if (sha256Hex(data) != req.sha256) {
+                d->error = tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。");
+            } else {
+                wchar_t tmp[MAX_PATH] = {};
+                GetTempPathW(MAX_PATH, tmp);
+                std::wstring dir = std::wstring(tmp) + L"MultiMouse-Update";
+                CreateDirectoryW(dir.c_str(), nullptr);
+                std::wstring file = dir + L"\\MultiMouse-Setup-" + widen(safeVersion(req.version)) + L".exe";
+                if (maintenance::writeFile(file, data)) {
+                    d->ok = true;
+                    d->file = file;
+                } else {
+                    d->error = tr(L"ダウンロードしたファイルを保存できませんでした。");
+                }
+            }
+            if (!PostMessageW(ui, WM_MM_UPDATE_RESULT, 0, reinterpret_cast<LPARAM>(d))) delete d;
+        });
+        return;
+    }
+    // Downloaded
+    if (!r->ok) {
+        if (updateStatus_) setText(updateStatus_, trf(L"ダウンロードできませんでした: %1", {r->error}));
+        MessageBoxW(hwnd_, trf(L"更新をダウンロードできませんでした。\n%1", {r->error}).c_str(), L"MultiMouse",
+                    MB_ICONWARNING);
+        return;
+    }
+    if (updateStatus_) setText(updateStatus_, tr(L"セットアップを起動しました。"));
+    runSetup(r->file, false);
+}
+
+void MainWindow::updateFromFile() {
+    std::wstring path;
+    std::wstring filter = std::wstring(tr(L"MultiMouse のプログラム (*.exe)")) + L"|*.exe";
+    if (!fileDialog(hwnd_, false, filter, knownFolder(FOLDERID_Downloads), L"exe", path)) return;
+    std::wstring name = path.substr(path.find_last_of(L"\\/") + 1);
+    std::wstring lowerName = name;
+    CharLowerBuffW(lowerName.data(), static_cast<DWORD>(lowerName.size()));
+    if (lowerName.find(L"setup") != std::wstring::npos) {
+        runSetup(path, false);
+        return;
+    }
+    InstallManifest m;
+    if (maintenance::readInstallManifest(m)) {
+        MessageBoxW(hwnd_, tr(L"インストール版はセットアップ（MultiMouse-Setup.exe）で更新してください。"), L"MultiMouse",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    // Portable copy: replace this program file (a running exe can be renamed, not overwritten).
+    if (MessageBoxW(hwnd_, trf(L"このプログラムを次のファイルで置き換えて再起動します。\n%1\n\n続けますか？", {path}).c_str(),
+                    L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+        return;
+    }
+    std::wstring self = exePath();
+    std::wstring old = self + L".old";
+    DeleteFileW(old.c_str());
+    if (!MoveFileExW(self.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        MessageBoxW(hwnd_, tr(L"このフォルダに書き込めないため更新できませんでした。"), L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    if (!CopyFileW(path.c_str(), self.c_str(), FALSE)) {
+        MoveFileExW(old.c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING);
+        MessageBoxW(hwnd_, tr(L"ファイルをコピーできませんでした。"), L"MultiMouse", MB_ICONWARNING);
+        return;
+    }
+    logf("updated from %s", narrow(path).c_str());
+    store_.saveIfDirty();
+    if (onRestart) onRestart(L"--show");
+}
+
+void MainWindow::runSetup(const std::wstring& path, bool modify) {
+    InstallManifest m;
+    bool installed = maintenance::readInstallManifest(m);
+    std::wstring args = modify ? L"--modify" : installed ? L"--update" : L"";
+    store_.saveIfDirty();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.hwnd = hwnd_;
+    sei.lpFile = path.c_str();
+    sei.lpParameters = args.empty() ? nullptr : args.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei) && GetLastError() != ERROR_CANCELLED) {
+        MessageBoxW(hwnd_, tr(L"セットアップを起動できませんでした。"), L"MultiMouse", MB_ICONWARNING);
+    }
+}
+
+// ====================================================================== device test / status
+
+void MainWindow::openDeviceTest() {
+    if (safeMode_) {
+        MessageBoxW(hwnd_, tr(L"セーフモードでは入力を読み取らないため、デバイステストは使えません。"), L"MultiMouse",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    if (!deviceTest_) deviceTest_ = std::make_unique<DeviceTestWindow>(engine_);
+    deviceTest_->show(hwnd_);
+}
+
+void MainWindow::updateMaintenanceStatus() {
+    if (backupStatus_) {
+        std::vector<maintenance::BackupFile> all = maintenance::listBackups();
+        setText(backupStatus_, all.empty() ? std::wstring(tr(L"バックアップはまだありません。"))
+                                           : trf(L"最新のバックアップ: %1（全 %2 個）",
+                                                 {all.front().name, std::to_wstring(all.size())}));
+    }
+    if (updateStatus_ && !updateBusy_ && getText(updateStatus_).empty()) {
+        setText(updateStatus_, trf(L"現在のバージョン: %1", {widen(MM_VERSION)}));
+    }
+}
+
+void MainWindow::startupTasks() {
+    const GlobalSettings& g = snapshot_.global;
+    if (featureOn(g, Feature::Backup) && g.backupKeep > 0) {
+        maintenance::backupSettings(store_.path(), g.backupKeep, false);
+    }
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    if (!safeMode_ && featureOn(g, Feature::Updates) && g.updateCheckAtStartup && !g.updateUrl.empty() &&
+        now - g.updateLastCheck > 20 * 3600) {
+        checkForUpdates(false);
+    }
+}
+
+}  // namespace mm::ui

@@ -1,4 +1,4 @@
-# MultiMouse 仕様書 (v0.3.4)
+# MultiMouse 仕様書 (v0.4.0)
 
 ## 1. 概要
 入力デバイスごとに独立したマウスポインタを画面に表示する Windows (x64) 用常駐アプリ。
@@ -8,7 +8,7 @@
 | 対象 OS | Windows 10 1809 以降 / Windows 11 (64bit) |
 | 言語・API | C++20 / Win32 (Raw Input, 低レベルマウスフック, SendInput, 合成タッチ, GDI+, UI オートメーション, Windows サービス, UI Access) |
 | 外部ライブラリ | なし |
-| 配布形態 | 単体 exe (ランタイム静的リンク) |
+| 配布形態 | セットアップ `MultiMouse-Setup.exe` (機能・コンポーネントを選択) と、ポータブル版 `MultiMouse-portable.zip` (全機能)。どちらもランタイム静的リンク |
 | 検証状況 | ビルドとユニットテストのみ。実機では未検証 |
 
 ### 用語 (Windows 公式の呼び方に準拠)
@@ -219,6 +219,65 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - 変更は即時に反映し、800ms 後に自動で保存します。
 - 単一インスタンスです。2 回目に起動すると、起動中のほうの設定画面を前面に出します。
 
+### 6.1 追加機能 (0.4.0)
+機能ごとに、インストールするかどうか (セットアップ) と、使うかどうか (「機能」ページ) を選べます。
+使えるのは、`install.json` に含まれていて、`global.disabledFeatures` に含まれていない機能です。ポータブル版 (`install.json` なし) はすべてインストール済みとして扱います。
+使えない機能の設定項目は画面に出さず、エンジンも無視します (設定値は消さずに残します)。
+
+| キー | 名前 | 既定 | 概要 |
+|---|---|---|---|
+| `diagnostics` | 診断レポート | オン | ログ・設定・デバイス一覧・環境情報を zip にまとめる |
+| `device-test` | デバイステスト | オン | ボタン・移動量・報告レート・ペンの状態のリアルタイム表示 |
+| `updates` | 更新の確認 | オン | 更新情報の JSON (`version`, `url`, `sha256`, `notes`) を確認して更新。ファイルからの更新、補助サービスのコピーの更新 |
+| `backup` | 設定のバックアップと復元 | オン | 自動バックアップ (`%APPDATA%\MultiMouse\backups`)、書き出し・読み込み・復元 |
+| `button-mapping` | ボタンの割り当て | オン | デバイスのボタンに別のボタン・キー操作 |
+| `gestures` | マウスジェスチャー | オン | ボタンを押したまま描いた形で操作 |
+| `scroll-invert` | スクロールの反転 | オン | デバイスごとのナチュラルスクロール |
+| `autoscroll` | 自動スクロール | オン | ボタンを押して動かした方向へ連続スクロール |
+| `screen-edges` | 画面端の動作 | オン | 反対側への回り込み、モニターの境目で引っかかる |
+| `curve-editor` | 加速カーブの編集 | オン | 速度と倍率のカーブ (縦横別も可) |
+| `gather` | ポインタを集める・呼び出す | オン | 全ポインタをカーソルのディスプレイへ (`Ctrl+Alt+Shift+G`)、個別の呼び出し |
+| `view-only` | 見るだけのポインタ | オン | クリック・スクロールをしないポインタ |
+| `annotation` | 画面への書き込み | オン | 各ポインタの色で画面に描く (`Ctrl+Alt+Shift+D`) |
+| `spotlight` | スポットライトと拡大鏡 | オン | `Ctrl+Alt+Shift+S` / `Ctrl+Alt+Shift+Z` |
+| `priority` | 優先ポインタ | オン | 優先ポインタの使用中・ロック中 (`Ctrl+Alt+Shift+L`) は他のポインタのクリックを止める |
+| `keyboard-pairing` | キーボードのペアリング (実験的) | オフ | キーボードの入力を組にしたポインタのウィンドウへ |
+| `owner-indicator` | 実カーソルの持ち主表示 | オン | 実カーソルを持つポインタ、タッチに変換・無視したクリックの表示 |
+| `pen-pressure` | 筆圧サイズ・消しゴム表示 | オン | 筆圧でポインタの大きさを変え、消しゴム側は消しゴムの形 |
+| `pen-priority` | ペン優先 | オン | ペンの使用中はマウスのポインタを薄く・クリックを止める |
+| `touch-options` | タッチの扱い | オン | 指ごとのポインタ、ペン使用中のタッチを無視 |
+| `gamepad` | ゲームパッドをポインタに | オン | XInput のコントローラー |
+| `auto-hide` | 自動で隠す | オン | 動かないポインタを隠す |
+| `dwell-click` | 滞留クリック | オン | 止めるとクリック |
+| `click-sounds` | クリック音 | オン | ポインタごとの音 |
+| `profiles` | プロファイル | オン | 設定一式の保存と切り替え |
+| `app-profiles` | アプリ別の自動切り替え | オン | 前面のアプリでプロファイルを切り替え |
+| `capture-hide` | 録画・画面共有での非表示 | オン | `WDA_EXCLUDEFROMCAPTURE` (Windows 10 2004 以降) |
+
+常に使えるもの:
+- **表示言語** (`global.language`: `auto` / `ja` / `en`)。英語は `lang\en.txt` (「日本語<TAB>English」の表) を読みます。ファイルがないときと、表にない文字列は日本語のままです。
+- **セーフモード** (`--safe` または起動時に Shift): エンジンと UI Access での起動を止め、設定画面だけを開きます。
+
+### 6.2 セットアップ (`MultiMouse-Setup.exe`)
+- 本体・`lang\en.txt`・README・クリーンアップツールをリソースとして含みます (インターネット接続は不要)。
+- ページ: インストールの種類とフォルダー → 機能とコンポーネント (チェック付きツリー) → 進行状況 → 完了 (MultiMouse を起動するかどうか)。
+- インストールの種類:
+
+| 種類 | フォルダー | 登録先 | ショートカット | 管理者の確認 |
+|---|---|---|---|---|
+| すべてのユーザー | `%ProgramFiles%\MultiMouse` | HKLM | 共通のスタートメニュー・デスクトップ | 必要 (1 回) |
+| 自分だけ | `%LOCALAPPDATA%\Programs\MultiMouse` | HKCU | 自分のスタートメニュー・デスクトップ | 補助サービスを選んだときだけ |
+
+- コンポーネント: `service` (補助サービス)、`english` (英語の表示)、`cleanup` (クリーンアップツール)、`startmenu`、`desktop`、`autostart` (実行したユーザーの自動起動)。
+- インストール済みなら、同じ場所への上書き (更新) になります。前回の選択を引き継ぎ、種類と場所は変えられません。`--update` は選択の画面を出しません。前回の `install.json` の `offered` (そのとき選択肢にあった機能) にない新しい機能のうち、既定でオンのものを加えます。
+- 「インストールされているアプリ」の「変更」(`--modify`) で選択をやり直し、「アンインストール」(`--uninstall`) で削除します。
+- 起動中の MultiMouse は、終了のメッセージを送って終わるのを待ちます (UI Access で動いているものを含む)。終わらない場合は、同じユーザー・同じセッションのものに限り強制終了し、カーソルを戻します。
+- 使用中のファイルは、古いファイルの名前を変えてから置き換えます。残った古いファイルは次回に削除します。
+- セットアップは通常の権限で動き、管理者が必要な手順だけを昇格したコピー (`--elevated`) で行います。自動起動の登録や起動は、通常の権限の側で行います。
+- すべてのユーザー向けでは、補助サービスもインストール先の exe を使います (`--secure-install` は exe をコピーしません)。
+- アンインストールは、インストール先の外 (`%TEMP%`) に自分をコピーして実行し、終わったら自分を削除します。順に、MultiMouse の終了、本体の `--uninstall --quiet --keep-service` (自動起動・記録・マウス設定の復元)、補助サービスの削除、ショートカット・登録・フォルダーの削除を行います。
+- コマンドラインと終了コードは README を参照してください。
+
 ---
 
 ## 7. 動作方式
@@ -257,7 +316,8 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | `--show` | 設定画面を開いて起動 |
 | `--autostart` | 自動起動用 |
 | `--restore` | カーソルとマウス設定を戻して終了 |
-| `--uninstall [--remove-settings]` | アンインストール: 実行中のコピーの終了、自動起動・補助サービス (UAC)・Program Files のコピー・`HKCU\Software\MultiMouse` の削除、マウス設定の復元。指定時は設定とログも削除 |
+| `--uninstall [--remove-settings] [--quiet] [--keep-service]` | アンインストール: 実行中のコピーの終了、自動起動・補助サービス (UAC)・Program Files のコピー・`HKCU\Software\MultiMouse` の削除、マウス設定の復元。`--remove-settings` で設定とログも削除、`--quiet` で確認なし、`--keep-service` で補助サービスを残す |
+| `--safe` | セーフモード |
 | `--no-ui-access` | 補助サービスがあっても UI Access で起動し直さない |
 | `--secure-install <設定>` | (管理者) 補助サービスをオン (exe のコピーを含む) |
 | `--secure-apply <設定>` | (管理者) ロック画面用の設定を反映 |
@@ -271,7 +331,10 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | ログ | `%LOCALAPPDATA%\MultiMouse\multimouse.log`、UI Access での起動の記録は `launch.log` |
 | 自動起動 | `HKCU\...\Run\MultiMouse`。常に利用者自身の exe を指します。補助サービスのコピーから設定したときは、手放す前に記録した利用者の exe (`HKCU\Software\MultiMouse\LauncherPath`) を使い、0.3.3 以前に書かれたコピーを指す登録は起動時に書き換えます |
 | 復元用の記録 | `HKCU\Software\MultiMouse\Restore` |
-| 補助サービス | `C:\Program Files\MultiMouse\` (`MultiMouse.exe`, `secure-desktop.json`, `images\`, `logs\`) |
+| 補助サービス | `C:\Program Files\MultiMouse\` (`MultiMouse.exe`, `secure-desktop.json`, `images\`, `logs\`)。セットアップでインストールしたものではない場合だけ、`installed-by-multimouse.txt` を置き、オフにするときに exe も削除します |
+| インストール情報 | `<インストール先>\install.json` (`version`, `scope`, `features`, `components`, `offered`) |
+| 英語の表示 | `<exe のフォルダー>\lang\en.txt` |
+| バックアップ | `%APPDATA%\MultiMouse\backups\` |
 | 後片付けツール | `tools\MultiMouse-Cleanup.bat` / `.ps1`: exe がなくても、`--uninstall` と同じ後片付けをします |
 
 ---
@@ -294,8 +357,8 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - フックで入力を止めても Raw Input が届くこと。
 - Winlogon デスクトップ上の SYSTEM プロセスで、入力の受け取り・フック・描画ができること。
 - 合成タッチによる同時ドラッグと、タブの切り替えが、対象のアプリで期待どおり動くこと。
+- セットアップのインストール (両方の種類)・変更・更新・アンインストールが最後まで終わり、補助サービスがインストール先の exe を使うこと。
 
 ## 13. 今後の候補
-- ポインタごとのキーボード割り当て
-- プロファイルの切り替え
 - 同じレシーバにつないだ複数マウスの識別
+- キーボードのペアリングを、前面の切り替えなしで行う方法の検討

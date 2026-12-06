@@ -3,6 +3,7 @@
 #include <shellapi.h>
 
 #include "platform/GdiPlus.h"
+#include "platform/Tr.h"
 
 namespace mm::ui {
 
@@ -89,7 +90,9 @@ void Tray::setState(bool enabled, bool active) {
     nid.uID = kTrayId;
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.hIcon = (enabled && active) ? iconOn_ : iconOff_;
-    const wchar_t* tip = !enabled ? L"MultiMouse (無効)" : active ? L"MultiMouse (動作中)" : L"MultiMouse (一時停止中: ロック画面/UAC)";
+    const wchar_t* tip = !enabled ? tr(L"MultiMouse (無効)")
+                         : active ? tr(L"MultiMouse (動作中)")
+                                  : tr(L"MultiMouse (停止中: ロック画面・UAC・セーフモード)");
     wcscpy_s(nid.szTip, tip);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
@@ -109,50 +112,93 @@ void Tray::balloon(const std::wstring& title, const std::wstring& text) {
 
 UINT Tray::showMenu(const TrayMenuModel& m) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_SETTINGS, L"設定を開く(&S)");
-    std::wstring toggle = L"有効(&E)";
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_SETTINGS, tr(L"設定を開く(&S)"));
+    std::wstring toggle = tr(L"有効(&E)");
     if (!m.toggleHotkey.empty()) toggle += L"\t" + m.toggleHotkey;
     AppendMenuW(menu, MF_STRING | (m.enabled ? MF_CHECKED : 0), IDM_TRAY_TOGGLE, toggle.c_str());
-    std::wstring identify = L"ポインタの名前を表示(&N)";
+    std::wstring identify = tr(L"ポインタの名前を表示(&N)");
     if (!m.identifyHotkey.empty()) identify += L"\t" + m.identifyHotkey;
     AppendMenuW(menu, MF_STRING, IDM_TRAY_IDENTIFY, identify.c_str());
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_HIGHLIGHT, L"すべてのポインタをハイライト(&H)");
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_HIGHLIGHT, tr(L"すべてのポインタをハイライト(&H)"));
+    auto withKey = [](const wchar_t* text, const std::wstring& key) {
+        std::wstring t = text;
+        if (!key.empty()) t += L"\t" + key;
+        return t;
+    };
+    if (m.gather) {
+        AppendMenuW(menu, MF_STRING, IDM_TRAY_GATHER, withKey(tr(L"ポインタを集める(&G)"), m.gatherHotkey).c_str());
+    }
+    bool tools = m.annotation || m.spotlight || m.priority;
+    if (tools) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (m.annotation) {
+        AppendMenuW(menu, MF_STRING | (m.annotating ? MF_CHECKED : 0), IDM_TRAY_ANNOTATE,
+                    withKey(tr(L"書き込みモード(&D)"), m.annotateHotkey).c_str());
+        AppendMenuW(menu, MF_STRING | (m.annotationShown ? 0 : MF_GRAYED), IDM_TRAY_ANNOTATE_CLEAR,
+                    tr(L"書き込みをすべて消す(&C)"));
+    }
+    if (m.spotlight) {
+        AppendMenuW(menu, MF_STRING | (m.spotlightOn ? MF_CHECKED : 0), IDM_TRAY_SPOTLIGHT,
+                    withKey(tr(L"スポットライト(&L)"), m.spotlightHotkey).c_str());
+        AppendMenuW(menu, MF_STRING | (m.magnifierOn ? MF_CHECKED : 0), IDM_TRAY_MAGNIFIER,
+                    withKey(tr(L"拡大鏡(&Z)"), m.magnifierHotkey).c_str());
+    }
+    if (m.priority) {
+        AppendMenuW(menu, MF_STRING | (m.othersLocked ? MF_CHECKED : 0), IDM_TRAY_LOCK_OTHERS,
+                    withKey(tr(L"優先ポインタ以外のクリックを止める(&P)"), m.lockHotkey).c_str());
+    }
+    if (m.profiles && !m.profileNames.empty()) {
+        HMENU prof = CreatePopupMenu();
+        AppendMenuW(prof, MF_STRING | (m.activeProfile < 0 ? MF_CHECKED : 0), IDM_TRAY_PROFILE_NONE,
+                    tr(L"（プロファイルを使わない）"));
+        for (size_t i = 0; i < m.profileNames.size() && i < 100; ++i) {
+            AppendMenuW(prof, MF_STRING | (static_cast<int>(i) == m.activeProfile ? MF_CHECKED : 0),
+                        IDM_TRAY_PROFILE + static_cast<UINT>(i), m.profileNames[i].c_str());
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(prof), tr(L"プロファイル(&R)"));
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     // Window / tab / display limits per pointer.
     AppendMenuW(menu, MF_STRING | (m.confineSuspended ? MF_CHECKED : 0), IDM_TRAY_UNCONFINE,
-                L"ウィンドウ・ディスプレイの制限を一時的に解除(&U)");
+                tr(L"ウィンドウ・ディスプレイの制限を一時的に解除(&U)"));
     HMENU pointersMenu = CreatePopupMenu();
-    if (m.pointers.empty()) AppendMenuW(pointersMenu, MF_STRING | MF_GRAYED, 0, L"(ポインタがありません)");
+    if (m.pointers.empty()) AppendMenuW(pointersMenu, MF_STRING | MF_GRAYED, 0, tr(L"(ポインタがありません)"));
     for (size_t i = 0; i < m.pointers.size(); ++i) {
         const TrayPointerItem& p = m.pointers[i];
         UINT base = IDM_TRAY_POINTER + static_cast<UINT>(i) * kTrayPointerStride;
         HMENU sub = CreatePopupMenu();
-        std::wstring fixedLabel = L"使用するウィンドウ・タブ: " + (p.fixed ? p.fixedText : std::wstring(L"標準（固定しない）"));
+        std::wstring fixedLabel = tr(L"使用するウィンドウ・タブ: ") + (p.fixed ? p.fixedText : std::wstring(tr(L"標準（固定しない）")));
         AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, fixedLabel.c_str());
         AppendMenuW(sub, MF_STRING | (!p.fixed ? MF_CHECKED : 0), base + TrayStandard,
-                    L"固定しない（どのウィンドウでも使える）(&S)");
+                    tr(L"固定しない（どのウィンドウでも使える）(&S)"));
         if (!m.previousWindow.empty()) {
             std::wstring t = m.previousWindow;
             if (t.size() > 40) t = t.substr(0, 40) + L"…";
-            std::wstring fix = L"「" + t + L"」に固定(&F)";
+            // A single '&' in a menu item marks the access key: double the title's.
+            std::wstring escaped;
+            for (wchar_t c : t) {
+                escaped += c;
+                if (c == L'&') escaped += L'&';
+            }
+            std::wstring fix = trf(L"「%1」に固定(&F)", {escaped});
             AppendMenuW(sub, MF_STRING, base + TrayFixPrevious, fix.c_str());
         }
         AppendMenuW(sub, MF_STRING | (p.fixed ? 0 : MF_GRAYED) | (p.fixed && p.confine ? MF_CHECKED : 0), base + TrayConfine,
-                    L"ウィンドウの外に出さない(&C)");
+                    tr(L"ウィンドウの外に出さない(&C)"));
         AppendMenuW(sub, MF_STRING | (p.displaysLimited ? 0 : MF_GRAYED), base + TrayAllDisplays,
-                    L"すべてのディスプレイで使えるようにする(&D)");
+                    tr(L"すべてのディスプレイで使えるようにする(&D)"));
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(sub, MF_STRING | (p.enabled ? MF_CHECKED : 0), base + TrayEnable, L"このポインタを使う(&E)");
-        AppendMenuW(sub, MF_STRING, base + TraySettings, L"ウィンドウ・タブの設定を開く(&O)...");
-        std::wstring title = p.name + (p.connected ? L"" : L"（未接続）");
+        AppendMenuW(sub, MF_STRING | (p.enabled ? MF_CHECKED : 0), base + TrayEnable, tr(L"このポインタを使う(&E)"));
+        AppendMenuW(sub, MF_STRING, base + TraySettings, tr(L"ウィンドウ・タブの設定を開く(&O)..."));
+        std::wstring title = p.name + (p.connected ? L"" : tr(L"（未接続）"));
         if (p.fixed) title += L" ― " + p.fixedText;
         if (title.size() > 60) title = title.substr(0, 60) + L"…";
         AppendMenuW(pointersMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title.c_str());
     }
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pointersMenu), L"ポインタごとのウィンドウ・タブ(&W)");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pointersMenu), tr(L"ポインタごとのウィンドウ・タブ(&W)"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, L"終了(&X)");
+    if (m.deviceTest) AppendMenuW(menu, MF_STRING, IDM_TRAY_DEVICE_TEST, tr(L"デバイステスト(&T)..."));
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, tr(L"終了(&X)"));
     SetMenuDefaultItem(menu, IDM_TRAY_SETTINGS, FALSE);
 
     POINT pt;

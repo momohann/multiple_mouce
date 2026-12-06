@@ -26,6 +26,7 @@ constexpr USAGE kUsageBarrel = 0x44;
 constexpr USAGE kUsageEraser = 0x45;
 constexpr USAGE kUsageContactId = 0x51;
 constexpr USAGE kUsageContactCount = 0x54;
+constexpr USAGE kUsageTipPressure = 0x30;
 
 bool rangeContains(const HIDP_BUTTON_CAPS& c, USAGE u) {
     if (c.IsRange) return u >= c.Range.UsageMin && u <= c.Range.UsageMax;
@@ -74,6 +75,8 @@ bool HidDigitizerParser::init(HANDLE device) {
             else if (v.UsagePage == kPageGeneric && usage == kUsageY) collection(v.LinkCollection).y = axis;
             else if (v.UsagePage == kPageDigitizer && usage == kUsageContactId)
                 collection(v.LinkCollection).hasContactId = true;
+            else if (v.UsagePage == kPageDigitizer && usage == kUsageTipPressure)
+                collection(v.LinkCollection).pressure = axis;
             else if (v.UsagePage == kPageDigitizer && usage == kUsageContactCount) {
                 hasContactCount_ = true;
                 contactCountLink_ = v.LinkCollection;
@@ -168,12 +171,21 @@ void HidDigitizerParser::parse(const BYTE* report, ULONG length, std::vector<Dig
                     case kUsageInRange: c.inRange = true; break;
                     case kUsageBarrel: c.barrel = true; break;
                     case kUsageEraser: c.eraser = true; break;
+                    case kUsageInvert: c.eraser = true; break;  // eraser end hovering
                     default: break;
                 }
             }
         }
         if (!col.hasInRange) c.inRange = c.tip;
         if (c.tip) c.inRange = true;
+        if (col.pressure.present && col.pressure.max > col.pressure.min) {
+            ULONG pv = 0;
+            if (HidP_GetUsageValue(HidP_Input, kPageDigitizer, col.link, kUsageTipPressure, &pv, pp, rep, length) ==
+                HIDP_STATUS_SUCCESS) {
+                c.pressure = std::clamp((static_cast<double>(pv) - col.pressure.min) /
+                                            (col.pressure.max - col.pressure.min), 0.0, 1.0);
+            }
+        }
         out.push_back(c);
     }
 }

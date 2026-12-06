@@ -42,6 +42,9 @@ bool isWindowHigherIntegrity(HWND hwnd);
 bool hasUiAccess();
 // Executable file name of a process ("LockApp.exe"), empty when unknown.
 std::wstring processImageName(DWORD pid);
+// Makes `hwnd` the foreground window (keyboard focus), working around the
+// foreground lock where Windows allows it. False when it could not be done.
+bool bringToFront(HWND hwnd);
 
 // Our own private window messages.
 enum : UINT {
@@ -58,6 +61,8 @@ enum : UINT {
     WM_MM_POINTER_INFO,                 // ui: a pointer's window / visibility info changed
     WM_MM_NATIVE_PEN,                   // engine: a pen moved the real cursor (wParam = x, lParam = y)
     WM_MM_NATIVE_PEN_TIP,               // engine: pen tip down (wParam = 1) / up (0)
+    WM_MM_FEATURE_STATE,                // ui: screen tools state changed (Engine::featureState)
+    WM_MM_UPDATE_RESULT,                // ui: update check / download finished (lParam = heap result)
 };
 
 enum class NotifyCode : WPARAM {
@@ -66,6 +71,7 @@ enum class NotifyCode : WPARAM {
     WatchdogTripped,
     RawInputUnavailable,
     ElevatedYield,      // switched to the normal mouse for an administrator window
+    AnnotationOn,       // drawing mode started (how to draw / leave)
 };
 
 }  // namespace mm

@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "core/WindowRules.h"
+#include "platform/Tr.h"
 
 namespace mm::app_windows {
 
@@ -119,7 +120,7 @@ bool describe(HWND hwnd, WindowInfo& out) {
     title.resize(wcslen(title.c_str()));
     if (title.empty()) {
         std::wstring cls = className(hwnd);
-        if (cls == L"Progman" || cls == L"WorkerW") title = L"デスクトップ";
+        if (cls == L"Progman" || cls == L"WorkerW") title = tr(L"デスクトップ");
     }
     out.title = narrow(title);
     out.rect = frameRect(hwnd);

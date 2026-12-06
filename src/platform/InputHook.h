@@ -50,6 +50,13 @@ void setBlockTouchPromotion(bool block);
 // pen are swallowed so the pen cannot drag the mouse's press somewhere else.
 void setBlockPenPromotion(bool block);
 
+// Keyboard pairing (experimental): while on, physical key events are swallowed; the
+// engine re-sends each one (tagged with kInjectedTag) after it has read from Raw
+// Input which keyboard it came from and brought that keyboard's pointer window to
+// the front. The watchdog lets keys through when the engine stops responding.
+void setKeyboardCapture(bool capture);
+bool keyboardCapture();
+
 // Number of events swallowed so far. The engine compares it with the Raw Input it
 // receives to detect systems where blocked input never reaches Raw Input.
 uint64_t blockedCount();

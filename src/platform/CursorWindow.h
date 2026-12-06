@@ -29,7 +29,16 @@ struct CursorVisual {
     bool clickLocked = false;
     HighlightAnim anim = HighlightAnim::None;
     double animProgress = 0.0;  // 0..1
+    bool ownerBadge = false;      // this pointer owns the real cursor (owner indicator)
+    int mark = 0;                 // brief click mark: 1 = sent as touch, 2 = dropped
+    double dwellProgress = -1.0;  // dwell click progress 0..1 (< 0: none)
 };
+
+// Creates a click-through capable top-level window of a registered class in the
+// same z-band as the pointers (the UI Access band when available, else top-most).
+// Used by the overlays (drawing, spotlight, magnifier), which must sit with the
+// pointers above the taskbar.
+HWND createBandWindow(ATOM atom, const wchar_t* className, DWORD exStyle, int x, int y, int w, int h, void* param);
 
 class CursorWindow {
 public:
@@ -47,6 +56,9 @@ public:
     void moveTo(int x, int y);
     void setVisible(bool visible);
     bool visible() const { return visible_; }
+    // Keeps the pointer out of screen recordings / sharing (Windows 10 2004+).
+    void setExcludeFromCapture(bool exclude);
+    static bool captureExclusionSupported();
     void bringToTop();
     // True when a visible window that is not one of our pointers (the taskbar, a
     // menu ...) is above this pointer. The engine then raises all pointers in a
@@ -91,6 +103,7 @@ private:
     int y_ = 0;
     bool visible_ = false;
     bool hasContent_ = false;
+    bool excludeCapture_ = false;
     std::vector<HWND> trails_;
 };
 

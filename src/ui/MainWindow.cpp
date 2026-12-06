@@ -9,9 +9,12 @@
 #include <set>
 
 #include "core/DeviceId.h"
+#include "core/Profiles.h"
 #include "platform/Log.h"
+#include "platform/Maintenance.h"
 #include "platform/Monitors.h"
 #include "platform/SecureDesktop.h"
+#include "platform/Tr.h"
 #include "platform/Win.h"
 
 namespace mm::ui {
@@ -21,18 +24,6 @@ constexpr int kClientW = 940;
 constexpr int kClientH = 640;
 constexpr UINT_PTR kSaveTimer = 1;
 MainWindow* g_window = nullptr;  // for the foreground WinEvent callback
-
-const wchar_t* kindText(DeviceKind k) {
-    switch (k) {
-        case DeviceKind::Mouse: return L"マウス";
-        case DeviceKind::AbsoluteMouse: return L"絶対座標";
-        case DeviceKind::Touchpad: return L"タッチパッド";
-        case DeviceKind::Touchscreen: return L"タッチ";
-        case DeviceKind::Pen: return L"ペン";
-        case DeviceKind::Synthetic: return L"合成入力";
-        default: return L"-";
-    }
-}
 
 std::wstring lower(std::wstring s) {
     if (!s.empty()) CharLowerBuffW(s.data(), static_cast<DWORD>(s.size()));
@@ -89,10 +80,17 @@ bool MainWindow::create() {
     wc.hIconSm = makeAppIcon(true, GetSystemMetrics(SM_CXSMICON));
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClassName, L"MultiMouse - ポインタ設定",
+    std::wstring title = safeMode_ ? std::wstring(tr(L"MultiMouse - ポインタ設定（セーフモード）"))
+                                   : std::wstring(tr(L"MultiMouse - ポインタ設定"));
+    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClassName, title.c_str(),
                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, CW_USEDEFAULT,
                             CW_USEDEFAULT, 200, 200, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) return false;
+    // A copy started by the helper service has UI Access, and Windows then drops these
+    // messages from ordinary processes (the setup closing it, a second instance) unless
+    // they are allowed.
+    ChangeWindowMessageFilterEx(hwnd_, WM_MM_EXIT_FOR_UNINSTALL, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_MM_SHOW_SETTINGS, MSGFLT_ALLOW, nullptr);
     layout_.init(hwnd_);
     RECT rc{0, 0, layout_.px(kClientW), layout_.px(kClientH)};
     AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, WS_EX_CONTROLPARENT,
@@ -104,9 +102,11 @@ bool MainWindow::create() {
     snapshot_ = store_.snapshot();
     buildFrame();
     buildPages();
+    applyFeatureVisibility();
+    featureState_ = engine_.featureState();
     worker_.start();
     tray_.create(hwnd_, WM_MM_TRAY);
-    tray_.setState(snapshot_.global.enabled, engine_.active());
+    tray_.setState(snapshot_.global.enabled, !safeMode_ && engine_.active());
     g_window = this;
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundProc, 0, 0,
                                       WINEVENT_OUTOFCONTEXT);
@@ -122,6 +122,7 @@ void MainWindow::showWindow() {
 }
 
 bool MainWindow::preTranslate(MSG* msg) {
+    if (deviceTest_ && deviceTest_->preTranslate(msg)) return true;
     if (!hwnd_ || !IsWindowVisible(hwnd_)) return false;
     return IsDialogMessageW(hwnd_, msg) != FALSE;
 }
@@ -129,11 +130,11 @@ bool MainWindow::preTranslate(MSG* msg) {
 // ====================================================================== frame
 
 void MainWindow::buildFrame() {
-    HWND title = layout_.add(hwnd_, L"STATIC", L"ポインタ / デバイス", WS_VISIBLE, 0, 12, 10, 316, 20);
+    HWND title = layout_.add(hwnd_, L"STATIC", tr(L"ポインタ / デバイス"), WS_VISIBLE, 0, 12, 10, 316, 20);
     layout_.setBold(title);
     filter_ = layout_.add(hwnd_, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 12, 34, 316,
                           24, nextId_++);
-    SendMessageW(filter_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"名前・タグ・デバイス名で絞り込み"));
+    SendMessageW(filter_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tr(L"名前・タグ・デバイス名で絞り込み")));
 
     list_ = layout_.add(hwnd_, WC_LISTVIEWW, L"",
                         WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
@@ -142,7 +143,7 @@ void MainWindow::buildFrame() {
     struct Col {
         const wchar_t* text;
         int w;
-    } cols[] = {{L"名前", 120}, {L"種類", 62}, {L"状態", 56}, {L"タグ", 70}};
+    } cols[] = {{tr(L"名前"), 120}, {tr(L"種類"), 62}, {tr(L"状態"), 56}, {tr(L"タグ"), 70}};
     for (int i = 0; i < 4; ++i) {
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -151,7 +152,7 @@ void MainWindow::buildFrame() {
         ListView_InsertColumn(list_, i, &c);
     }
 
-    showUnused_ = layout_.add(hwnd_, WC_BUTTONW, L"ポインタを持たないデバイスも表示する",
+    showUnused_ = layout_.add(hwnd_, WC_BUTTONW, tr(L"ポインタを持たないデバイスも表示する"),
                               WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, 12, 512, 316, 24, nextId_++);
     actions_[showUnused_] = [this] {
         bool on = getCheck(showUnused_) == BST_CHECKED;
@@ -164,26 +165,38 @@ void MainWindow::buildFrame() {
 
     tagCombo_ = layout_.add(hwnd_, WC_COMBOBOXW, L"", WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 12,
                             542, 200, 240, nextId_++);
-    HWND tagBtn = layout_.add(hwnd_, WC_BUTTONW, L"タグでハイライト", WS_VISIBLE | WS_TABSTOP, 0, 218, 541, 110, 26,
+    HWND tagBtn = layout_.add(hwnd_, WC_BUTTONW, tr(L"タグでハイライト"), WS_VISIBLE | WS_TABSTOP, 0, 218, 541, 110, 26,
                               nextId_++);
     actions_[tagBtn] = [this] { highlightTag(); };
-    HWND ident = layout_.add(hwnd_, WC_BUTTONW, L"識別", WS_VISIBLE | WS_TABSTOP, 0, 12, 574, 72, 28, nextId_++);
+    HWND ident = layout_.add(hwnd_, WC_BUTTONW, tr(L"識別"), WS_VISIBLE | WS_TABSTOP, 0, 12, 574, 72, 28, nextId_++);
     actions_[ident] = [this] { engine_.identify(); };
-    HWND hl = layout_.add(hwnd_, WC_BUTTONW, L"ハイライト", WS_VISIBLE | WS_TABSTOP, 0, 88, 574, 76, 28, nextId_++);
+    HWND hl = layout_.add(hwnd_, WC_BUTTONW, tr(L"ハイライト"), WS_VISIBLE | WS_TABSTOP, 0, 88, 574, 76, 28, nextId_++);
     actions_[hl] = [this] { highlightSelected(); };
-    HWND del = layout_.add(hwnd_, WC_BUTTONW, L"設定を削除", WS_VISIBLE | WS_TABSTOP, 0, 168, 574, 78, 28, nextId_++);
+    HWND del = layout_.add(hwnd_, WC_BUTTONW, tr(L"設定を削除"), WS_VISIBLE | WS_TABSTOP, 0, 168, 574, 78, 28, nextId_++);
     actions_[del] = [this] { deleteSelected(); };
-    HWND hide = layout_.add(hwnd_, WC_BUTTONW, L"閉じる", WS_VISIBLE | WS_TABSTOP, 0, 250, 574, 78, 28, nextId_++);
+    HWND hide = layout_.add(hwnd_, WC_BUTTONW, tr(L"閉じる"), WS_VISIBLE | WS_TABSTOP, 0, 250, 574, 78, 28, nextId_++);
     actions_[hide] = [this] { ShowWindow(hwnd_, SW_HIDE); };
 
     tab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592,
                        nextId_++);
-    const wchar_t* tabs[] = {L"一般", L"移動", L"ウィンドウ・タブ", L"ディスプレイ", L"外観", L"ハイライト", L"Windows設定"};
+    const wchar_t* tabs[] = {tr(L"一般"),   tr(L"移動"),       tr(L"ボタン"),   tr(L"ウィンドウ・タブ"), tr(L"ディスプレイ"),
+                             tr(L"外観"),   tr(L"ハイライト"), tr(L"補助"),     tr(L"Windows設定")};
+    static_assert(sizeof(tabs) / sizeof(tabs[0]) == PageCount, "one tab per page");
     for (int i = 0; i < PageCount; ++i) {
         TCITEMW t{};
         t.mask = TCIF_TEXT;
         t.pszText = const_cast<wchar_t*>(tabs[i]);
         TabCtrl_InsertItem(tab_, i, &t);
+    }
+    globalTab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592, nextId_++);
+    const wchar_t* gtabs[] = {tr(L"基本"),       tr(L"機能"),         tr(L"発表・共同作業"),
+                              tr(L"デバイス"),   tr(L"プロファイル"), tr(L"メンテナンス")};
+    static_assert(sizeof(gtabs) / sizeof(gtabs[0]) == GPageCount, "one tab per global page");
+    for (int i = 0; i < GPageCount; ++i) {
+        TCITEMW t{};
+        t.mask = TCIF_TEXT;
+        t.pszText = const_cast<wchar_t*>(gtabs[i]);
+        TabCtrl_InsertItem(globalTab_, i, &t);
     }
     status_ = layout_.add(hwnd_, L"STATIC", L"", WS_VISIBLE | SS_ENDELLIPSIS, 0, 12, 612, 916, 20);
 }
@@ -205,7 +218,7 @@ void MainWindow::refreshList() {
     Row g;
     g.global = true;
     g.key = "*global*";
-    g.name = "⚙ 全体設定";
+    g.name = narrow(std::wstring(tr(L"⚙ 全体設定")));
     rows.push_back(g);
 
     auto statusFor = [&](const std::string& key) -> const DeviceStatus* {
@@ -235,7 +248,7 @@ void MainWindow::refreshList() {
             // Another collection of the same device carries its pointer.
             if (!showUnused) continue;
             r.unused = true;
-            r.name = "(未使用) " + ps.name;
+            r.name = narrow(std::wstring(tr(L"(未使用) "))) + ps.name;
         }
         if (s) {
             r.connected = true;
@@ -269,7 +282,7 @@ void MainWindow::refreshList() {
         r.path = s.path;
         r.activePointers = s.activePointers;
         r.editable = !isDigitizer(s.kind);
-        r.name = (isDigitizer(s.kind) ? "(接触待ち) " : "(未使用) ") + r.product;
+        r.name = narrow(std::wstring(isDigitizer(s.kind) ? tr(L"(接触待ち) ") : tr(L"(未使用) "))) + r.product;
         body.push_back(std::move(r));
     }
 
@@ -306,8 +319,8 @@ void MainWindow::refreshList() {
         it.lParam = static_cast<LPARAM>(i);
         ListView_InsertItem(list_, &it);
         if (!r.global) {
-            std::wstring kind = kindText(r.kind);
-            std::wstring state = r.activePointers > 0 ? L"使用中" : r.connected ? L"接続" : L"未接続";
+            std::wstring kind = deviceKindText(r.kind);
+            std::wstring state = r.activePointers > 0 ? tr(L"使用中") : r.connected ? tr(L"接続") : tr(L"未接続");
             std::wstring tags = widen(joinTags(r.tags));
             ListView_SetItemText(list_, static_cast<int>(i), 1, kind.data());
             ListView_SetItemText(list_, static_cast<int>(i), 2, state.data());
@@ -358,11 +371,22 @@ void MainWindow::onSelectionChanged() {
 void MainWindow::showPageFor(const Row* row) {
     bool global = row && row->global;
     ShowWindow(tab_, global ? SW_HIDE : SW_SHOW);
-    ShowWindow(globalPage_, global ? SW_SHOW : SW_HIDE);
+    ShowWindow(globalTab_, global ? SW_SHOW : SW_HIDE);
     int tab = TabCtrl_GetCurSel(tab_);
     for (int i = 0; i < PageCount; ++i) {
         ShowWindow(pages_[i], !global && i == tab ? SW_SHOW : SW_HIDE);
         EnableWindow(pages_[i], row && row->editable);
+    }
+    int gtab = TabCtrl_GetCurSel(globalTab_);
+    for (int i = 0; i < GPageCount; ++i) ShowWindow(gpages_[i], global && i == gtab ? SW_SHOW : SW_HIDE);
+}
+
+void MainWindow::applyFeatureVisibility() {
+    const GlobalSettings& g = snapshot_.global;
+    for (const auto& c : scoped_) {
+        bool any = false;
+        for (Feature f : c.features) any = any || featureOn(g, f);
+        ShowWindow(c.hwnd, any != c.inverse ? SW_SHOWNA : SW_HIDE);
     }
 }
 
@@ -376,6 +400,7 @@ void MainWindow::loadCurrent() {
             if (b.load) b.load(global_);
         }
         updateSecureStatus();
+        updateMaintenanceStatus();
     } else {
         auto it = snapshot_.pointers.find(row->key);
         if (it != snapshot_.pointers.end()) {
@@ -386,16 +411,16 @@ void MainWindow::loadCurrent() {
         for (auto& b : pointerBindings_.items) {
             if (b.load) b.load(current_);
         }
-        std::wstring info = L"デバイス: " + widen(row->product.empty() ? current_.product : row->product) + L"\r\n";
-        info += L"種類: " + std::wstring(kindText(row->kind)) + L"\r\n";
+        std::wstring info = trf(L"デバイス: %1", {widen(row->product.empty() ? current_.product : row->product)}) + L"\r\n";
+        info += trf(L"種類: %1", {deviceKindText(row->kind)}) + L"\r\n";
         DeviceIdentity id = parseDeviceIdentity(row->key);
         std::string vp = formatVidPid(id);
         if (!vp.empty()) info += L"ID: " + widen(vp) + L"\r\n";
-        info += L"設定キー: " + widen(row->key);
-        if (!row->editable) info += L"\r\n\r\nペン・タッチは接触(ペン先)が検出されると、接触ごとにポインタと設定が作られます。";
+        info += trf(L"設定キー: %1", {widen(row->key)});
+        if (!row->editable) info += std::wstring(L"\r\n\r\n") + tr(L"ペン・タッチは接触(ペン先)が検出されると、接触ごとにポインタと設定が作られます。");
         setText(infoLabel_, info);
         bool digitizer = isDigitizer(row->kind);
-        setText(kindNote_, digitizer ? L"※ ペン・タッチの操作自体はWindowsが直接処理します。ここでは表示と割り当て先を設定します。"
+        setText(kindNote_, digitizer ? tr(L"※ ペン・タッチの操作自体はWindowsが直接処理します。ここでは表示と割り当て先を設定します。")
                                      : L"");
         updateTargetStatus();
     }
@@ -478,11 +503,19 @@ void MainWindow::commitGlobal() {
     GlobalSettings g = global_;
     store_.modify([&](AppConfig& c) { c.global = g; }, hwnd_);
     snapshot_.global = g;
-    if (before.toggleHotkey != g.toggleHotkey || before.highlightHotkey != g.highlightHotkey ||
-        before.identifyHotkey != g.identifyHotkey || before.menuHotkey != g.menuHotkey) {
+    bool featuresChanged = before.disabledFeatures != g.disabledFeatures;
+    if (featuresChanged || before.toggleHotkey != g.toggleHotkey || before.highlightHotkey != g.highlightHotkey ||
+        before.identifyHotkey != g.identifyHotkey || before.menuHotkey != g.menuHotkey ||
+        before.gatherHotkey != g.gatherHotkey || before.annotateHotkey != g.annotateHotkey ||
+        before.spotlightHotkey != g.spotlightHotkey || before.magnifierHotkey != g.magnifierHotkey ||
+        before.lockOthersHotkey != g.lockOthersHotkey) {
         if (onHotkeysChanged) onHotkeysChanged();
     }
-    if (before.enabled != g.enabled) tray_.setState(g.enabled, engine_.active());
+    if (featuresChanged) {
+        applyFeatureVisibility();
+        refreshControls();
+    }
+    if (before.enabled != g.enabled) tray_.setState(g.enabled, !safeMode_ && engine_.active());
     scheduleSave();
 }
 
@@ -498,8 +531,9 @@ void MainWindow::toggleEnabled() {
     global_.enabled = enabled;
     const Row* row = currentRow();
     if (row && row->global) loadCurrent();
-    tray_.setState(enabled, engine_.active());
-    tray_.balloon(L"MultiMouse", enabled ? L"マルチポインタを有効にしました" : L"マルチポインタを無効にしました（通常のマウスに戻りました）");
+    tray_.setState(enabled, !safeMode_ && engine_.active());
+    tray_.balloon(L"MultiMouse", enabled ? tr(L"マルチポインタを有効にしました")
+                                         : tr(L"マルチポインタを無効にしました（通常のマウスに戻りました）"));
     updateStatusText();
     scheduleSave();
 }
@@ -526,7 +560,8 @@ void MainWindow::highlightTag() {
 void MainWindow::deleteSelected() {
     const Row* row = currentRow();
     if (!row || row->global || !row->configured) return;
-    std::wstring msg = L"「" + widen(row->name) + L"」の設定を削除しますか？\n接続中のデバイスは次に使ったときに初期設定で作り直されます。";
+    std::wstring msg = trf(L"「%1」の設定を削除しますか？\n接続中のデバイスは次に使ったときに初期設定で作り直されます。",
+                           {widen(row->name)});
     if (MessageBoxW(hwnd_, msg.c_str(), L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     std::string key = row->key;
     store_.modify([&](AppConfig& c) { c.pointers.erase(key); });
@@ -560,8 +595,10 @@ void MainWindow::browseRoleImage() {
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd_;
-    ofn.lpstrFilter =
-        L"カーソル・画像 (*.cur;*.ani;*.ico;*.png;*.bmp;*.gif)\0*.cur;*.ani;*.ico;*.png;*.bmp;*.gif\0すべてのファイル\0*.*\0";
+    std::wstring filter = std::wstring(tr(L"カーソル・画像 (*.cur;*.ani;*.ico;*.png;*.bmp;*.gif)")) + L'\0' +
+                          L"*.cur;*.ani;*.ico;*.png;*.bmp;*.gif" + L'\0' + tr(L"すべてのファイル") + L'\0' + L"*.*" +
+                          L'\0' + L'\0';
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -580,6 +617,7 @@ void CALLBACK MainWindow::foregroundProc(HWINEVENTHOOK, DWORD, HWND w, LONG, LON
     GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId() || isShellWindow(w) || GetWindowTextLengthW(w) == 0) return;
     self->lastForeground_ = w;
+    self->onForegroundChanged(w);
 }
 
 void MainWindow::showTrayMenu() {
@@ -597,10 +635,37 @@ void MainWindow::showTrayMenu() {
     };
 
     TrayMenuModel m;
-    m.enabled = snapshot_.global.enabled;
+    const GlobalSettings& g = snapshot_.global;
+    m.enabled = g.enabled;
+    m.safeMode = safeMode_;
     m.confineSuspended = engine_.confinementSuspended();
-    m.toggleHotkey = widen(snapshot_.global.toggleHotkey);
-    m.identifyHotkey = widen(snapshot_.global.identifyHotkey);
+    m.toggleHotkey = widen(g.toggleHotkey);
+    m.identifyHotkey = widen(g.identifyHotkey);
+    if (!safeMode_) {
+        featureState_ = engine_.featureState();
+        m.gather = featureOn(g, Feature::Gather);
+        m.gatherHotkey = widen(g.gatherHotkey);
+        m.annotation = featureOn(g, Feature::Annotation);
+        m.annotating = featureState_.annotating;
+        m.annotationShown = featureState_.annotationShown;
+        m.annotateHotkey = widen(g.annotateHotkey);
+        m.spotlight = featureOn(g, Feature::Spotlight);
+        m.spotlightOn = featureState_.spotlight;
+        m.magnifierOn = featureState_.magnifier;
+        m.spotlightHotkey = widen(g.spotlightHotkey);
+        m.magnifierHotkey = widen(g.magnifierHotkey);
+        m.priority = featureOn(g, Feature::Priority);
+        m.othersLocked = featureState_.othersLocked;
+        m.lockHotkey = widen(g.lockOthersHotkey);
+        m.deviceTest = featureOn(g, Feature::DeviceTest);
+    }
+    m.profiles = featureOn(g, Feature::Profiles);
+    trayProfiles_.clear();
+    for (const auto& pe : snapshot_.profiles) {
+        if (pe.name == g.activeProfile) m.activeProfile = static_cast<int>(trayProfiles_.size());
+        trayProfiles_.push_back(pe.name);
+        m.profileNames.push_back(widen(pe.name));
+    }
     trayFixExe_.clear();
     trayFixTitle_.clear();
     if (lastForeground_ && IsWindow(lastForeground_)) {
@@ -626,10 +691,9 @@ void MainWindow::showTrayMenu() {
         e.item.connected = s != nullptr;
         e.item.fixed = ps.target.mode == WindowTargetMode::Fixed;
         if (e.item.fixed) {
-            std::string what = !ps.target.tabContains.empty() ? "タブ「" + ps.target.tabContains + "」"
-                               : !ps.target.titleContains.empty() ? "「" + ps.target.titleContains + "」"
-                                                                  : ps.target.process;
-            e.item.fixedText = widen(what);
+            e.item.fixedText = !ps.target.tabContains.empty() ? trf(L"タブ「%1」", {widen(ps.target.tabContains)})
+                               : !ps.target.titleContains.empty() ? trf(L"「%1」", {widen(ps.target.titleContains)})
+                                                                  : widen(ps.target.process);
             if (e.item.fixedText.size() > 40) e.item.fixedText = e.item.fixedText.substr(0, 40) + L"…";
         }
         e.item.confine = ps.target.confine;
@@ -668,15 +732,28 @@ void MainWindow::onTrayCommand(UINT cmd) {
         case IDM_TRAY_UNCONFINE: {
             bool lift = !engine_.confinementSuspended();
             engine_.setConfinementSuspended(lift);
-            tray_.balloon(L"MultiMouse", lift ? L"すべてのポインタがどのウィンドウ・ディスプレイにも移動できるようにしました。"
-                                                L"もう一度選ぶと元の制限に戻ります。"
-                                              : L"ウィンドウ・ディスプレイの制限を元に戻しました。");
+            tray_.balloon(L"MultiMouse", lift ? tr(L"すべてのポインタがどのウィンドウ・ディスプレイにも移動できるようにしました。"
+                                                   L"もう一度選ぶと元の制限に戻ります。")
+                                              : tr(L"ウィンドウ・ディスプレイの制限を元に戻しました。"));
             return;
         }
+        case IDM_TRAY_GATHER: engine_.gather(""); return;
+        case IDM_TRAY_ANNOTATE: engine_.toggleAnnotation(); return;
+        case IDM_TRAY_ANNOTATE_CLEAR: engine_.clearAnnotation(); return;
+        case IDM_TRAY_SPOTLIGHT: engine_.toggleSpotlight(); return;
+        case IDM_TRAY_MAGNIFIER: engine_.toggleMagnifier(); return;
+        case IDM_TRAY_LOCK_OTHERS: engine_.toggleLockOthers(); return;
+        case IDM_TRAY_DEVICE_TEST: openDeviceTest(); return;
+        case IDM_TRAY_PROFILE_NONE: profileDetach(); return;
         case IDM_TRAY_EXIT:
             if (onExit) onExit();
             return;
         default: break;
+    }
+    if (cmd >= IDM_TRAY_PROFILE && cmd < IDM_TRAY_PROFILE + 100) {
+        size_t i = cmd - IDM_TRAY_PROFILE;
+        if (i < trayProfiles_.size()) profileSwitch(trayProfiles_[i]);
+        return;
     }
     if (cmd < IDM_TRAY_POINTER) return;
     size_t index = (cmd - IDM_TRAY_POINTER) / kTrayPointerStride;
@@ -726,16 +803,47 @@ void MainWindow::openPointerPage(const std::string& key, int page) {
 }
 
 void MainWindow::maybeOfferService() {
+    if (safeMode_) return;
+    // After an update the service's copy of the program is outdated: offer to update it once per version.
+    secure_desktop::State state = secure_desktop::queryState();
+    // MultiMouse installed for all users by the setup: the service uses that program
+    // and the setup keeps it up to date, a different copy here never replaces it.
+    bool setupManagedService =
+        GetFileAttributesW((secure_desktop::installDir() + L"\\install.json").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW((secure_desktop::installDir() + L"\\installed-by-multimouse.txt").c_str()) ==
+            INVALID_FILE_ATTRIBUTES;
+    if (state != secure_desktop::State::NotInstalled && state != secure_desktop::State::Unknown &&
+        !secure_desktop::installedCopyMatches() && !setupManagedService) {
+        wchar_t seen[32] = {};
+        DWORD size = sizeof(seen);
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\MultiMouse", L"ServiceUpdatePrompt", RRF_RT_REG_SZ, nullptr, seen,
+                     &size);
+        std::wstring version = widen(MM_VERSION);
+        if (version != seen) {
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\MultiMouse", L"ServiceUpdatePrompt", REG_SZ, version.c_str(),
+                            static_cast<DWORD>((version.size() + 1) * sizeof(wchar_t)));
+            if (MessageBoxW(hwnd_,
+                            tr(L"補助サービスが使っているプログラムが古いままです（ロック画面・管理者のウィンドウでの表示に"
+                               L"使われます）。今すぐ更新しますか？（管理者の確認が必要です）"),
+                            L"MultiMouse", MB_ICONQUESTION | MB_YESNO) == IDYES) {
+                runSecureCommand(true);
+            }
+        }
+        return;
+    }
     if (snapshot_.global.servicePrompted || hasUiAccess() || isProcessElevated()) return;
+    // Installed with the setup: the user chose about the service there.
+    InstallManifest installed;
+    if (maintenance::readInstallManifest(installed)) return;
     store_.modify([](AppConfig& c) { c.global.servicePrompted = true; }, hwnd_);
     snapshot_.global.servicePrompted = true;
     global_.servicePrompted = true;
     scheduleSave();
     if (secure_desktop::queryState() != secure_desktop::State::NotInstalled) return;
     int r = MessageBoxW(hwnd_,
-                        L"ロック画面、タスクマネージャーなどの管理者のウィンドウ、タスクバーの上でもポインタを正しく"
-                        L"表示・操作するには、MultiMouse の補助サービスが必要です（管理者の確認が必要です）。\n\n"
-                        L"今すぐ有効にしますか？（後から「全体設定」でも変更できます）",
+                        tr(L"ロック画面、タスクマネージャーなどの管理者のウィンドウ、タスクバーの上でもポインタを正しく"
+                           L"表示・操作するには、MultiMouse の補助サービスが必要です（管理者の確認が必要です）。\n\n"
+                           L"今すぐ有効にしますか？（後から「全体設定」の「メンテナンス」でも変更できます）"),
                         L"MultiMouse", MB_ICONQUESTION | MB_YESNO);
     if (r == IDYES) runSecureCommand(true);
 }
@@ -748,11 +856,18 @@ void MainWindow::updateStatusText() {
     for (const auto& s : st) perDevice[s.group] = std::max(perDevice[s.group], s.activePointers);
     int active = 0;
     for (const auto& [g, n] : perDevice) active += n;
-    std::wstring state = !snapshot_.global.enabled ? L"無効" : engine_.active() ? L"動作中" : L"一時停止中（ロック画面・UACの画面）";
-    std::wstring rights = isProcessElevated() ? L"管理者" : hasUiAccess() ? L"UI Access" : L"標準";
-    std::wstring text = L"状態: " + state + L"    デバイス: " + std::to_wstring(perDevice.size()) + L"    表示中のポインタ: " +
-                        std::to_wstring(active) + L"    権限: " + rights + L"    名前を表示: " +
-                        widen(snapshot_.global.identifyHotkey) + L"    メニュー: " + widen(snapshot_.global.menuHotkey);
+    std::wstring state = safeMode_                   ? tr(L"セーフモード（ポインタの機能は停止中）")
+                         : !snapshot_.global.enabled ? tr(L"無効")
+                         : engine_.active()          ? tr(L"動作中")
+                                                     : tr(L"一時停止中（ロック画面・UACの画面）");
+    std::wstring rights = isProcessElevated() ? tr(L"管理者") : hasUiAccess() ? tr(L"UI Access") : tr(L"標準");
+    std::wstring text = trf(L"状態: %1    デバイス: %2    表示中のポインタ: %3    権限: %4",
+                            {state, std::to_wstring(perDevice.size()), std::to_wstring(active), rights});
+    if (featureOn(snapshot_.global, Feature::Profiles) && !snapshot_.global.activeProfile.empty()) {
+        text += L"    " + trf(L"プロファイル: %1", {widen(snapshot_.global.activeProfile)});
+    }
+    text += L"    " + trf(L"名前を表示: %1    メニュー: %2",
+                          {widen(snapshot_.global.identifyHotkey), widen(snapshot_.global.menuHotkey)});
     setText(status_, text);
 }
 
@@ -761,11 +876,11 @@ void MainWindow::updateSecureStatus() {
     secure_desktop::State st = secure_desktop::queryState();
     bool installed = st != secure_desktop::State::NotInstalled;
     bool outdated = installed && !secure_desktop::installedCopyMatches();
-    std::wstring text = std::wstring(L"状態: ") + secure_desktop::describe(st);
-    if (outdated) text += L"（プログラムの更新が必要）";
-    else if (st == secure_desktop::State::Running && !hasUiAccess() && !isProcessElevated()) text += L"（再起動で有効）";
+    std::wstring text = trf(L"状態: %1", {secure_desktop::describe(st)});
+    if (outdated) text += tr(L"（プログラムの更新が必要）");
+    else if (st == secure_desktop::State::Running && !hasUiAccess() && !isProcessElevated()) text += tr(L"（再起動で有効）");
     setText(secureStatus_, text);
-    setText(secureOn_, !installed ? L"オンにする" : outdated ? L"更新する" : L"設定を反映");
+    setText(secureOn_, !installed ? tr(L"オンにする") : outdated ? tr(L"更新する") : tr(L"設定を反映"));
     EnableWindow(secureOff_, installed);
 }
 
@@ -775,7 +890,7 @@ void MainWindow::runSecureCommand(bool enable) {
     secure_desktop::State st = secure_desktop::queryState();
     std::wstring args;
     if (!enable) {
-        if (MessageBoxW(hwnd_, L"ロック画面・サインイン画面でのポインタ表示をオフにしますか？", L"MultiMouse",
+        if (MessageBoxW(hwnd_, tr(L"ロック画面・サインイン画面でのポインタ表示をオフにしますか？"), L"MultiMouse",
                         MB_ICONQUESTION | MB_YESNO) != IDYES) {
             return;
         }
@@ -790,9 +905,10 @@ void MainWindow::runSecureCommand(bool enable) {
     std::wstring text = secure_desktop::describeExitCode(code);
     bool restart = code == secure_desktop::kOk && enable && !hasUiAccess() && !isProcessElevated();
     if (code == secure_desktop::kOk && enable) {
-        text += L"\n\nロック画面（Windows キー + L）・サインイン画面・管理者のウィンドウ・タスクバーの上でも、"
-                L"マウスごとのポインタが表示されます。\n画像カーソルは Program Files 内にコピーしたものを使います。";
-        if (restart) text += L"\n\nMultiMouse を再起動して有効にします。";
+        text += std::wstring(L"\n\n") +
+                tr(L"ロック画面（Windows キー + L）・サインイン画面・管理者のウィンドウ・タスクバーの上でも、"
+                   L"マウスごとのポインタが表示されます。\n画像カーソルは Program Files 内にコピーしたものを使います。");
+        if (restart) text += std::wstring(L"\n\n") + tr(L"MultiMouse を再起動して有効にします。");
     }
     MessageBoxW(hwnd_, text.c_str(), L"MultiMouse", code == secure_desktop::kOk ? MB_ICONINFORMATION : MB_ICONWARNING);
     updateSecureStatus();
@@ -802,31 +918,36 @@ void MainWindow::runSecureCommand(bool enable) {
 void MainWindow::onNotify(NotifyCode code) {
     switch (code) {
         case NotifyCode::ElevatedWindow:
-            tray_.balloon(L"管理者権限のウィンドウ",
-                          L"管理者として実行中のウィンドウはクリックできません。「全体設定」で補助サービスをオンにしてください。");
+            tray_.balloon(tr(L"管理者権限のウィンドウ"),
+                          tr(L"管理者として実行中のウィンドウはクリックできません。「全体設定」の「メンテナンス」で"
+                             L"補助サービスをオンにしてください。"));
             break;
         case NotifyCode::ElevatedYield: {
             bool running = secure_desktop::queryState() == secure_desktop::State::Running;
-            tray_.balloon(L"管理者のウィンドウ",
-                          running ? L"タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。"
-                                    L"「全体設定」の補助サービスを更新して MultiMouse を再起動すると、そのまま使えます。"
-                                  : L"タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。"
-                                    L"「全体設定」で補助サービスをオンにすると、そのまま使えます。");
+            tray_.balloon(tr(L"管理者のウィンドウ"),
+                          running ? tr(L"タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。"
+                                       L"「メンテナンス」の補助サービスを更新して MultiMouse を再起動すると、そのまま使えます。")
+                                  : tr(L"タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。"
+                                       L"「メンテナンス」で補助サービスをオンにすると、そのまま使えます。"));
             break;
         }
         case NotifyCode::HookFailed:
-            MessageBoxW(hwnd_, L"マウスフックを登録できませんでした。ポインタは表示されますが、実カーソルも同時に動きます。",
+            MessageBoxW(hwnd_, tr(L"マウスフックを登録できませんでした。ポインタは表示されますが、実カーソルも同時に動きます。"),
                         L"MultiMouse", MB_ICONWARNING);
             break;
         case NotifyCode::WatchdogTripped:
-            tray_.balloon(L"MultiMouse", L"応答が遅れたため一時的に通常のマウスに戻しました。");
+            tray_.balloon(L"MultiMouse", tr(L"応答が遅れたため一時的に通常のマウスに戻しました。"));
             break;
         case NotifyCode::RawInputUnavailable:
             MessageBoxW(hwnd_,
-                        L"このPCでは、実カーソルを止めた状態でデバイスごとの入力(Raw Input)を受け取れませんでした。\n"
-                        L"安全のため通常のマウスに戻しました。ログフォルダの multimouse.log を添えて報告してください。\n"
-                        L"「全体設定」で有効にし直すと再試行します。",
+                        tr(L"このPCでは、実カーソルを止めた状態でデバイスごとの入力(Raw Input)を受け取れませんでした。\n"
+                           L"安全のため通常のマウスに戻しました。「メンテナンス」の「診断情報を保存」で作ったファイルを添えて"
+                           L"報告してください。\n「全体設定」で有効にし直すと再試行します。"),
                         L"MultiMouse", MB_ICONWARNING);
+            break;
+        case NotifyCode::AnnotationOn:
+            tray_.balloon(tr(L"書き込みモード"),
+                          tr(L"左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終了します。"));
             break;
     }
 }
@@ -883,6 +1004,11 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 if (code == EN_CHANGE) refreshList();
                 return 0;
             }
+            if (ctrl && ctrl == profileList_) {
+                if (code == LBN_SELCHANGE) setText(profileName_, widen(selectedProfile()));
+                else if (code == LBN_DBLCLK) profileSwitch(selectedProfile());
+                return 0;
+            }
             if (code == BN_CLICKED) {
                 auto it = actions_.find(ctrl);
                 if (it != actions_.end()) {
@@ -907,6 +1033,31 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (nm->hwndFrom == tab_ && nm->code == TCN_SELCHANGE) {
                 showPageFor(currentRow());
                 if (TabCtrl_GetCurSel(tab_) == PageTarget && targetRows_.empty()) refreshTargetList();
+                if (TabCtrl_GetCurSel(tab_) == PageAssist) fillKeyboardCombo();
+            } else if (nm->hwndFrom == globalTab_ && nm->code == TCN_SELCHANGE) {
+                showPageFor(currentRow());
+                if (TabCtrl_GetCurSel(globalTab_) == GPageMaintenance) {
+                    updateSecureStatus();
+                    updateMaintenanceStatus();
+                }
+            } else if (nm->hwndFrom == gestureList_ && nm->code == LVN_ITEMCHANGED) {
+                auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
+                if (!loading_ && (lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED) &&
+                    !(lv->uOldState & LVIS_SELECTED)) {
+                    selectedGesture_ = lv->iItem;
+                    loadGestureAction();
+                }
+            } else if (nm->hwndFrom == featureList_ && nm->code == LVN_ITEMCHANGED) {
+                auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
+                if (lv->uChanged & LVIF_STATE) {
+                    if ((lv->uNewState ^ lv->uOldState) & LVIS_STATEIMAGEMASK) onFeatureToggled(lv->iItem);
+                    if ((lv->uNewState & LVIS_SELECTED) && !(lv->uOldState & LVIS_SELECTED)) showFeatureDescription(lv->iItem);
+                }
+            } else if (nm->hwndFrom == ruleList_ && nm->code == LVN_ITEMCHANGED) {
+                auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
+                if ((lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED) && !(lv->uOldState & LVIS_SELECTED)) {
+                    onRulePicked(lv->iItem);
+                }
             } else if (nm->hwndFrom == targetList_ && nm->code == LVN_ITEMCHANGED) {
                 auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
                 if (!loading_ && (lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED) &&
@@ -950,6 +1101,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_MM_CONFIG_CHANGED: {
             AppConfig fresh = store_.snapshot();
+            bool featuresChanged = fresh.global.disabledFeatures != snapshot_.global.disabledFeatures;
             const Row* row = currentRow();
             bool reload = false;
             if (row && !row->global) {
@@ -960,6 +1112,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             refreshList();
             if (reload) loadCurrent();
             fillTagCombo();
+            if (featuresChanged) applyFeatureVisibility();
             return 0;
         }
         case WM_MM_NOTIFY:
@@ -972,8 +1125,14 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             onTargetListed(reinterpret_cast<TargetListing*>(lp));
             return 0;
         case WM_MM_ENGINE_STATE:
-            tray_.setState(snapshot_.global.enabled, wp != 0);
+            tray_.setState(snapshot_.global.enabled, !safeMode_ && wp != 0);
             updateStatusText();
+            return 0;
+        case WM_MM_FEATURE_STATE:
+            featureState_ = engine_.featureState();
+            return 0;
+        case WM_MM_UPDATE_RESULT:
+            onUpdateResult(reinterpret_cast<UpdateResult*>(lp));
             return 0;
         case WM_MM_SHOW_SETTINGS:
             showWindow();
@@ -982,10 +1141,18 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (onExit) onExit();
             return 0;
         case WM_HOTKEY:
-            if (wp == kHotkeyToggle) toggleEnabled();
-            else if (wp == kHotkeyHighlight) engine_.highlight({});
-            else if (wp == kHotkeyIdentify) engine_.identify();
-            else if (wp == kHotkeyMenu) showTrayMenu();
+            switch (static_cast<int>(wp)) {
+                case kHotkeyToggle: toggleEnabled(); break;
+                case kHotkeyHighlight: engine_.highlight({}); break;
+                case kHotkeyIdentify: engine_.identify(); break;
+                case kHotkeyMenu: showTrayMenu(); break;
+                case kHotkeyGather: engine_.gather(""); break;
+                case kHotkeyAnnotate: engine_.toggleAnnotation(); break;
+                case kHotkeySpotlight: engine_.toggleSpotlight(); break;
+                case kHotkeyMagnifier: engine_.toggleMagnifier(); break;
+                case kHotkeyLockOthers: engine_.toggleLockOthers(); break;
+                default: break;
+            }
             return 0;
         case WM_TIMER:
             if (wp == kSaveTimer) {
@@ -1012,6 +1179,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp && onExit) onExit();
             return 0;
         case WM_DESTROY:
+            if (deviceTest_) deviceTest_->close();
             store_.removeListener(hwnd_);
             return 0;
     }

@@ -15,6 +15,16 @@ enum : UINT {
     IDM_TRAY_EXIT,
     IDM_TRAY_IDENTIFY,
     IDM_TRAY_UNCONFINE,
+    IDM_TRAY_GATHER,
+    IDM_TRAY_ANNOTATE,
+    IDM_TRAY_ANNOTATE_CLEAR,
+    IDM_TRAY_SPOTLIGHT,
+    IDM_TRAY_MAGNIFIER,
+    IDM_TRAY_LOCK_OTHERS,
+    IDM_TRAY_DEVICE_TEST,
+    IDM_TRAY_PROFILE_NONE,
+    // Profiles: IDM_TRAY_PROFILE + index.
+    IDM_TRAY_PROFILE = 40500,
     // Per pointer: IDM_TRAY_POINTER + index * kTrayPointerStride + TrayPointerAction.
     IDM_TRAY_POINTER = 41000,
 };
@@ -42,11 +52,31 @@ struct TrayPointerItem {
 
 struct TrayMenuModel {
     bool enabled = true;
+    bool safeMode = false;
     bool confineSuspended = false;
     std::wstring toggleHotkey;
     std::wstring identifyHotkey;
     std::wstring previousWindow;  // title of the window in front before the menu ("" = none)
     std::vector<TrayPointerItem> pointers;
+    // Screen tools (shown only when their feature is on).
+    bool gather = false;
+    std::wstring gatherHotkey;
+    bool annotation = false;
+    bool annotating = false;
+    bool annotationShown = false;
+    std::wstring annotateHotkey;
+    bool spotlight = false;  // spotlight and magnifier
+    bool spotlightOn = false;
+    bool magnifierOn = false;
+    std::wstring spotlightHotkey;
+    std::wstring magnifierHotkey;
+    bool priority = false;
+    bool othersLocked = false;
+    std::wstring lockHotkey;
+    bool deviceTest = false;
+    bool profiles = false;
+    std::vector<std::wstring> profileNames;
+    int activeProfile = -1;
 };
 
 // Generated at runtime (no binary resources needed). `active` selects the colour.

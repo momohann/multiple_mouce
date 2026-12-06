@@ -16,11 +16,15 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Upload MultiMouse.exe
+      - name: Upload setup, portable zip and program
         uses: actions/upload-artifact@v4
         with:
           name: MultiMouse-win64
-          path: build/Release/MultiMouse.exe
+          if-no-files-found: error
+          path: |
+            build/bin/MultiMouse-Setup.exe
+            build/bin/MultiMouse-portable.zip
+            build/bin/MultiMouse.exe
 
   linux-core-and-mingw:
     runs-on: ubuntu-latest
@@ -37,3 +41,4 @@ jobs:
         run: |
           cmake -S . -B build-mingw -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release -DMM_BUILD_TESTS=OFF
           cmake --build build-mingw
+          ls -l build-mingw/bin/MultiMouse.exe build-mingw/bin/MultiMouse-Setup.exe build-mingw/bin/MultiMouse-portable.zip

@@ -85,6 +85,21 @@ double windowsEppGain(double magnitude, int speed, const WindowsCurve& curve) {
     return slope / kCurveNormalization * sliderFactor;
 }
 
+double evaluateSpeedCurve(const std::vector<SpeedPoint>& pts, double in) {
+    if (pts.empty()) return 1.0;
+    if (in <= pts.front().in) return pts.front().out;
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const SpeedPoint& a = pts[i - 1];
+        const SpeedPoint& b = pts[i];
+        if (in <= b.in) {
+            double span = b.in - a.in;
+            if (span <= 0.0) return b.out;
+            return a.out + (b.out - a.out) * (in - a.in) / span;
+        }
+    }
+    return pts.back().out;  // flat beyond the last point
+}
+
 PointD computeMotion(int dx, int dy, const MotionParams& p) {
     const MovementSettings& m = p.movement;
     double fx = dx;
@@ -107,6 +122,14 @@ PointD computeMotion(int dx, int dy, const MotionParams& p) {
             if (m.accelCap > 0) gain = std::min(gain, m.accelCap);
             gain *= m.sensitivity;
             out = {fx * gain * m.xScale, fy * gain * m.yScale};
+            break;
+        }
+        case MovementMode::Curve: {
+            // Speed = length of this report's movement; separate gains per axis.
+            double mag = std::sqrt(fx * fx + fy * fy);
+            double gx = evaluateSpeedCurve(m.curveX, mag);
+            double gy = m.curveSeparateY ? evaluateSpeedCurve(m.curveY, mag) : gx;
+            out = {fx * gx, fy * gy};
             break;
         }
     }

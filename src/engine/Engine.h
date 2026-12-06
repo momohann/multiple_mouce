@@ -33,6 +33,45 @@ struct PointerInfo {
     bool hiddenByApp = false;  // hidden because a game / video hid the cursor
 };
 
+// A keyboard (for pairing a keyboard with a pointer).
+struct KeyboardInfo {
+    std::string key;   // stable device key
+    std::string name;
+};
+
+// Live input of one device for the device test window.
+struct DeviceTestInfo {
+    std::string key;
+    std::string name;
+    DeviceKind kind = DeviceKind::Unknown;
+    bool keyboard = false;
+    uint64_t events = 0;
+    int rate = 0;                 // events per second
+    int lastDx = 0, lastDy = 0;   // last relative movement (mice)
+    long long sumX = 0, sumY = 0; // movement since the test started
+    unsigned buttons = 0;         // buttons held (bit per button)
+    unsigned pressedEver = 0;     // buttons pressed at least once
+    int wheel = 0, hwheel = 0;    // wheel since the test started
+    double x = -1, y = -1;        // digitizers / absolute devices: 0..1
+    double pressure = -1;
+    bool tip = false, inRange = false, eraser = false, barrel = false;
+    int contacts = 0;
+    unsigned lastKey = 0;         // keyboards: last virtual key
+    uint64_t lastTick = 0;
+    // internal
+    uint64_t secondStart = 0;
+    int secondCount = 0;
+};
+
+// Screen tools state (for the tray menu).
+struct FeatureState {
+    bool annotating = false;       // drawing mode
+    bool annotationShown = false;  // drawings visible
+    bool spotlight = false;
+    bool magnifier = false;
+    bool othersLocked = false;
+};
+
 struct EngineOptions {
     // Runs on the secure desktop (lock / sign-in screen, UAC) as SYSTEM: never
     // touches per-user Windows settings and only draws images from trustedImageDir.
@@ -66,6 +105,20 @@ public:
     bool confinementSuspended() const;
     // The user's Windows mouse settings (without the engine's temporary changes).
     MouseValues systemMouseValues() const;
+
+    // ---- optional features (queued to the engine thread)
+    // Brings pointers to the real cursor ("" = every mouse pointer).
+    void gather(const std::string& key);
+    void toggleAnnotation();
+    void clearAnnotation();
+    void toggleSpotlight();
+    void toggleMagnifier();
+    void toggleLockOthers();
+    FeatureState featureState() const;
+    std::vector<KeyboardInfo> keyboards() const;
+    // Device test window: collects live input while on.
+    void setDeviceTest(bool on);
+    std::vector<DeviceTestInfo> deviceTest() const;
 
     class Impl;
 

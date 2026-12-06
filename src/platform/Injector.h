@@ -13,6 +13,8 @@
 
 namespace mm {
 
+struct Hotkey;
+
 enum class MouseButton : int { Left = 0, Right, Middle, X1, X2, Count };
 
 class Injector {
@@ -42,6 +44,12 @@ public:
     // Sends WM_MOUSEWHEEL directly to the window under (x, y), used while the real
     // cursor is held by another pointer.
     static void postWheel(int x, int y, int delta, bool horizontal);
+
+    // ---- keyboard
+    // Presses the modifiers, taps the key and releases the modifiers again.
+    static void keys(const Hotkey& h);
+    // Re-sends one key event read from Raw Input (keyboard pairing).
+    static void rawKey(USHORT vk, USHORT makeCode, USHORT flags);
 
     // ---- synthetic touch
     bool touchAvailable() const { return device_ != nullptr; }

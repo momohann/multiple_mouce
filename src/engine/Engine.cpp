@@ -172,6 +172,7 @@ void Engine::Impl::threadMain(HANDLE ready) {
     input_hook::setNotifyWindow(hwnd_);
     tabWorker_.start();
     enumerateDevices();
+    publishKeyboards();
     SetTimer(hwnd_, kTimerSlow, 250, nullptr);
     SetTimer(hwnd_, kTimerTopmost, 250, nullptr);
     updateActive();
@@ -205,6 +206,8 @@ void Engine::Impl::threadMain(HANDLE ready) {
 
     // Shutdown.
     deactivate();
+    dropOverlays();
+    dropGamepads();
     tabWorker_.stop();
     input_hook::setNotifyWindow(nullptr);
     input_hook::stop();
@@ -314,6 +317,12 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     updateActive();
                     checkRawInputHealth();
                     {
+                        uint64_t now = nowMs();
+                        updatePenState(now);
+                        idleTick(now);
+                        expireMarks(now);
+                    }
+                    {
                         bool want = active_ && penPossible();
                         if (want != penPollRunning_) {
                             penPollRunning_ = want;
@@ -357,6 +366,12 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kTimerPenPoll:
                     pollPenCursor();
                     break;
+                case kTimerDwell:
+                    dwellTick();
+                    break;
+                case kTimerGamepad:
+                    pollGamepads();
+                    break;
             }
             return 0;
         case WM_CLOSE:
@@ -371,6 +386,8 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kTimerIdentify);
             KillTimer(hwnd_, kTimerPenPoll);
             KillTimer(hwnd_, kTimerLockLog);
+            KillTimer(hwnd_, kTimerDwell);
+            KillTimer(hwnd_, kTimerGamepad);
             PostQuitMessage(0);
             return 0;
     }
@@ -423,7 +440,10 @@ void Engine::Impl::refreshSystemPen() {
 void Engine::Impl::enumerateDevices() {
     refreshSystemPen();
     for (auto& info : enumerateRawDevices()) {
-        if (info.keyboard) continue;
+        if (info.keyboard) {
+            addKeyboard(info);
+            continue;
+        }
         HANDLE h = info.handle;
         if (devices_.count(h)) continue;
         devices_[h] = makeDevice(std::move(info));
@@ -536,11 +556,22 @@ std::string Engine::Impl::groupConfigKey(const DeviceRuntime& d) const {
 void Engine::Impl::addDevice(HANDLE h) {
     if (devices_.count(h)) return;
     RawDeviceInfo info;
-    if (!queryRawDevice(h, info) || info.keyboard) return;
+    if (!queryRawDevice(h, info)) return;
+    if (info.keyboard) {
+        if (!keyboards_.count(h)) {
+            addKeyboard(info);
+            publishKeyboards();
+        }
+        return;
+    }
     devices_[h] = makeDevice(std::move(info));
 }
 
 void Engine::Impl::removeDevice(HANDLE h) {
+    if (keyboards_.erase(h)) {
+        publishKeyboards();
+        return;
+    }
     auto it = devices_.find(h);
     if (it == devices_.end()) return;
     logf("device removed: %s", it->second->info.product.c_str());
@@ -570,12 +601,20 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
     const auto* ri = reinterpret_cast<const RAWINPUT*>(rawBuffer_.data());
 
     switch (ri->header.dwType) {
-        case RIM_TYPEKEYBOARD:
-            onKeyboard(ri->data.keyboard);
+        case RIM_TYPEKEYBOARD: {
+            const RAWKEYBOARD& k = ri->data.keyboard;
+            onKeyboardDevice(ri->header.hDevice, k);
+            // Keys we sent ourselves (gestures, button actions, keyboard pairing) are not typing.
+            if (k.ExtraInformation != input_hook::kInjectedTag) onKeyboard(k);
             break;
+        }
         case RIM_TYPEMOUSE: {
             const RAWMOUSE& m = ri->data.mouse;
             if (ri->header.hDevice != nullptr || m.ulExtraInformation != input_hook::kInjectedTag) ++rawMouseCount_;
+            if (deviceTestOn_.load(std::memory_order_relaxed) && m.ulExtraInformation != input_hook::kInjectedTag &&
+                !input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) {
+                testMouse(ri->header.hDevice ? deviceFor(ri->header.hDevice) : nullptr, m);
+            }
             if (!active_ || yielding_) break;  // yielding: the mouse moves the real cursor itself
             DeviceRuntime* d = nullptr;
             if (ri->header.hDevice == nullptr) {
@@ -591,9 +630,18 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
             break;
         }
         case RIM_TYPEHID: {
-            if (!active_ || yielding_) break;
+            bool testing = deviceTestOn_.load(std::memory_order_relaxed);
+            bool live = active_ && !yielding_;
+            if (!live && !testing) break;
             DeviceRuntime* d = deviceFor(ri->header.hDevice);
-            if (d && d->digitizer) onDigitizer(*d, ri->data.hid);
+            if (!d || !d->digitizer) break;
+            const RAWHID& hid = ri->data.hid;
+            std::vector<DigitizerContact> contacts;
+            for (DWORD i = 0; i < hid.dwCount; ++i) {
+                d->digitizer->parse(hid.bRawData + static_cast<size_t>(i) * hid.dwSizeHid, hid.dwSizeHid, contacts);
+            }
+            if (testing) testDigitizer(*d, contacts);
+            if (live) onDigitizer(*d, contacts);
             break;
         }
     }
@@ -601,6 +649,7 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
 
 void Engine::Impl::onConfigChanged() {
     AppConfig fresh = store_.snapshot();
+    const GlobalSettings before = config_.global;
     if (fresh.global.enabled && !config_.global.enabled) rawInputBroken_ = false;  // user retries
     bool syntheticChanged = fresh.global.syntheticAsPointer != config_.global.syntheticAsPointer;
     config_ = std::move(fresh);
@@ -622,6 +671,32 @@ void Engine::Impl::onConfigChanged() {
         if (config_.global.hideSystemCursor) system_cursor::hide();
         else system_cursor::restore();
     }
+    // Optional features turned off / changed.
+    if (!on(Feature::Annotation) && (annotating_ || annotation_)) {
+        setAnnotating(false);
+        annotation_.reset();
+    }
+    if (!on(Feature::Spotlight)) {
+        setSpotlight(false);
+        setMagnifier(false);
+    } else {
+        if (spotlight_ && before.spotlightDim != config_.global.spotlightDim) {
+            spotlight_.reset();
+            setSpotlight(true);
+        }
+        if (magnifier_ && (before.magnifierSize != config_.global.magnifierSize ||
+                           before.magnifierZoom != config_.global.magnifierZoom)) {
+            magnifier_.reset();
+            setMagnifier(true);
+        }
+    }
+    if (!on(Feature::Priority)) othersLocked_ = false;
+    if (!on(Feature::OwnerIndicator) || !config_.global.ownerIndicator) refreshOwnerBadge();
+    updatePenState(nowMs());
+    updateDwellTimer();
+    updateGamepadTimer();
+    updateKeyboardCapture();
+    publishFeatureState();
 }
 
 void Engine::Impl::onDisplayChange() {
@@ -635,6 +710,18 @@ void Engine::Impl::onDisplayChange() {
         p->visualDirty = true;
         p->moved = true;
     }
+    // The screen tools cover the displays: lay them out again (drawings are lost).
+    if (annotation_) {
+        bool drawing = annotating_;
+        setAnnotating(false);
+        annotation_.reset();
+        if (drawing) setAnnotating(true);
+    }
+    if (spotlight_) {
+        spotlight_.reset();
+        setSpotlight(true);
+    }
+    publishFeatureState();
     logf("display change: %zu monitors", monitors_.size());
 }
 
@@ -672,6 +759,9 @@ void Engine::Impl::publishStatuses() {
     for (const auto& [h, d] : devices_) add(*d);
     if (synthetic_) add(*synthetic_);
     if (nativePen_) add(*nativePen_);
+    for (const auto& g : gamepads_) {
+        if (g.connected && g.device) add(*g.device);
+    }
     {
         std::lock_guard<std::mutex> lock(statusMutex_);
         statuses_ = std::move(list);
@@ -769,6 +859,9 @@ void Engine::Impl::activate() {
         updateVisibility(*p);
     }
     SetTimer(hwnd_, kTimerShape, 50, nullptr);
+    updateDwellTimer();
+    updateGamepadTimer();
+    updateKeyboardCapture();
     logf("engine active");
     if (ui_) PostMessageW(ui_, WM_MM_ENGINE_STATE, 1, 0);
 }
@@ -777,6 +870,7 @@ void Engine::Impl::deactivate() {
     if (!active_) return;
     KillTimer(hwnd_, kTimerShape);
     KillTimer(hwnd_, kTimerYield);
+    dropOverlays();
     bool wasYielding = yielding_;
     yielding_ = false;
     releaseAll();
@@ -789,6 +883,9 @@ void Engine::Impl::deactivate() {
     if (useGuard()) guard_.end();
     active_ = false;
     activeFlag_ = false;
+    updateDwellTimer();
+    updateGamepadTimer();
+    updateKeyboardCapture();
     hidingWindows_.clear();
     for (auto& [id, p] : pointers_) {
         p->hiddenByApp = false;
@@ -819,6 +916,7 @@ void Engine::Impl::raiseAll(bool force) {
         if (!need && p->window && p->window->visible() && p->window->coveredByOther()) need = true;
     }
     if (!need) return;
+    raiseOverlays();  // the screen tools first: the pointers stay above them
     for (auto& [id, p] : pointers_) {
         if (p->window && p->window->visible()) p->window->bringToTop();
     }
@@ -846,7 +944,7 @@ bool Engine::Impl::lockScreenCovers() {
                 c->result = 0;
                 return FALSE;
             }
-            if (!IsWindowVisible(w)) return TRUE;
+            if (!IsWindowVisible(w) || isOverlayWindow(w)) return TRUE;
             DWORD pid = 0;
             GetWindowThreadProcessId(w, &pid);
             auto it = c->lockApp.find(pid);
@@ -874,7 +972,7 @@ bool Engine::Impl::lockScreenCovers() {
         LONG mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
         HWND above = GetWindow(own, GW_HWNDPREV);
         for (int i = 0; above && i < 256; ++i) {
-            if (IsWindowVisible(above) && !CursorWindow::isPointer(above)) {
+            if (IsWindowVisible(above) && !CursorWindow::isPointer(above) && !isOverlayWindow(above)) {
                 RECT r{};
                 GetWindowRect(above, &r);
                 if ((r.right - r.left) * 10 >= mw * 9 && (r.bottom - r.top) * 10 >= mh * 9) return true;
@@ -950,6 +1048,8 @@ void Engine::Impl::startYield(const char* why) {
     logf("administrator window (%s): normal mouse until it is left", why);
     releaseAll();
     yielding_ = true;
+    updateKeyboardCapture();
+    updateGamepadTimer();
     if (Pointer* p = findPointer(hoverOwner_)) {
         SetCursorPos(static_cast<int>(std::lround(p->pos.x)), static_cast<int>(std::lround(p->pos.y)));
     }
@@ -979,6 +1079,8 @@ void Engine::Impl::endYield() {
     injector_.invalidatePosition();
     if (config_.global.hideSystemCursor) system_cursor::hide();
     input_hook::setBlocking(true);
+    updateKeyboardCapture();
+    updateGamepadTimer();
     for (auto& [id, p] : pointers_) {
         p->visualDirty = true;
         updateVisibility(*p);

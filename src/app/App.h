@@ -30,8 +30,9 @@ private:
     // it did (this process then exits).
     bool relaunchWithUiAccess(const std::wstring& cmdLine);
     void restartWithUiAccess();
+    void restart(const std::wstring& args);
     void exit();
-    int runUninstall(bool removeSettings);
+    int runUninstall(bool removeSettings, bool quiet, bool keepService);
     void startUninstall();
 
     HANDLE mutex_ = nullptr;
@@ -39,6 +40,7 @@ private:
     std::unique_ptr<Engine> engine_;
     std::unique_ptr<ui::MainWindow> window_;
     bool exiting_ = false;
+    bool safeMode_ = false;
 };
 
 }  // namespace mm

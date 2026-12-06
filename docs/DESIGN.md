@@ -10,6 +10,11 @@ src/core/      OS非依存 (Linuxでもテスト可能)
   Settings       設定モデル (AppConfig / GlobalSettings / PointerSettings) とJSON変換
   Acceleration   Windowsのポインター速度・EPP曲線の近似、カスタム曲線
   WindowRules    ウィンドウの一致判定、ゲーム・動画がカーソルを隠したときの表示判定
+  Features       追加機能の一覧・インストール済みの機能・install.json
+  Gesture / Edges / Dwell   ジェスチャーの認識、画面端の回り込み・引っかかり、滞留クリックの判定
+  Profiles       プロファイルの保存・アプリ別の切り替え
+  Lang           翻訳表 (lang\en.txt) の読み込み
+  Zip / Sha256 / Version / Wav   診断レポートの zip、更新ファイルの確認、版の比較、クリック音
 src/platform/  Win32ラッパー
   InputHook      WH_MOUSE_LL (専用スレッド・ウォッチドッグ付き)
   RawDevices     Raw Input登録・デバイス列挙・製品名取得・物理デバイス (コンテナーID / 親ノード) の判定
@@ -24,12 +29,22 @@ src/platform/  Win32ラッパー
   AppWindows     アプリのウィンドウ (Alt+Tab 相当) の列挙・座標からの特定・覆われ判定
   AppTabs        UI オートメーションによるタブの列挙・切り替え + COM ワーカースレッド
   SecureDesktop  補助サービス (登録/削除、設定の書き出し、表示用プロセスの起動、UI Access での本体の起動)
+  Overlay        画面への書き込み・スポットライト・拡大鏡・持ち主表示の全画面ウィンドウ
+  Maintenance    バックアップ、診断レポート、更新の確認 (WinHTTP)、install.json の読み込み
+  Tr             tr() / trf(): 日本語の文字列 → 表示言語の文字列
 src/engine/    入力→ポインタの中核 (エンジンスレッド)
   Engine         スレッド・デバイス・有効/無効の切り替え
   Pointers       移動・実カーソルの調停・描画
   WindowTargets  ポインタごとのウィンドウ・タブ、カーソルを隠したウィンドウの追跡
-src/ui/        設定画面・トレイ
-src/app/       起動・単一インスタンス・ホットキー・終了処理
+  Features       追加機能 (ボタンの割り当て・ジェスチャー・自動スクロール・ゲームパッド・キーボードのペアリングなど)
+src/ui/        設定画面・トレイ・加速カーブの編集・デバイステスト
+src/app/       起動・単一インスタンス・ホットキー・終了処理・セーフモード
+src/setup/     セットアップ (MultiMouse-Setup.exe)
+  SetupMain      引数、静かな実行、アンインストールの一時コピー
+  SetupWindow    ウィザード (種類とフォルダー → 機能のツリー → 進行状況 → 完了)
+  Ops            インストール・更新・アンインストールの各手順、昇格したコピーでの手順
+lang/en.txt    英語の表 (「日本語<TAB>English」)
+res/           アイコン (make_icons.py で生成)、マニフェスト、リソース、セットアップに含めるファイルの一覧
 ```
 
 ## スレッド
@@ -245,8 +260,30 @@ MultiMouse.exe (標準ユーザー)
 - `appearance.images` は状態名 (`normal`, `text`, `size-ns`, `drag` など) → `{ "path", "hotspotX", "hotspotY" }` です。
 - version 1 (0.2 以前) からの変換: 形状 `image` と `imagePath` は `images.normal` に、形状 `image` / `arrow` は `windows` に、名前の常時表示とクリック時の波紋はオフにします。
 
+## 追加機能の切り替え
+
+- `Feature` (core/Features.h) が機能の一覧です。キーは install.json・コマンドライン・`disabledFeatures` で使う固定の名前です。
+- 起動時に `<exe のフォルダー>\install.json` を読み、インストール済みの機能を決めます (エンジンの開始前に 1 回だけ)。ファイルがなければポータブル版としてすべてを有効にします。
+- `featureOn(global, f)` = インストール済み かつ `disabledFeatures` に含まれない。設定画面は `FeatureScope` で機能ごとの項目をまとめて隠し、エンジンは各処理の入り口で確認します。
+
+## 表示言語
+
+- ソースの文字列は日本語のまま `tr(L"…")` / `trf(L"…%1…", {…})` で囲みます。英語のときは `lang\en.txt` の表から引き、なければ日本語を返します。
+- 表は「日本語<TAB>English」の 1 行 1 項目で、`\n` `\t` `\\` を使えます。`#` で始まる行はコメントです。
+- テスト (`english_table_covers_sources`) が、ソースのすべての `tr` / `trf` の文字列が表にあること、表に使われない行がないこと、`%1` などの数が一致することを確かめます。文字列を変えたら表も直します。
+- セットアップは exe の中の表 (リソース 202) を使います。
+
+## セットアップ
+
+- 配布する本体とファイルは、ビルド時に `res/setup_payload.rc.in` から作るリソース (RCDATA 201〜205) としてセットアップに埋め込みます。リポジトリが非公開でもダウンロードなしでインストールできます。
+- セットアップは asInvoker で動きます。管理者が必要な手順 (HKLM・Program Files・サービス) は、自分を `--elevated install|service|uninstall` で昇格して実行します。利用者ごとの手順 (自動起動・`HKCU`・本体の `--uninstall --keep-service`・起動) は昇格していない側で行うので、管理者の別アカウントで UAC に答えた場合も、利用者自身の設定が変わります。
+- すべてのユーザー向けのインストール先は、補助サービスと同じ `%ProgramFiles%\MultiMouse` です。セットアップは補助サービスの目印 (`installed-by-multimouse.txt`) を消し、`install.json` を置きます。本体の `--secure-install` は `install.json` があり目印がないフォルダーを「セットアップの管理下」とみなし、exe をコピーしません。補助サービスをオフにしても exe は消えません。
+- 使用中の exe は「`.new` に書く → 古いものを `.old` に改名 → 置き換え」で更新し、残った `.old` は次回に消します。
+- 起動中の本体は `WM_MM_EXIT_FOR_UNINSTALL` で終了させます。UI Access で動く本体へ、低い整合性レベルのセットアップから送れるように、本体は `ChangeWindowMessageFilterEx` でこのメッセージを許可します。
+- 昇格したセットアップから本体を起動するときは、エクスプローラー (`IShellDispatch2::ShellExecute`) 経由で通常の権限で起動します。
+- アンインストールは、インストール先のフォルダーを消せるように `%TEMP%` のコピーで実行し、最後に `cmd /c` で自分を消します。
+
 ## 今後の拡張候補
 
-- ポインタごとのキーボード割り当て (マルチキーボード)
-- プロファイル切り替え (アプリごと・用途ごと)
 - 同一レシーバ上の複数マウスの識別 (ベンダー固有HIDプロトコル)
+- キーボードのペアリングを前面の切り替えなしで行う方法 (TSF・UI オートメーション経由の入力など)

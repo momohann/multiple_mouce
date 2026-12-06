@@ -5,6 +5,7 @@
 #
 #  1. 実行中の MultiMouse を終了する (自動起動で起動した古いコピーを含む)
 #  2. 補助サービス「MultiMouse ロック画面ポインタ」と C:\Program Files\MultiMouse を削除する (管理者の確認あり)
+#     セットアップでインストールした場合は「アプリと機能」の登録とショートカットも削除する
 #  3. Windows のポインター (カーソル) とマウスの設定を元に戻す
 #  4. 自動起動の登録と復元用の記録 (HKCU\Software\MultiMouse) を削除する
 #  5. (確認のうえ) 設定ファイルとログを削除する
@@ -20,6 +21,8 @@ param(
 $ErrorActionPreference = 'Continue'
 $serviceName = 'MultiMouseSecureDesktop'
 $installDir = Join-Path $env:ProgramFiles 'MultiMouse'
+$userInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiMouse'
+$uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\MultiMouse'
 
 function Step([string]$text) { Write-Host ''; Write-Host "■ $text" -ForegroundColor Cyan }
 function Ok([string]$text) { Write-Host "  OK: $text" -ForegroundColor Green }
@@ -55,6 +58,19 @@ if ($AdminPart) {
     } else {
         Note 'フォルダはありません'
     }
+
+    Step 'すべてのユーザー用のインストールの登録とショートカットを削除しています'
+    if (Test-Path "HKLM:\$uninstallKey") {
+        Remove-Item -Path "HKLM:\$uninstallKey" -Recurse -Force -ErrorAction SilentlyContinue
+        Ok '「アプリと機能」の登録を削除しました'
+    }
+    $commonLinks = @(
+        (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse.lnk'),
+        (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'MultiMouse.lnk')
+    )
+    foreach ($l in $commonLinks) {
+        if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue; Ok "削除しました ($l)" }
+    }
     exit 0
 }
 
@@ -76,6 +92,7 @@ if ($procs.Count -gt 0) {
 
 $needAdmin = (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or
              (Test-Path -LiteralPath $installDir) -or
+             (Test-Path "HKLM:\$uninstallKey") -or
              (@(Get-Process -Name 'MultiMouse' -ErrorAction SilentlyContinue).Count -gt 0)
 if ($needAdmin) {
     Step '管理者の作業を実行します (ユーザー アカウント制御の確認が表示されます)'
@@ -132,6 +149,24 @@ if ($run) {
 } else {
     Note '登録はありません'
 }
+
+Step '自分だけ用のインストールを削除しています'
+$found = $false
+if (Test-Path -LiteralPath $userInstallDir) {
+    Remove-Item -LiteralPath $userInstallDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $userInstallDir) { Warn "一部を削除できませんでした: $userInstallDir" } else { Ok "削除しました ($userInstallDir)" }
+    $found = $true
+}
+if (Test-Path "HKCU:\$uninstallKey") {
+    Remove-Item -Path "HKCU:\$uninstallKey" -Recurse -Force -ErrorAction SilentlyContinue
+    Ok '「アプリと機能」の登録を削除しました'
+    $found = $true
+}
+foreach ($l in @((Join-Path ([Environment]::GetFolderPath('Programs')) 'MultiMouse.lnk'),
+                 (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MultiMouse.lnk'))) {
+    if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue; Ok "削除しました ($l)"; $found = $true }
+}
+if (-not $found) { Note 'ありません' }
 
 Step '復元用の記録を削除しています'
 if (Test-Path 'HKCU:\Software\MultiMouse') {

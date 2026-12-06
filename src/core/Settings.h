@@ -18,6 +18,7 @@ enum class DeviceKind {
     Touchscreen,    // HID digitizer: touch screen (one pointer per contact)
     Pen,            // HID digitizer: pen / pen display (LCD tablet)
     Synthetic,      // input without a physical device (see kSyntheticDeviceKey)
+    Gamepad,        // XInput (Xbox compatible) controller used as a pointer
     Unknown,
 };
 
@@ -45,9 +46,21 @@ enum class MovementMode {
     Windows,   // Windows pointer speed / "enhance pointer precision" (driver behaviour)
     Hardware,  // 1 device count = 1 pixel: follows the mouse's own (onboard memory) DPI
     Custom,    // custom sensitivity + acceleration
+    Curve,     // acceleration curve drawn by the user (separate X / Y possible)
 };
 const char* toString(MovementMode m);
 MovementMode movementModeFromString(const std::string& s);
+
+// One point of a user acceleration curve: movement per report (device counts) ->
+// gain (pixels per count). Points are kept sorted by `in`.
+struct SpeedPoint {
+    double in = 0.0;
+    double out = 1.0;
+    bool operator==(const SpeedPoint& o) const { return in == o.in && out == o.out; }
+};
+std::vector<SpeedPoint> defaultSpeedCurve();
+// Sorts, drops duplicates / invalid values and keeps 2..12 points.
+std::vector<SpeedPoint> normalizeSpeedCurve(std::vector<SpeedPoint> pts);
 
 struct MovementSettings {
     MovementMode mode = MovementMode::Windows;
@@ -59,6 +72,24 @@ struct MovementSettings {
     double yScale = 1.0;
     bool invertX = false;       // all modes
     bool invertY = false;
+    // Curve mode.
+    std::vector<SpeedPoint> curveX = defaultSpeedCurve();
+    std::vector<SpeedPoint> curveY = defaultSpeedCurve();
+    bool curveSeparateY = false;  // false: curveX is used for both axes
+};
+
+// What happens at the outer edges of the allowed displays.
+enum class EdgeMode {
+    Normal,  // stop at the edge (Windows behaviour)
+    Wrap,    // leave on one side, come back on the opposite side
+    Sticky,  // displays "hold" the pointer: crossing to another display needs a push
+};
+const char* toString(EdgeMode m);
+EdgeMode edgeModeFromString(const std::string& s);
+
+struct EdgeSettings {
+    EdgeMode mode = EdgeMode::Normal;
+    int stickyDistance = 40;  // px (96 DPI) of extra movement needed to cross
 };
 
 // Which displays (monitors) a pointer may use.
@@ -69,6 +100,7 @@ struct DisplaySettings {
     // For absolute devices (pen tablets, touch screens, absolute mice): monitor the
     // device area is mapped to. Empty = Windows' own mapping.
     std::string absoluteMonitor;
+    EdgeSettings edges;
 };
 
 // What a pointer looks like.
@@ -131,6 +163,7 @@ struct AppearanceSettings {
     CursorImage images[kCursorRoleCount];
     bool showLabel = false;   // always draw the pointer name (otherwise only when identifying)
     bool scaleWithDpi = true; // grow on high-DPI monitors like the system cursor
+    bool hideInCapture = false;  // invisible in screen recordings / screen sharing (Windows 10 2004+)
 };
 
 enum class HighlightStyle { Ring, Halo };
@@ -213,6 +246,92 @@ struct WindowTargetSettings {
     HiddenCursorRule hiddenCursor = HiddenCursorRule::OtherWindow;
 };
 
+// ---- buttons and wheel (button remapping, natural scrolling, autoscroll, gestures)
+
+enum class ButtonAction {
+    Default,      // the button's own meaning
+    Left,
+    Right,
+    Middle,
+    Back,         // X1
+    Forward,      // X2
+    DoubleClick,  // left double click
+    Copy,
+    Paste,
+    Cut,
+    Undo,
+    Redo,
+    Keys,         // the key combination in ButtonBinding::keys
+    Autoscroll,   // middle-button style autoscroll (click or hold, then move)
+    Gesture,      // hold and move: mouse gesture (GestureSettings)
+    Disabled,     // does nothing
+};
+const char* toString(ButtonAction a);
+ButtonAction buttonActionFromString(const std::string& s);
+
+inline constexpr int kMouseButtonCount = 5;  // left, right, middle, X1 (back), X2 (forward)
+
+struct ButtonBinding {
+    ButtonAction action = ButtonAction::Default;
+    std::string keys;  // ButtonAction::Keys, e.g. "Ctrl+C"
+    bool operator==(const ButtonBinding& o) const { return action == o.action && keys == o.keys; }
+};
+
+struct ButtonSettings {
+    ButtonBinding map[kMouseButtonCount];  // indexed by the physical button
+    bool invertWheel = false;              // natural scrolling
+    bool invertHWheel = false;
+    int autoscrollSpeed = 100;             // percent
+};
+
+// A gesture is a sequence of strokes: L (left), R (right), U (up), D (down), e.g. "DR".
+struct GestureBinding {
+    std::string pattern;
+    // Key combination ("Ctrl+W") or a command: "!minimize", "!maximize", "!close",
+    // "!desktop", "!switch" (Alt+Tab). Empty = nothing.
+    std::string action;
+    bool operator==(const GestureBinding& o) const { return pattern == o.pattern && action == o.action; }
+};
+std::vector<GestureBinding> defaultGestureBindings();
+// The gestures offered in the settings window (others can still be added in the file).
+const std::vector<std::string>& standardGesturePatterns();
+
+struct GestureSettings {
+    std::vector<GestureBinding> bindings = defaultGestureBindings();
+    bool showTrail = true;
+    int minStroke = 24;  // px (96 DPI) of movement that makes one stroke
+    std::string actionFor(const std::string& pattern) const;
+};
+
+// ---- accessibility and roles
+
+enum class ClickSound { Off, Click, Tick, Pop, Bell, File };
+const char* toString(ClickSound s);
+ClickSound clickSoundFromString(const std::string& s);
+
+struct AssistSettings {
+    bool viewOnly = false;      // moves and is shown, never clicks / scrolls
+    bool priority = false;      // "teacher" pointer: the others cannot click while it is used
+    int autoHideMs = 0;         // hide after this long without movement (0 = never)
+    bool dwellClick = false;    // click by resting the pointer
+    int dwellMs = 1000;
+    int dwellRadius = 8;        // px (96 DPI) the pointer may wobble while resting
+    ClickSound sound = ClickSound::Off;
+    std::string soundFile;      // ClickSound::File: a .wav file
+    int soundVolume = 60;       // percent
+    std::string pairedKeyboard; // keyboard device key typing into this pointer's window ("" = none)
+};
+
+// ---- pen
+
+struct PenSettings {
+    bool pressureSize = false;  // pointer grows with the pen pressure (pens MultiMouse reads itself)
+    double pressureMin = 0.6;   // size factor at the lightest touch
+    double pressureMax = 1.8;   // size factor at full pressure
+    bool eraserLook = true;     // eraser end: drawn as an eraser
+    Color eraserColor{250, 250, 250, 255};
+};
+
 struct PointerSettings {
     std::string name;
     std::vector<std::string> tags;
@@ -224,6 +343,10 @@ struct PointerSettings {
     AppearanceSettings appearance;
     HighlightSettings highlight;
     WindowsMouseOverrides windows;
+    ButtonSettings buttons;
+    GestureSettings gestures;
+    AssistSettings assist;
+    PenSettings pen;
     // Informational, refreshed whenever the device is seen.
     std::string product;
     DeviceKind kind = DeviceKind::Unknown;
@@ -259,18 +382,81 @@ struct GlobalSettings {
     std::string menuHotkey = "Ctrl+Alt+Shift+M";
     bool showUnusedDevices = false;      // list devices that never produced input
     bool servicePrompted = false;        // asked once whether to enable the service
+
+    // ---- optional features (see core/Features.h)
+    std::vector<std::string> disabledFeatures;  // feature keys turned off on the features page
+    std::string language = "auto";              // "auto" | "ja" | "en"
+
+    // ---- presentation / collaboration
+    std::string gatherHotkey = "Ctrl+Alt+Shift+G";      // all pointers to the screen with the cursor
+    std::string annotateHotkey = "Ctrl+Alt+Shift+D";    // drawing on the screen on / off
+    std::string spotlightHotkey = "Ctrl+Alt+Shift+S";
+    std::string magnifierHotkey = "Ctrl+Alt+Shift+Z";
+    std::string lockOthersHotkey = "Ctrl+Alt+Shift+L";  // only priority pointers may click
+    int annotateWidth = 4;        // px (96 DPI)
+    bool annotateKeep = false;    // drawings stay visible after leaving the drawing mode
+    int spotlightRadius = 150;    // px (96 DPI)
+    int spotlightDim = 65;        // percent darkness outside the spotlight
+    int magnifierZoom = 200;      // percent
+    int magnifierSize = 260;      // px (96 DPI)
+    int priorityHoldMs = 2000;    // others cannot click while a priority pointer was used this recently
+    bool ownerIndicator = false;  // mark the pointer that owns the real cursor; show converted / dropped clicks
+
+    // ---- pen / touch / gamepad / keyboard
+    bool penDimsMice = false;           // mouse pointers fade while a pen is in use
+    int penDimOpacity = 30;             // percent
+    bool penBlocksMouseClicks = false;  // mouse clicks are ignored while a pen is in use
+    bool palmRejection = false;         // touch pointers are not shown while a pen is in use
+    bool touchAllFingers = true;        // a pointer per finger (off: only the first finger)
+    bool gamepadEnabled = false;        // Xbox compatible controllers become pointers
+    double gamepadSpeed = 1.0;
+    int gamepadDeadzone = 20;           // percent of the stick range
+    bool keyboardPairing = false;       // keyboards type into the window of their paired pointer
+
+    // ---- maintenance
+    std::string updateUrl;              // update manifest (JSON); empty = not configured
+    bool updateCheckAtStartup = false;
+    int64_t updateLastCheck = 0;        // unix time of the last automatic check
+    std::string updateSkipVersion;
+    int backupKeep = 10;                // automatic backups kept (0 = none)
+
+    // ---- profiles
+    std::string activeProfile;          // "" = none
+    bool appRulesEnabled = true;
+    std::string ruleFallbackProfile;    // profile when no rule matches ("" = stay)
 };
 
-inline constexpr int kConfigVersion = 2;
+// A named set of settings (pointers + behaviour). data: {"global": {...}, "pointers": {...}}
+struct ProfileEntry {
+    std::string name;
+    json::Value data;
+};
+
+// Switches to `profile` while a window of `process` (and title) is in front.
+struct AppRule {
+    std::string process;
+    std::string titleContains;
+    std::string profile;
+    bool operator==(const AppRule& o) const {
+        return process == o.process && titleContains == o.titleContains && profile == o.profile;
+    }
+};
+
+inline constexpr int kConfigVersion = 3;
 
 struct AppConfig {
     int version = kConfigVersion;
     GlobalSettings global;
     std::map<std::string, PointerSettings> pointers;  // key: device key or slot key
+    std::vector<ProfileEntry> profiles;
+    std::vector<AppRule> appRules;
 };
 
 json::Value toJson(const AppConfig& c);
 AppConfig configFromJson(const json::Value& v);  // tolerant: unknown/missing => defaults
+
+json::Value toJson(const GlobalSettings& g);
+GlobalSettings globalFromJson(const json::Value& v);
 
 json::Value toJson(const PointerSettings& p);
 PointerSettings pointerFromJson(const json::Value& v);
