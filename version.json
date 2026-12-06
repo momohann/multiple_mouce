@@ -1,6 +1,6 @@
 {
-  "version": "0.4.2",
+  "version": "0.4.3",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "a38c3870034ce83f6d179d514ceab5526cbf1da500c0f85a5196b5697b76bfbd",
-  "notes": "GitHub のこのブランチに新しいバージョンが公開されると、通知・トレイメニュー・設定画面でお知らせ（非公開のあいだは GitHub のトークンが必要）"
+  "sha256": "4745ed04049f8b0d5e4ffe3a33cc9448f377d9073b78c04bb868fb143c2befb9",
+  "notes": "セキュリティの強化（DLL の読み込み先の制限、管理者で動く部分の見直しなど）と、Windows Defender の誤検知への対策（Visual Studio でのビルド、バージョン情報の追加など）"
 }
