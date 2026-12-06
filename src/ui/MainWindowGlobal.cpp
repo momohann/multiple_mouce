@@ -31,6 +31,8 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     };
     chk(tr(L"マルチポインタを有効にする"), [](auto& g) -> auto& { return g.enabled; });
     chk(tr(L"Windowsの実カーソルを隠す（推奨）"), [](auto& g) -> auto& { return g.hideSystemCursor; });
+    chk(tr(L"アプリ独自のカーソルが出ているときは、そこにあるポインタを隠す（ゲームなど）"),
+        [](auto& g) -> auto& { return g.hideForAppCursor; });
     chk(tr(L"すべてのポインタの名前を常に表示する（オフ: 「識別」ボタン・キーで数秒表示）"),
         [](auto& g) -> auto& { return g.alwaysShowNames; });
 
@@ -46,7 +48,7 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     bindSlider(G, hover, label(p, L"", 466, y, 90), [](auto& g) -> auto& { return g.hoverStickyMs; }, 0.1,
                [](double v) { return fmt(L"%.0f ms", v); });
     y += 26;
-    label(p, tr(L"同時に動かしたとき、直前に動かしたポインタがこの時間だけホバーを保持します。"), 36, y, 520);
+    note(p, tr(L"同時に動かしたとき、直前に動かしたポインタがこの時間だけホバーを保持します。"), 36, y, 520);
     y += 24;
     chk(tr(L"別のポインタ同士の素早いクリックをダブルクリックにしない"),
         [](auto& g) -> auto& { return g.crossPointerDoubleClickGuard; });
@@ -80,7 +82,7 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     hotkey(tr(L"名前を表示 (識別)"), 16, [](auto& g) -> auto& { return g.identifyHotkey; });
     hotkey(tr(L"メニューを開く"), 292, [](auto& g) -> auto& { return g.menuHotkey; });
     y += 30;
-    label(p, tr(L"書き込み・スポットライトなどのホットキーは「発表・共同作業」ページにあります。空欄にすると使いません。"), 16,
+    note(p, tr(L"書き込み・スポットライトなどのホットキーは「発表・共同作業」ページにあります。空欄にすると使いません。"), 16,
           y, 540, 36);
     y += 44;
 
@@ -111,11 +113,12 @@ void MainWindow::buildFeaturesPage(HWND p) {
                            ? std::wstring(tr(L"チェックを外した機能は、設定画面に表示されず動作もしません。"))
                            : std::wstring(tr(L"チェックを外した機能は、設定画面に表示されず動作もしません。"
                                              L"「未インストール」の機能はセットアップで追加できます。"));
-    label(p, sub.c_str(), 16, 34, 540, 36);
+    note(p, sub.c_str(), 16, 34, 540, 36);
     featureList_ = layout_.add(p, WC_LISTVIEWW, L"",
                                WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
                                WS_EX_CLIENTEDGE, 16, 72, 536, 330, nextId_++);
     ListView_SetExtendedListViewStyle(featureList_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    themeList(featureList_);
     LVCOLUMNW c{};
     c.mask = LVCF_TEXT | LVCF_WIDTH;
     c.pszText = const_cast<wchar_t*>(tr(L"機能"));
@@ -227,7 +230,7 @@ void MainWindow::buildCollabPage(HWND p) {
         FeatureScope fs(*this, {Feature::Gather});
         hotkeyRow(tr(L"ポインタを集める"), [](auto& g) -> auto& { return g.gatherHotkey; }, tr(L"今すぐ集める"),
                   [this] { engine_.gather(""); });
-        label(p, tr(L"すべてのマウスのポインタを、実カーソルのある画面の周りに集めます。"), 36, y - 4, 520);
+        note(p, tr(L"すべてのマウスのポインタを、実カーソルのある画面の周りに集めます。"), 36, y - 4, 520);
         y += 22;
     }
     {
@@ -271,7 +274,7 @@ void MainWindow::buildCollabPage(HWND p) {
         bindCheck(G, check(p, tr(L"キーボードをポインタと組にする（試験的）"), 16, y, 540),
                   [](auto& g) -> auto& { return g.keyboardPairing; });
         y += 24;
-        label(p, tr(L"組にするキーボードは各ポインタの「補助」タブで選びます。組にしたキーボードの入力は、"
+        note(p, tr(L"組にするキーボードは各ポインタの「補助」タブで選びます。組にしたキーボードの入力は、"
                     L"そのポインタが使っているウィンドウに送られます。"),
               36, y, 520, 36);
     }
@@ -335,7 +338,7 @@ void MainWindow::buildDevicesPage(HWND p) {
                                EnableWindow(dz, g.gamepadEnabled);
                            }});
         y += 30;
-        label(p, tr(L"左スティック: 移動　右スティック: スクロール　A: 左クリック　B: 右クリック　X: 中クリック　"
+        note(p, tr(L"左スティック: 移動　右スティック: スクロール　A: 左クリック　B: 右クリック　X: 中クリック　"
                     L"LB / RB: 戻る / 進む。ポインタの見た目などは左のリストのゲームパッドで設定します。"),
               36, y, 520, 54);
         y += 60;
@@ -368,13 +371,13 @@ void MainWindow::buildProfilesPage(HWND p) {
         actions_[del] = [this] { profileDelete(); };
         HWND detach = button(p, tr(L"プロファイルを使わない"), 16, 216, 250);
         actions_[detach] = [this] { profileDetach(); };
-        label(p, tr(L"プロファイルには全ポインタの設定と動作の設定が入ります（ホットキー・機能・言語などは共通）。"
+        note(p, tr(L"プロファイルには全ポインタの設定と動作の設定が入ります（ホットキー・機能・言語などは共通）。"
                     L"使用中のプロファイルへの変更は自動で保存されます。"),
               16, 246, 540, 36);
     }
     {
         FeatureScope fs(*this, {Feature::AppProfiles});
-        header(p, tr(L"アプリごとの自動切り替え"), 16, 290, 300);
+        header(p, tr(L"アプリごとの自動切り替え"), 16, 290, 270);
         bindCheck(G, check(p, tr(L"前面のアプリに合わせて切り替える"), 300, 288, 252),
                   [](auto& g) -> auto& { return g.appRulesEnabled; });
         ruleList_ = scoped(layout_.add(p, WC_LISTVIEWW, L"",
@@ -382,6 +385,7 @@ void MainWindow::buildProfilesPage(HWND p) {
                                            LVS_NOSORTHEADER,
                                        WS_EX_CLIENTEDGE, 16, 316, 536, 96, nextId_++));
         ListView_SetExtendedListViewStyle(ruleList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        themeList(ruleList_);
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT | LVCF_WIDTH;
         c.pszText = const_cast<wchar_t*>(tr(L"アプリ"));
@@ -505,7 +509,7 @@ void MainWindow::buildMaintenancePage(HWND p) {
     secureOff_ = button(p, tr(L"オフにする"), 458, y - 3, 94);
     actions_[secureOff_] = [this] { runSecureCommand(false); };
     y += 26;
-    label(p, tr(L"ロック画面・UAC、タスクマネージャーなど管理者のウィンドウ、タスクバーの上でもポインタを表示・操作"
+    note(p, tr(L"ロック画面・UAC、タスクマネージャーなど管理者のウィンドウ、タスクバーの上でもポインタを表示・操作"
                 L"できるようにします（管理者の確認が必要）。設定を変えたら「設定を反映」を押してください。"),
           16, y, 540, 36);
     y += 42;

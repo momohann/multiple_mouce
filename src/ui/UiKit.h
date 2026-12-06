@@ -28,6 +28,8 @@ public:
     void track(HWND hwnd, HWND parent, int x, int y, int w, int h);
     void move(HWND hwnd, int x, int y, int w, int h);
     void setBold(HWND hwnd);
+    // Design rectangle a control was created / tracked with (false: unknown control).
+    bool designRect(HWND hwnd, RECT& out) const;
 
     void onDpiChanged(UINT newDpi);
 
@@ -64,6 +66,10 @@ int comboSelected(HWND combo);
 void sliderSetup(HWND slider, int minV, int maxV, int page = 0);
 void sliderSet(HWND slider, int v);
 int sliderGet(HWND slider);
+
+// The face used for the UI text: Japanese is easier to read in Meiryo UI than in the
+// thin Yu Gothic UI Windows uses by default (when Meiryo UI is installed).
+void preferReadableFace(LOGFONTW& lf);
 
 // Short name of a device kind for lists ("マウス", "ペン" ...), translated.
 const wchar_t* deviceKindText(DeviceKind k);

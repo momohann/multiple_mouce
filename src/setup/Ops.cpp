@@ -528,6 +528,9 @@ std::wstring describe(DWORD result) {
         case kElevationRefused: return tr(L"管理者の確認が取り消されました。");
         case kAppStillRunning: return tr(L"MultiMouse を終了できませんでした。MultiMouse を終了してからもう一度実行してください。");
         case kNotInstalled: return tr(L"MultiMouse はインストールされていません。");
+        case kServiceLeft:
+            return tr(L"補助サービス（ロック画面のポインタ）を削除できませんでした。もう一度アンインストールを実行し、"
+                      L"管理者の確認で「はい」を選んでください。");
         default: return trf(L"エラーが発生しました（コード %1）。", {std::to_wstring(result)});
     }
 }
@@ -847,6 +850,11 @@ DWORD doUninstall(HWND owner, const Existing& existing, bool removeSettings, con
         progress(tr(L"ファイルを削除しています…"));
         DWORD files = removeInstallation(false, existing.dir);
         if (result == kOk) result = files;
+    }
+    // The helper service would keep showing pointers on the lock screen: say so plainly.
+    if (serviceInstalled()) {
+        logf("setup: the helper service is still installed after the uninstall");
+        if (result == kOk || result == kElevationRefused || result == kServiceFailed) result = kServiceLeft;
     }
     logf("setup: uninstall finished (%lu)", result);
     return result;

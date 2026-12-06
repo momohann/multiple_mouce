@@ -72,6 +72,9 @@ struct Pointer {
     uint64_t lastMoveTick = 0;
     uint64_t lastHidTick = 0;   // digitizers: last position from the device's own reports
     uint64_t nativeTick = 0;    // pens: last position taken from the real cursor (Windows Ink)
+    // Pens appear only after hovering for a moment, so a quick tap shows no pointer.
+    uint64_t penHoverStart = 0; // pens: since when it hovers (in range, tip up); 0 = not
+    bool penRevealed = false;   // pens: hovered long enough since it came into range
 
     // State shown by the pointer (text, link, resize ...), see sampleCursorShape.
     CursorRole role = CursorRole::Normal;
@@ -97,6 +100,12 @@ struct Pointer {
     bool windowConfined = false; // fixed + confine: movement limited to windowRect
     RectI windowRect;
     bool hiddenByApp = false;    // a game / video hid the cursor (HiddenCursorRule)
+    // The application under the real cursor shows its own cursor there (games, paint
+    // programs): this pointer holds the real cursor, so that cursor already marks it.
+    bool appCursorShown = false;
+    // Its device went away (unplugged, or a wireless mouse asleep): the pointer is kept,
+    // hidden, and taken up again where it was when the device comes back.
+    bool detached = false;
     uint32_t swallowed = 0;      // buttons whose press switched the tab instead
     uint64_t lastTabSwitch = 0;
     std::string tabSettledTitle; // window title when the tab question was last settled
@@ -206,6 +215,7 @@ public:
     std::vector<RectI> allowedRects(const PointerSettings& s) const;
     void refreshAllowed(Pointer& p);
     void removePointer(uint32_t id);
+    void detachPointer(Pointer& p);
     Pointer* findPointer(uint32_t id);
 
     void onMouse(DeviceRuntime& d, const RAWMOUSE& m);
@@ -218,6 +228,21 @@ public:
     bool penPossible() const;
     void onKeyboard(const RAWKEYBOARD& k);
     void onNativePen(int x, int y);
+    // One pen, one pointer: the pointer the real cursor's pen moves.
+    Pointer* nativePenPointer(bool create);
+    void penGone(Pointer& p);                       // out of range / left the real cursor
+    void notePenHover(Pointer& p, bool tip, uint64_t now);
+    void revealPens(uint64_t now);
+    bool touchMovedCursor(uint64_t now) const;      // touch (ours or a finger) moved the real cursor lately
+    // Mouse input without a device while a pen is around comes from the pen's driver
+    // (side buttons, Windows Ink turned off for an application): it belongs to the pen.
+    bool fromPenDriver(const RAWMOUSE& m, uint64_t now) const;
+    // `swallowed`: the hook kept the input from the real cursor, so it is delivered here.
+    void onPenDriverMouse(const RAWMOUSE& m, bool swallowed);
+    // The mouse-class collection of a pen tablet / pen display (mouse mode, the pen's
+    // buttons): it is the pen, not a mouse of its own.
+    bool isPenMouseCollection(const DeviceRuntime& d) const { return penSibling(d) != nullptr; }
+    const DeviceRuntime* penSibling(const DeviceRuntime& d) const;  // the pen of d's device, for a mouse collection
     void expireContacts();
 
     void setPosition(Pointer& p, PointD np);
@@ -312,7 +337,9 @@ public:
     void updateWindowTargets();
     bool maybeSwitchTab(Pointer& p);
     void onTabResult(TabResult* r);
-    void sampleHiddenCursor();
+    bool sampleHiddenCursor();  // true when the set of hiding windows changed
+    void setAppCursorShown(Pointer& p, bool shown);
+    void releaseAppCursor(uint32_t holder);  // the real cursor moved to `holder`
     void refreshHiddenByApp();
     void publishPointerInfo();
 
@@ -375,16 +402,24 @@ public:
     bool ctrlDown_ = false;
     bool ctrlTap_ = false;
     uint64_t ctrlDownTick_ = 0;
-    uint64_t lastKeyTick_ = 0;
-    uint64_t lastPenTick_ = 0;
+    uint64_t lastTypingTick_ = 0;   // last key pressed into a text field (caret shown)
+    uint64_t lastPenTick_ = 0;      // last pen input (parsed HID pen or the native pen)
     uint64_t lastForeignTick_ = 0;  // last mouse input without a device (software, touchpad)
+    uint64_t lastTouchTick_ = 0;    // last finger on a touch screen we read
     POINT lastPolledCursor_{LONG_MIN, LONG_MIN};
     bool penPollRunning_ = false;
     uint64_t lastRaise_ = 0;
-    bool lockLogPending_ = false;  // last pen input (parsed HID pen or the native pen)  // last non-modifier key press
+    bool lockLogPending_ = false;
 
     // Windows / tabs.
     std::map<HWND, uint64_t> hidingWindows_;  // windows seen hiding the cursor -> when
+    // Last few samples of the real cursor (sampleHiddenCursor): a state counts once it
+    // held for several samples in a row.
+    struct HiddenSample {
+        HWND wnd = nullptr;
+        bool hidden = false;
+        int count = 0;
+    } hiddenSample_;
     app_tabs::ComWorker tabWorker_;
 
     bool animTimer_ = false;

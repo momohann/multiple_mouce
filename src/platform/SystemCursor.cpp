@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -167,6 +168,53 @@ void ensureHidden() {
         if (c && !SetSystemCursor(c, id)) DestroyCursor(c);
     }
     logf("system cursor hidden again (restored by another process)");
+}
+
+bool isSystemCursor(HCURSOR cursor) {
+    if (!cursor) return false;
+    for (DWORD id : kCursorIds) {
+        // Shared handles: LoadCursor returns the same handle every time, and
+        // SetSystemCursor changes the image behind it, not the handle.
+        if (LoadCursorW(nullptr, MAKEINTRESOURCEW(id)) == cursor) return true;
+    }
+    return false;
+}
+
+Shown classify(bool showing, HCURSOR cursor) {
+    if (!showing || !cursor) return Shown::Hidden;
+    if (isSystemCursor(cursor)) return Shown::System;
+    // Games often "hide" the cursor by setting an empty one of their own. Checking the
+    // pixels costs a few GDI calls, so remember the answer per handle.
+    static std::mutex cacheMutex;
+    static std::map<HCURSOR, Shown> cache;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        auto it = cache.find(cursor);
+        if (it != cache.end()) return it->second;
+    }
+    Shown shown = Shown::Custom;
+    if (isTransparent(cursor)) {
+        // A copy an application took of a Windows cursor while we hide them looks like
+        // our own blank cursor (monochrome, hotspot at the corner): that is a Windows
+        // cursor, not a game hiding the cursor. Any other empty cursor is.
+        ICONINFO ii{};
+        bool ours = false;
+        if (GetIconInfo(cursor, &ii)) {
+            BITMAP bm{};
+            ours = ii.hbmColor == nullptr && ii.xHotspot == 0 && ii.yHotspot == 0 &&
+                   ii.hbmMask && GetObjectW(ii.hbmMask, sizeof(bm), &bm) &&
+                   bm.bmWidth == 32 && bm.bmHeight == 64;  // AND + XOR masks of 32x32
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+            if (ii.hbmColor) DeleteObject(ii.hbmColor);
+        }
+        shown = ours ? Shown::System : Shown::Hidden;
+    }
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (cache.size() > 256) cache.clear();  // handles of destroyed cursors are reused
+        cache[cursor] = shown;
+    }
+    return shown;
 }
 
 }  // namespace mm::system_cursor

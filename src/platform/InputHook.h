@@ -57,6 +57,12 @@ void setBlockPenPromotion(bool block);
 void setKeyboardCapture(bool capture);
 bool keyboardCapture();
 
+// When the hook last saw mouse input Windows made from touch (GetTickCount64): touch
+// moves the real cursor as well, and that must not be taken for the pen.
+uint64_t lastTouchPromotedTick();
+// When the hook last saw mouse input Windows made from the pen (GetTickCount64).
+uint64_t lastPenPromotedTick();
+
 // Number of events swallowed so far. The engine compares it with the Raw Input it
 // receives to detect systems where blocked input never reaches Raw Input.
 uint64_t blockedCount();

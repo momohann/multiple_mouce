@@ -807,6 +807,7 @@ json::Value toJson(const GlobalSettings& g) {
     json::Value gv = json::Value::object();
     gv.set("enabled", g.enabled);
     gv.set("hideSystemCursor", g.hideSystemCursor);
+    gv.set("hideForAppCursor", g.hideForAppCursor);
     gv.set("interaction", toString(g.interaction));
     gv.set("hoverStickyMs", g.hoverStickyMs);
     gv.set("crossPointerDoubleClickGuard", g.crossPointerDoubleClickGuard);
@@ -867,6 +868,7 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     GlobalSettings g;
     g.enabled = boolean(gv, "enabled", true);
     g.hideSystemCursor = boolean(gv, "hideSystemCursor", true);
+    g.hideForAppCursor = boolean(gv, "hideForAppCursor", true);
     g.interaction = interactionModeFromString(gv["interaction"].asString("hybrid"));
     g.hoverStickyMs = std::clamp(inum(gv, "hoverStickyMs", 120), 0, 5000);
     g.crossPointerDoubleClickGuard = boolean(gv, "crossPointerDoubleClickGuard", true);

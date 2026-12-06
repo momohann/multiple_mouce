@@ -81,7 +81,18 @@ void remove(const wchar_t* name) {
     }
 }
 
-void recoverFromPreviousRun() {
+void recoverFromPreviousRun(HKEY root) {
+    auto getDword = [root](const wchar_t* name, DWORD& value) {
+        DWORD size = sizeof(value);
+        return RegGetValueW(root, kRestoreKey, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS;
+    };
+    auto remove = [root](const wchar_t* name) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(root, kRestoreKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+            RegDeleteValueW(key, name);
+            RegCloseKey(key);
+        }
+    };
     DWORD v = 0;
     bool any = false;
     if (getDword(L"CursorsHidden", v)) {

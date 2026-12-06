@@ -61,6 +61,9 @@ public:
     bool hasTouchContacts() const { return !contacts_.empty(); }
     // Re-sends the current frame; held contacts must be refreshed periodically.
     void touchKeepAlive();
+    // When a synthetic touch frame was last sent (GetTickCount64). Windows moves the
+    // real cursor to synthetic touch contacts too.
+    uint64_t lastTouchTick() const { return lastTouchTick_; }
 
 private:
     void fillMove(INPUT& in, int x, int y) const;
@@ -78,6 +81,7 @@ private:
     int lastX_ = 0;
     int lastY_ = 0;
     uint64_t lastMoveTick_ = 0;
+    uint64_t lastTouchTick_ = 0;
 
     using CreateFn = HANDLE(WINAPI*)(DWORD, ULONG, DWORD);
     using InjectFn = BOOL(WINAPI*)(HANDLE, const void*, UINT32);

@@ -333,7 +333,6 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     if (active_) {
                         if (!canDriveElevated_) checkElevated();
                         updateWindowTargets();
-                        sampleHiddenCursor();
                         refreshHiddenByApp();
                         expireRoles();
                     }
@@ -346,6 +345,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     animationTick();
                     break;
                 case kTimerShape:
+                    if (active_ && !yielding_ && sampleHiddenCursor()) refreshHiddenByApp();
                     sampleCursorShape();
                     break;
                 case kTimerYield:
@@ -580,17 +580,18 @@ void Engine::Impl::removeDevice(HANDLE h) {
     for (const auto& [other, d] : devices_) {
         if (other != h && d->group == group) successor = other;
     }
-    std::vector<uint32_t> doomed;
     for (auto& [id, p] : pointers_) {
         if (p->group != group || p->kind == DeviceKind::Synthetic) continue;
         if (successor) {
             if (p->device == h) p->device = successor;
         } else {
-            doomed.push_back(id);
+            // Kept (hidden) for when the device returns: a wireless mouse waking up
+            // must carry on where it was, not start over as a new pointer at the cursor.
+            detachPointer(*p);
         }
     }
-    for (uint32_t id : doomed) removePointer(id);
     devices_.erase(it);
+    publishStatuses();
 }
 
 void Engine::Impl::onRawInput(HRAWINPUT h) {
@@ -620,7 +621,13 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
             if (ri->header.hDevice == nullptr) {
                 if (m.ulExtraInformation == input_hook::kInjectedTag) break;  // our own
                 if (input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) break;
-                lastForeignTick_ = nowMs();
+                uint64_t now = nowMs();
+                if (fromPenDriver(m, now)) {
+                    // The pen's side buttons are the pen, not another pointer.
+                    onPenDriverMouse(m, config_.global.syntheticAsPointer);
+                    break;
+                }
+                lastForeignTick_ = now;
                 if (!config_.global.syntheticAsPointer) break;
                 d = syntheticDevice();
             } else {
@@ -745,6 +752,8 @@ void Engine::Impl::publishStatuses() {
         s.group = d.group;
         s.groupName = d.info.groupName.empty() ? d.info.product : d.info.groupName;
         s.pointerKey = groupConfigKey(d);
+        // The mouse collection of a pen tablet acts as the pen: the pen's entry is its entry.
+        if (const DeviceRuntime* pen = penSibling(d)) s.pointerKey = groupConfigKey(*pen);
         s.product = d.info.product;
         s.path = d.info.path;
         s.kind = d.absolute && d.info.kind == DeviceKind::Mouse ? DeviceKind::AbsoluteMouse : d.info.kind;

@@ -364,6 +364,9 @@ InteractionMode interactionModeFromString(const std::string& s);
 struct GlobalSettings {
     bool enabled = true;
     bool hideSystemCursor = true;
+    // The pointer at the real cursor is not drawn while the application under it shows
+    // a cursor of its own (games, paint programs), so there are never two cursors.
+    bool hideForAppCursor = true;
     InteractionMode interaction = InteractionMode::Hybrid;
     int hoverStickyMs = 120;             // keep hover on the pointer that moved last for this long
     bool crossPointerDoubleClickGuard = true;  // two pointers clicking close together != double click

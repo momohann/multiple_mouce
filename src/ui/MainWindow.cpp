@@ -140,10 +140,11 @@ void MainWindow::buildFrame() {
                         WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
                         WS_EX_CLIENTEDGE, 12, 64, 316, 444, nextId_++);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    themeList(list_);
     struct Col {
         const wchar_t* text;
         int w;
-    } cols[] = {{tr(L"名前"), 120}, {tr(L"種類"), 62}, {tr(L"状態"), 56}, {tr(L"タグ"), 70}};
+    } cols[] = {{tr(L"名前"), 116}, {tr(L"種類"), 62}, {tr(L"状態"), 56}, {tr(L"タグ"), 58}};
     for (int i = 0; i < 4; ++i) {
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -967,10 +968,52 @@ LRESULT MainWindow::onCtlColor(HDC dc, HWND ctrl) {
     if (parent != hwnd_) {
         // Controls on the white tab pages.
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        COLORREF text = GetSysColor(COLOR_WINDOWTEXT);
+        bool highContrast = false;
+        HIGHCONTRASTW hc{};
+        hc.cbSize = sizeof(hc);
+        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)) highContrast = (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+        if (!highContrast) {
+            if (headers_.count(ctrl)) text = RGB(0x1A, 0x4D, 0x8F);       // section heading
+            else if (notes_.count(ctrl)) text = RGB(0x5F, 0x63, 0x68);    // explanation
+        }
+        SetTextColor(dc, text);
         return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
     }
     return DefWindowProcW(hwnd_, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(ctrl));
+}
+
+LRESULT MainWindow::onListCustomDraw(LPARAM lp) {
+    auto* cd = reinterpret_cast<NMLVCUSTOMDRAW*>(lp);
+    auto rowOf = [&]() -> const Row* {
+        size_t i = static_cast<size_t>(cd->nmcd.lItemlParam);
+        return i < rows_.size() ? &rows_[i] : nullptr;
+    };
+    switch (cd->nmcd.dwDrawStage) {
+        case CDDS_PREPAINT:
+            return CDRF_NOTIFYITEMDRAW;
+        case CDDS_ITEMPREPAINT: {
+            const Row* r = rowOf();
+            if (r && r->global) {
+                SelectObject(cd->nmcd.hdc, layout_.boldFont());
+                return CDRF_NEWFONT;
+            }
+            SelectObject(cd->nmcd.hdc, layout_.font());
+            return CDRF_NEWFONT | CDRF_NOTIFYSUBITEMDRAW;
+        }
+        case CDDS_ITEMPREPAINT | CDDS_SUBITEM: {
+            const Row* r = rowOf();
+            COLORREF c = GetSysColor(COLOR_WINDOWTEXT);
+            if (r && (r->unused || !r->connected)) {
+                c = RGB(0x80, 0x80, 0x80);  // not connected / no pointer of its own
+            } else if (r && cd->iSubItem == 2 && r->activePointers > 0) {
+                c = RGB(0x10, 0x7C, 0x10);  // "in use"
+            }
+            cd->clrText = c;
+            return CDRF_NEWFONT;
+        }
+    }
+    return CDRF_DODEFAULT;
 }
 
 // ====================================================================== window proc
@@ -1024,6 +1067,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_NOTIFY: {
             auto* nm = reinterpret_cast<NMHDR*>(lp);
+            if (nm->hwndFrom == list_ && nm->code == NM_CUSTOMDRAW) return onListCustomDraw(lp);
             if (nm->hwndFrom == list_ && nm->code == LVN_ITEMCHANGED) {
                 auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
                 if (!loading_ && (lv->uChanged & LVIF_STATE) && (lv->uNewState & LVIS_SELECTED) &&

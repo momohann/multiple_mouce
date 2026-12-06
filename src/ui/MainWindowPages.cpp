@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 
 #include <algorithm>
 #include <cmath>
@@ -44,8 +45,28 @@ HWND MainWindow::label(HWND page, const wchar_t* text, int x, int y, int w, int 
 
 HWND MainWindow::header(HWND page, const wchar_t* text, int x, int y, int w) {
     HWND h = label(page, text, x, y, w);
-    layout_.setBold(h);
+    markHeader(page, h);
     return h;
+}
+
+void MainWindow::markHeader(HWND page, HWND h) {
+    layout_.setBold(h);
+    headers_.insert(h);
+    RECT r{};
+    if (!layout_.designRect(h, r)) return;
+    // A thin rule under the heading text groups the settings below it.
+    scoped(layout_.add(page, L"STATIC", L"", WS_VISIBLE | SS_ETCHEDHORZ, 0, r.left, r.top + 18, r.right - r.left, 2));
+}
+
+HWND MainWindow::note(HWND page, const wchar_t* text, int x, int y, int w, int h) {
+    HWND n = label(page, text, x, y, w, h);
+    notes_.insert(n);
+    return n;
+}
+
+void MainWindow::themeList(HWND list) {
+    SetWindowTheme(list, L"Explorer", nullptr);
+    ListView_SetExtendedListViewStyleEx(list, LVS_EX_DOUBLEBUFFER, LVS_EX_DOUBLEBUFFER);
 }
 
 HWND MainWindow::edit(HWND page, int x, int y, int w, int h, DWORD extra) {
@@ -130,7 +151,7 @@ void MainWindow::buildGeneralPage(HWND p) {
     HWND tags = edit(p, 140, 46, 300);
     B.items.push_back({tags, [=](const PointerSettings& s) { setText(tags, widen(joinTags(s.tags))); },
                        [=](PointerSettings& s) { s.tags = splitTags(narrow(getText(tags))); }, nullptr});
-    label(p, tr(L"例: 左手, プレイヤー2, 会議室"), 140, 72, 300);
+    note(p, tr(L"例: 左手, プレイヤー2, 会議室"), 140, 72, 300);
 
     label(p, tr(L"メモ"), 12, 100, 120);
     bindText(B, edit(p, 140, 100, 400, 60, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL),
@@ -138,11 +159,11 @@ void MainWindow::buildGeneralPage(HWND p) {
 
     bindCheck(B, check(p, tr(L"このポインタを有効にする（オフ: このデバイスの入力を無視）"), 12, 172, 540),
               [](auto& s) -> auto& { return s.enabled; });
-    label(p, tr(L"※ ゲーム・動画がカーソルを隠したときの表示は「ウィンドウ・タブ」タブで設定します。"), 12, 204, 540);
-    label(p, tr(L"※ ロック画面・サインイン画面での表示は、「全体設定」の「メンテナンス」で設定します。"), 12, 228, 540);
+    note(p, tr(L"※ ゲーム・動画がカーソルを隠したときの表示は「ウィンドウ・タブ」タブで設定します。"), 12, 204, 540);
+    note(p, tr(L"※ ロック画面・サインイン画面での表示は、「全体設定」の「メンテナンス」で設定します。"), 12, 228, 540);
 
     HWND hdr = label(p, tr(L"デバイス情報"), 12, 272, 200);
-    layout_.setBold(hdr);
+    markHeader(p, hdr);
     infoLabel_ = edit(p, 12, 296, 540, 120, ES_MULTILINE | ES_READONLY | WS_VSCROLL);
     kindNote_ = label(p, L"", 12, 424, 540, 40);
 
@@ -216,7 +237,7 @@ void MainWindow::buildMovementPage(HWND p) {
     bindCheck(B, check(p, tr(L"左右の動きを反転する"), 12, y, 260), [](auto& s) -> auto& { return s.movement.invertX; });
     bindCheck(B, check(p, tr(L"上下の動きを反転する"), 280, y, 260), [](auto& s) -> auto& { return s.movement.invertY; });
     y += 26;
-    label(p, tr(L"※ 絶対座標デバイス（ペンタブレットのマウスモード等）には速度設定は適用されません。"), 12, y, 540, 20);
+    note(p, tr(L"※ 絶対座標デバイス（ペンタブレットのマウスモード等）には速度設定は適用されません。"), 12, y, 540, 20);
     y += 26;
 
     // ---- acceleration curve (MovementMode::Curve)
@@ -265,7 +286,7 @@ void MainWindow::buildMovementPage(HWND p) {
     B.items.push_back({nullptr, nullptr, nullptr, [=](const PointerSettings& s) {
                            EnableWindow(reset, s.movement.mode == MovementMode::Curve);
                        }});
-    label(p, tr(L"横軸: 1回の報告の移動量\n縦軸: 倍率（1 = そのまま）"), 402, y + 116, 150, 48);
+    note(p, tr(L"横軸: 1回の報告の移動量\n縦軸: 倍率（1 = そのまま）"), 402, y + 116, 150, 48);
 }
 
 // ---------------------------------------------------------------- buttons, wheel, gestures
@@ -338,7 +359,7 @@ void MainWindow::buildButtonsPage(HWND p) {
         bindSlider(B, sp, label(p, L"", 468, y, 90), [](auto& s) -> auto& { return s.buttons.autoscrollSpeed; }, 1.0,
                    [](double v) { return fmt(L"%.0f %%", v); });
         y += 28;
-        label(p, tr(L"「自動スクロール」を割り当てたボタンを押して動かすと、その方向へスクロールし続けます。"
+        note(p, tr(L"「自動スクロール」を割り当てたボタンを押して動かすと、その方向へスクロールし続けます。"
                     L"クリックで開始してもう一度押すと止まり、押したまま動かして離しても止まります。"),
               12, y, 540, 36);
         y += 42;
@@ -354,6 +375,7 @@ void MainWindow::buildButtonsPage(HWND p) {
                                               LVS_NOSORTHEADER,
                                           WS_EX_CLIENTEDGE, 12, y, 290, 552 - y - 8, nextId_++));
         ListView_SetExtendedListViewStyle(gestureList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        themeList(gestureList_);
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT | LVCF_WIDTH;
         c.pszText = const_cast<wchar_t*>(tr(L"ジェスチャー"));
@@ -397,7 +419,7 @@ void MainWindow::buildButtonsPage(HWND p) {
                                                               static_cast<int>(gestureCommands().size()) + 1);
                            }});
         B.items.push_back({gestureKeys_, nullptr, storeGesture, nullptr});
-        label(p, tr(L"「マウスジェスチャー」を割り当てたボタンを押したまま、形を描くように動かして離します。"), 312, y + 88,
+        note(p, tr(L"「マウスジェスチャー」を割り当てたボタンを押したまま、形を描くように動かして離します。"), 312, y + 88,
               240, 56);
     }
     emptyNote(p, {Feature::ButtonMapping, Feature::Gestures, Feature::ScrollInvert, Feature::Autoscroll}, 220);
@@ -593,7 +615,7 @@ void MainWindow::buildAssistPage(HWND p) {
         HWND refresh = button(p, tr(L"一覧を更新"), 448, y - 1, 104);
         actions_[refresh] = [this] { fillKeyboardCombo(); };
         y += 28;
-        label(p, tr(L"「全体設定」の「発表・共同作業」でキーボードの組み合わせをオンにすると、このキーボードの入力は"
+        note(p, tr(L"「全体設定」の「発表・共同作業」でキーボードの組み合わせをオンにすると、このキーボードの入力は"
                     L"このポインタが使っているウィンドウに送られます。"),
               12, y, 540, 36);
         y += 42;
@@ -671,7 +693,7 @@ void MainWindow::buildTargetPage(HWND p) {
     auto& B = pointerBindings_;
     auto mode = [](auto& s) -> auto& { return s.target.mode; };
     HWND hdr = label(p, tr(L"このポインタが使うウィンドウ・タブ"), 12, 12, 400);
-    layout_.setBold(hdr);
+    markHeader(p, hdr);
     HWND rStd = radio(p, tr(L"Windows標準の動作（このポインタでクリックしたウィンドウ・タブを使う）"), 12, 36, 540, true);
     HWND rFix = radio(p, tr(L"指定したウィンドウ・タブを使う"), 12, 60, 540, false);
     bindRadio(B, rStd, mode, WindowTargetMode::Standard);
@@ -684,6 +706,7 @@ void MainWindow::buildTargetPage(HWND p) {
                               WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                               WS_EX_CLIENTEDGE, 30, 112, 520, 130, nextId_++);
     ListView_SetExtendedListViewStyle(targetList_, LVS_EX_FULLROWSELECT);
+    themeList(targetList_);
     LVCOLUMNW c{};
     c.mask = LVCF_WIDTH | LVCF_TEXT;
     c.cx = layout_.px(370);
@@ -702,7 +725,7 @@ void MainWindow::buildTargetPage(HWND p) {
     label(p, tr(L"タブ名に含む文字"), 30, 308, 158);
     HWND tab = edit(p, 190, 306, 360);
     bindText(B, tab, [](auto& s) -> auto& { return s.target.tabContains; });
-    label(p, tr(L"空欄は「指定なし」。一部の文字だけでも構いません（例: 会議）。"), 190, 332, 360);
+    note(p, tr(L"空欄は「指定なし」。一部の文字だけでも構いません（例: 会議）。"), 190, 332, 360);
     HWND confine = check(p, tr(L"ポインタの移動をこのウィンドウの中に制限する"), 30, 354, 520);
     bindCheck(B, confine, [](auto& s) -> auto& { return s.target.confine; });
     // Rule fields only matter in fixed mode.
@@ -713,13 +736,13 @@ void MainWindow::buildTargetPage(HWND p) {
     targetStatus_ = label(p, L"", 30, 380, 520, 40);
 
     HWND hdr2 = label(p, tr(L"ゲーム・動画がカーソルを隠したとき"), 12, 428, 400);
-    layout_.setBold(hdr2);
+    markHeader(p, hdr2);
     auto rule = [](auto& s) -> auto& { return s.target.hiddenCursor; };
     bindRadio(B, radio(p, tr(L"別のウィンドウを使っているときだけ表示する（推奨）"), 12, 452, 540, true), rule,
               HiddenCursorRule::OtherWindow);
     bindRadio(B, radio(p, tr(L"常に表示する"), 12, 476, 540, false), rule, HiddenCursorRule::Always);
     bindRadio(B, radio(p, tr(L"表示しない（Windowsのカーソルと同じ）"), 12, 500, 540, false), rule, HiddenCursorRule::Never);
-    label(p, tr(L"同じウィンドウの別のタブを使っているときは、別のウィンドウとはみなしません。"), 30, 526, 520);
+    note(p, tr(L"同じウィンドウの別のタブを使っているときは、別のウィンドウとはみなしません。"), 30, 526, 520);
 }
 
 void MainWindow::refreshTargetList() {
@@ -860,13 +883,14 @@ void MainWindow::refreshMonitorList() {
 void MainWindow::buildDisplayPage(HWND p) {
     auto& B = pointerBindings_;
     HWND hdr = label(p, tr(L"このポインタが使うディスプレイ"), 12, 12, 400);
-    layout_.setBold(hdr);
+    markHeader(p, hdr);
     HWND all = radio(p, tr(L"すべてのディスプレイを移動できる（Windows標準の動作）"), 12, 38, 540, true);
     HWND some = radio(p, tr(L"チェックしたディスプレイの中だけを移動する"), 12, 64, 540, false);
     monitorList_ = layout_.add(p, WC_LISTVIEWW, L"",
                                WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
                                WS_EX_CLIENTEDGE, 30, 92, 520, 150, nextId_++);
     ListView_SetExtendedListViewStyle(monitorList_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    themeList(monitorList_);
     LVCOLUMNW c{};
     c.mask = LVCF_WIDTH;
     c.cx = layout_.px(490);
@@ -913,7 +937,7 @@ void MainWindow::buildDisplayPage(HWND p) {
                        nullptr});
 
     HWND hdr2 = label(p, tr(L"絶対座標デバイスの割り当て先"), 12, 258, 400);
-    layout_.setBold(hdr2);
+    markHeader(p, hdr2);
     label(p, tr(L"液晶タブレット・ペン・タッチパネル・マウスモードのタブレットの入力範囲を割り当てるディスプレイ"), 12, 282, 540);
     absMonitorCombo_ = combo(p, 12, 306, 420, {});
     B.items.push_back({absMonitorCombo_, nullptr,
@@ -926,7 +950,7 @@ void MainWindow::buildDisplayPage(HWND p) {
                        nullptr});
     HWND refresh = button(p, tr(L"一覧を更新"), 440, 305, 110);
     actions_[refresh] = [this] { loadCurrent(); };
-    label(p, tr(L"※ 「Windowsの設定に従う」は、コントロールパネルの「タブレットPC設定」で行った割り当てを使います。"), 12, 342,
+    note(p, tr(L"※ 「Windowsの設定に従う」は、コントロールパネルの「タブレットPC設定」で行った割り当てを使います。"), 12, 342,
           540, 36);
 
     // ---- screen edges
@@ -945,7 +969,7 @@ void MainWindow::buildDisplayPage(HWND p) {
     B.items.push_back({nullptr, nullptr, nullptr, [=](const PointerSettings& s) {
                            EnableWindow(sticky, s.display.edges.mode == EdgeMode::Sticky);
                        }});
-    label(p, tr(L"ループは、このポインタが使えるディスプレイ全体の外周で働きます。引っかかりは、ディスプレイの境目を"
+    note(p, tr(L"ループは、このポインタが使えるディスプレイ全体の外周で働きます。引っかかりは、ディスプレイの境目を"
                 L"越えるときにこの距離だけ余分に押す必要があります。ウィンドウの中に制限しているときは働きません。"),
           12, 484, 540, 54);
 }
@@ -1044,11 +1068,12 @@ void MainWindow::buildAppearancePage(HWND p) {
               [](auto& s) -> auto& { return s.appearance.scaleWithDpi; });
 
     HWND hdr = label(p, tr(L"状態ごとの画像"), 12, 200, 200);
-    layout_.setBold(hdr);
+    markHeader(p, hdr);
     roleList_ = layout_.add(p, WC_LISTVIEWW, L"",
                             WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
                             WS_EX_CLIENTEDGE, 12, 224, 540, 196, nextId_++);
     ListView_SetExtendedListViewStyle(roleList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    themeList(roleList_);
     {
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -1107,7 +1132,7 @@ void MainWindow::buildAppearancePage(HWND p) {
                            }
                        },
                        nullptr});
-    label(p, tr(L"画像を選んでいない状態は、上の「形状」で表示します（「Windows のポインター」なら Windows の標準の画像を"
+    note(p, tr(L"画像を選んでいない状態は、上の「形状」で表示します（「Windows のポインター」なら Windows の標準の画像を"
              L"このポインタの色で表示）。対応形式: .cur / .ani(1コマ目) / .ico / .png / .bmp / .gif。.cur/.ani はファイル内の"
              L"ホットスポットを使い、PNG 等はクリック位置を画像の左上からのピクセルで指定します。"),
           12, 460, 540, 72);
@@ -1143,7 +1168,7 @@ void MainWindow::buildHighlightPage(HWND p) {
     row(tr(L"アニメーション時間"), 2, 30, 0.01, L"%.0f ms", [](auto& s) -> auto& { return s.highlight.durationMs; });
 
     HWND hdr = label(p, tr(L"ハイライトするタイミング"), 12, y + 6, 300);
-    layout_.setBold(hdr);
+    markHeader(p, hdr);
     y += 32;
     bindCheck(B, check(p, tr(L"常にハイライトする"), 12, y, 400), [](auto& s) -> auto& { return s.highlight.always; });
     y += 28;
@@ -1165,15 +1190,15 @@ void MainWindow::buildHighlightPage(HWND p) {
     y += 36;
     HWND now = button(p, tr(L"今すぐハイライト"), 12, y, 160);
     actions_[now] = [this] { highlightSelected(); };
-    label(p, tr(L"左のリストの「タグでハイライト」で、同じタグのポインタをまとめて強調できます。"), 180, y + 2, 380, 36);
+    note(p, tr(L"左のリストの「タグでハイライト」で、同じタグのポインタをまとめて強調できます。"), 180, y + 2, 380, 36);
 }
 
 void MainWindow::buildWindowsPage(HWND p) {
     auto& B = pointerBindings_;
     auto sys = [this] { return engine_.systemMouseValues(); };
     HWND hdr = label(p, tr(L"このポインタだけに適用する Windows のマウス設定"), 12, 8, 540);
-    layout_.setBold(hdr);
-    label(p, tr(L"チェックボックスの ■ (中間状態) と「上書き」なしは、Windowsの現在の設定を使います。"), 12, 30, 540);
+    markHeader(p, hdr);
+    note(p, tr(L"チェックボックスの ■ (中間状態) と「上書き」なしは、Windowsの現在の設定を使います。"), 12, 30, 540);
 
     int y = 60;
     auto tri = [&](const wchar_t* text, auto get) {
@@ -1237,7 +1262,7 @@ void MainWindow::buildWindowsPage(HWND p) {
         [](auto& s) -> auto& { return s.windows.trails; });
     tri(tr(L"文字の入力中にポインターを非表示にする"), [](auto& s) -> auto& { return s.windows.hideWhileTyping; });
     tri(tr(L"Ctrlキーを押すとポインターの位置を表示する"), [](auto& s) -> auto& { return s.windows.showLocationOnCtrl; });
-    label(p, tr(L"※ 実行中は Windows 全体のクリックロック・軌跡・Ctrlでの位置表示を一時的にオフにし、ポインタごとに再現します"
+    note(p, tr(L"※ 実行中は Windows 全体のクリックロック・軌跡・Ctrlでの位置表示を一時的にオフにし、ポインタごとに再現します"
              L"（終了時に元へ戻ります）。"),
           12, y + 4, 540, 36);
 }

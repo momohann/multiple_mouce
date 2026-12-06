@@ -237,6 +237,7 @@ TEST(settings_roundtrip) {
     AppConfig c;
     c.global.interaction = InteractionMode::MouseOnly;
     c.global.hoverStickyMs = 250;
+    c.global.hideForAppCursor = false;
     PointerSettings p = makeDefaultPointer(1, DeviceKind::Mouse, "Test Mouse");
     p.tags = {"左手", "player2"};
     p.movement.mode = MovementMode::Custom;
@@ -256,6 +257,7 @@ TEST(settings_roundtrip) {
     AppConfig d = configFromJson(r.value);
     CHECK(d.global.interaction == InteractionMode::MouseOnly);
     CHECK(d.global.hoverStickyMs == 250);
+    CHECK(!d.global.hideForAppCursor);
     CHECK(d.pointers.size() == 1);
     const PointerSettings& q = d.pointers.begin()->second;
     CHECK(q.name == p.name);
@@ -288,6 +290,7 @@ TEST(settings_defaults_like_windows) {
     CHECK(!p.windows.trails && !p.windows.pointerSpeed && !p.windows.swapButtons);
     AppConfig c;
     CHECK(!c.global.alwaysShowNames);
+    CHECK(c.global.hideForAppCursor);  // never two cursors (the game's and ours) by default
     CHECK(c.version == kConfigVersion);
     for (int i = 0; i < kCursorRoleCount; ++i) {
         CursorRole back;
@@ -330,6 +333,7 @@ TEST(settings_tolerant) {
     CHECK(c.pointers["k"].movement.mode == MovementMode::Windows);
     CHECK(c.pointers["k"].movement.sensitivity <= 50.0);
     CHECK(c.global.enabled);
+    CHECK(c.global.hideForAppCursor);
 }
 
 TEST(settings_resolve) {

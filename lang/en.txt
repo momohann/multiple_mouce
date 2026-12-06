@@ -115,6 +115,7 @@ MultiMouse を再起動して有効にします。	Restart MultiMouse to apply t
 # ui/MainWindowGlobal.cpp
 マルチポインタを有効にする	Enable multiple pointers
 Windowsの実カーソルを隠す（推奨）	Hide the real Windows cursor (recommended)
+アプリ独自のカーソルが出ているときは、そこにあるポインタを隠す（ゲームなど）	Hide the pointer where an app shows its own cursor (games etc.)
 すべてのポインタの名前を常に表示する（オフ: 「識別」ボタン・キーで数秒表示）	Always show the names of all pointers (off: shown for a few seconds by Identify)
 同時操作	Simultaneous use
 ハイブリッド: 同時押しはタッチ操作として送る	Hybrid: simultaneous presses are sent as touch input
@@ -603,6 +604,7 @@ Windows の起動時に開始する	Start with Windows
 管理者の権限がありません。	Administrator rights are missing.
 管理者の確認が取り消されました。	Administrator approval was canceled.
 MultiMouse を終了できませんでした。MultiMouse を終了してからもう一度実行してください。	MultiMouse could not be closed. Exit MultiMouse and run the setup again.
+補助サービス（ロック画面のポインタ）を削除できませんでした。もう一度アンインストールを実行し、管理者の確認で「はい」を選んでください。	The helper service (lock screen pointers) could not be removed. Run the uninstall again and choose "Yes" when Windows asks for administrator permission.
 MultiMouse はインストールされていません。	MultiMouse is not installed.
 エラーが発生しました（コード %1）。	An error occurred (code %1).
 コピーしています: %1	Copying: %1

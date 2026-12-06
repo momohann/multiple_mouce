@@ -17,6 +17,8 @@ std::atomic<bool> g_tripped{false};
 std::atomic<bool> g_blockTouchPromotion{false};
 std::atomic<bool> g_blockPenPromotion{false};
 std::atomic<uint64_t> g_blockedCount{0};
+std::atomic<uint64_t> g_lastTouchPromoted{0};
+std::atomic<uint64_t> g_lastPenPromoted{0};
 std::atomic<DWORD> g_threadId{0};
 std::atomic<HWND> g_notify{nullptr};
 LONG g_lastPenX = LONG_MIN;
@@ -31,7 +33,11 @@ bool engineAlive() { return nowMs() - g_lastHeartbeat.load(std::memory_order_rel
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lp);
+        if (isPenOrTouchPromoted(m->dwExtraInfo) && !isPenPromoted(m->dwExtraInfo)) {
+            g_lastTouchPromoted.store(nowMs(), std::memory_order_relaxed);
+        }
         if (isPenPromoted(m->dwExtraInfo)) {
+            g_lastPenPromoted.store(nowMs(), std::memory_order_relaxed);
             HWND n = g_notify.load(std::memory_order_relaxed);
             if (n && (m->pt.x != g_lastPenX || m->pt.y != g_lastPenY || wp != WM_MOUSEMOVE)) {
                 g_lastPenX = m->pt.x;
@@ -163,6 +169,8 @@ bool keyboardCapture() { return g_keyboardCapture.load(); }
 void setBlockTouchPromotion(bool b) { g_blockTouchPromotion = b; }
 void setBlockPenPromotion(bool b) { g_blockPenPromotion = b; }
 uint64_t blockedCount() { return g_blockedCount.load(); }
+uint64_t lastTouchPromotedTick() { return g_lastTouchPromoted.load(std::memory_order_relaxed); }
+uint64_t lastPenPromotedTick() { return g_lastPenPromoted.load(std::memory_order_relaxed); }
 
 void heartbeat() {
     g_lastHeartbeat.store(nowMs(), std::memory_order_relaxed);

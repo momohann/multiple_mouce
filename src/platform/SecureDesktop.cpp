@@ -3,6 +3,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <userenv.h>
 #include <wtsapi32.h>
 
@@ -15,6 +16,7 @@
 #include "core/Settings.h"
 #include "platform/ConfigStore.h"
 #include "platform/Log.h"
+#include "platform/SystemMouse.h"
 #include "platform/Tr.h"
 
 namespace mm::secure_desktop {
@@ -137,12 +139,63 @@ bool waitForState(SC_HANDLE svc, DWORD state, DWORD timeoutMs) {
     return false;
 }
 
-void stopService(SC_HANDLE svc) {
+bool stopService(SC_HANDLE svc, DWORD timeoutMs = 15000) {
     SERVICE_STATUS ss{};
-    if (QueryServiceStatus(svc, &ss) && ss.dwCurrentState != SERVICE_STOPPED) {
-        ControlService(svc, SERVICE_CONTROL_STOP, &ss);
-        waitForState(svc, SERVICE_STOPPED, 15000);
+    if (!QueryServiceStatus(svc, &ss)) return false;
+    if (ss.dwCurrentState == SERVICE_STOPPED) return true;
+    ControlService(svc, SERVICE_CONTROL_STOP, &ss);
+    return waitForState(svc, SERVICE_STOPPED, timeoutMs);
+}
+
+void enableDebugPrivilege() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return;
+    TOKEN_PRIVILEGES tp{};
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid)) {
+        AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr);
     }
+    CloseHandle(token);
+}
+
+bool runsAsSystem(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return false;
+    BYTE buf[256];
+    DWORD n = 0;
+    bool system = false;
+    if (GetTokenInformation(token, TokenUser, buf, sizeof(buf), &n)) {
+        system = IsWellKnownSid(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, WinLocalSystemSid) != FALSE;
+    }
+    CloseHandle(token);
+    return system;
+}
+
+// MultiMouse processes running as SYSTEM: the service and the helpers it starts on
+// the sign-in desktop of each session. Ends those a stopped service left behind.
+int endSystemCopies() {
+    std::wstring self = exePath();
+    std::wstring name = self.substr(self.find_last_of(L"\\/") + 1);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+        if (_wcsicmp(pe.szExeFile, name.c_str()) != 0 && _wcsicmp(pe.szExeFile, L"MultiMouse.exe") != 0) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (!h) continue;
+        if (runsAsSystem(h) && TerminateProcess(h, 1)) {
+            WaitForSingleObject(h, 3000);
+            logf("secure: ended a leftover helper (pid %lu)", pe.th32ProcessID);
+            ++n;
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+    return n;
 }
 
 bool copyWithRetry(const std::wstring& from, const std::wstring& to) {
@@ -350,9 +403,32 @@ DWORD apply(const std::wstring& sourceConfig) {
 DWORD uninstall() {
     if (!isProcessElevated()) return kNotElevated;
     DWORD result = kOk;
+    enableDebugPrivilege();
     if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS)) {
         if (SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS)) {
-            stopService(svc);
+            // Disabled first: while its deletion is pending (until it stops, or a
+            // restart) it must not start again at boot or through its failure actions,
+            // or the lock screen keeps behaving as if MultiMouse were installed.
+            if (!ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, SERVICE_DISABLED, SERVICE_NO_CHANGE, nullptr, nullptr,
+                                      nullptr, nullptr, nullptr, nullptr, nullptr)) {
+                logf("secure: disabling the service failed (%lu)", GetLastError());
+            }
+            SERVICE_FAILURE_ACTIONSW none{};
+            ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, &none);
+            if (!stopService(svc, 30000)) {
+                // It did not stop in time: end its process (the helpers go below).
+                SERVICE_STATUS_PROCESS sp{};
+                DWORD n = 0;
+                if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&sp), sizeof(sp), &n) &&
+                    sp.dwProcessId != 0) {
+                    if (HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, sp.dwProcessId)) {
+                        logf("secure: the service did not stop, ending it (pid %lu)", sp.dwProcessId);
+                        TerminateProcess(h, 1);
+                        WaitForSingleObject(h, 5000);
+                        CloseHandle(h);
+                    }
+                }
+            }
             if (!DeleteService(svc) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) result = kServiceFailed;
             CloseServiceHandle(svc);
         }
@@ -360,6 +436,17 @@ DWORD uninstall() {
     } else {
         result = kServiceFailed;
     }
+    // Helpers still running on the sign-in desktop (the service could not end them).
+    if (endSystemCopies() > 0) Sleep(300);
+    // What a helper changed is session wide (system cursors, double-click time, click
+    // lock ...): put back what it recorded in SYSTEM's hive, then the user's cursors.
+    HKEY systemHive = nullptr;
+    if (RegOpenKeyExW(HKEY_USERS, L"S-1-5-18", 0, KEY_READ | KEY_SET_VALUE | DELETE, &systemHive) == ERROR_SUCCESS) {
+        restore_record::recoverFromPreviousRun(systemHive);
+        RegDeleteTreeW(systemHive, L"Software\\MultiMouse");
+        RegCloseKey(systemHive);
+    }
+    SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
     std::wstring dir = installDir();
     DeleteFileW(configPath().c_str());
     deleteFilesIn(imageDir());

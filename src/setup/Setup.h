@@ -84,6 +84,7 @@ enum Result : DWORD {
     kElevationRefused = 15,
     kAppStillRunning = 16,
     kNotInstalled = 17,
+    kServiceLeft = 18,  // uninstalled, but the helper service (lock screen) could not be removed
 };
 std::wstring describe(DWORD result);
 

@@ -247,6 +247,7 @@ void Injector::touchKeepAlive() {
 
 void Injector::injectFrame() {
     if (!device_ || contacts_.empty()) return;
+    lastTouchTick_ = nowMs();
     std::vector<POINTER_TYPE_INFO> frame(contacts_.size());
     for (size_t i = 0; i < contacts_.size(); ++i) {
         const Contact& c = contacts_[i];

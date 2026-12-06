@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -183,6 +184,7 @@ private:
     void updateSecureStatus();
     void runSecureCommand(bool enable);
     LRESULT onCtlColor(HDC dc, HWND ctrl);
+    LRESULT onListCustomDraw(LPARAM lp);  // device list: grey for absent devices, green "in use"
     const Row* currentRow() const;
     void applyFeatureVisibility();
     HWND scoped(HWND h);
@@ -254,6 +256,11 @@ private:
     HWND button(HWND page, const wchar_t* text, int x, int y, int w, int h = 26);
     HWND swatch(HWND page, int x, int y, std::function<Color()> color);
     HWND header(HWND page, const wchar_t* text, int x, int y, int w);
+    // Explanations and hints: grey, so the settings themselves stand out.
+    HWND note(HWND page, const wchar_t* text, int x, int y, int w, int h = 20);
+    // Section heading look: bold, accent colour, a rule underneath.
+    void markHeader(HWND page, HWND label);
+    void themeList(HWND list);  // Explorer look (clear selection and hover)
 
     ConfigStore& store_;
     Engine& engine_;
@@ -338,6 +345,8 @@ private:
     std::map<HWND, std::function<void()>> actions_;
     std::map<HWND, std::function<Color()>> swatches_;
     std::map<COLORREF, HBRUSH> brushes_;
+    std::set<HWND> headers_;  // section headings (accent colour)
+    std::set<HWND> notes_;    // explanations (grey)
     std::vector<std::string> monitorIds_;  // rows of monitorList_ / absMonitorCombo_ (index 0 = Windows)
     std::vector<TargetRow> targetRows_;    // rows of targetList_
     uint64_t targetGeneration_ = 0;

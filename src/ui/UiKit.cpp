@@ -2,6 +2,7 @@
 
 #include <commctrl.h>
 
+#include "core/Lang.h"
 #include "platform/Tr.h"
 
 namespace mm::ui {
@@ -63,12 +64,35 @@ void Layout::init(HWND top) {
     createFonts();
 }
 
+void preferReadableFace(LOGFONTW& lf) {
+    if (lang::english()) return;
+    static int available = -1;  // Meiryo UI installed?
+    if (available < 0) {
+        LOGFONTW q{};
+        q.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(q.lfFaceName, L"Meiryo UI");
+        HDC dc = GetDC(nullptr);
+        available = 0;
+        EnumFontFamiliesExW(
+            dc, &q,
+            [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM p) -> int {
+                *reinterpret_cast<int*>(p) = 1;
+                return 0;
+            },
+            reinterpret_cast<LPARAM>(&available), 0);
+        ReleaseDC(nullptr, dc);
+    }
+    if (available) wcscpy_s(lf.lfFaceName, L"Meiryo UI");
+}
+
 void Layout::createFonts() {
     if (font_) DeleteObject(font_);
     if (bold_) DeleteObject(bold_);
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi_);
+    preferReadableFace(ncm.lfMessageFont);
+    ncm.lfMessageFont.lfQuality = CLEARTYPE_QUALITY;
     font_ = CreateFontIndirectW(&ncm.lfMessageFont);
     LOGFONTW b = ncm.lfMessageFont;
     b.lfWeight = FW_BOLD;
@@ -106,6 +130,16 @@ void Layout::setBold(HWND hwnd) {
         if (it.hwnd == hwnd) it.bold = true;
     }
     SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(bold_), TRUE);
+}
+
+bool Layout::designRect(HWND hwnd, RECT& out) const {
+    for (const auto& it : items_) {
+        if (it.hwnd == hwnd) {
+            out = it.design;
+            return true;
+        }
+    }
+    return false;
 }
 
 void Layout::apply(const Item& it) {
