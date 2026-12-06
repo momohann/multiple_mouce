@@ -1,5 +1,6 @@
 #include "platform/SecureDesktop.h"
 
+#include <aclapi.h>
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -77,6 +78,63 @@ std::wstring lowerExt(const std::wstring& path) {
     return e;
 }
 
+// The account this (elevated) process runs as: the user who asked for it.
+bool isTokenUser(PSID sid) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    alignas(TOKEN_USER) BYTE buf[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_USER)];
+    DWORD n = 0;
+    bool same = GetTokenInformation(token, TokenUser, buf, sizeof(buf), &n) &&
+                EqualSid(sid, reinterpret_cast<TOKEN_USER*>(buf)->User.Sid);
+    CloseHandle(token);
+    return same;
+}
+
+// Copies a cursor image for the helper. The file must be a plain file (no link that
+// leads elsewhere) of at most 4 MiB, owned by `owner` (the settings file's owner) or
+// by the user running this, or in Windows' cursor folder.
+bool copyUserImage(const std::wstring& src, const std::wstring& dst, PSID owner) {
+    HANDLE h = CreateFileW(src.c_str(), GENERIC_READ | READ_CONTROL, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    wchar_t finalPath[MAX_PATH * 2] = {};
+    if (GetFileInformationByHandle(h, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && info.nFileSizeHigh == 0 &&
+        info.nFileSizeLow <= (4u << 20) &&
+        GetFinalPathNameByHandleW(h, finalPath, MAX_PATH * 2, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)) {
+        // A junction in a folder of the path would lead elsewhere: the real path must
+        // be the one in the settings.
+        std::wstring real = finalPath;
+        if (real.rfind(L"\\\\?\\", 0) == 0) real = real.substr(4);
+        bool samePath = _wcsicmp(real.c_str(), src.c_str()) == 0;
+        PSID fileOwner = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        bool ownerOk = false;
+        if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &fileOwner, nullptr, nullptr, nullptr, &sd) ==
+            ERROR_SUCCESS) {
+            ownerOk = fileOwner && ((owner && EqualSid(owner, fileOwner)) || isTokenUser(fileOwner));
+            LocalFree(sd);
+        }
+        wchar_t win[MAX_PATH] = {};
+        GetWindowsDirectoryW(win, MAX_PATH);
+        std::wstring cursors = std::wstring(win) + L"\\Cursors\\";
+        bool windowsCursor = _wcsnicmp(real.c_str(), cursors.c_str(), cursors.size()) == 0;
+        if (samePath && (ownerOk || windowsCursor)) {
+            std::string data(info.nFileSizeLow, '\0');
+            DWORD read = 0;
+            if (ReadFile(h, data.data(), info.nFileSizeLow, &read, nullptr) && read == info.nFileSizeLow) {
+                ok = writeFileAtomic(dst, data);
+            }
+        } else {
+            logf("secure: %s is not the user's own image file, not copied", narrow(src).c_str());
+        }
+    }
+    CloseHandle(h);
+    return ok;
+}
+
 bool exportConfig(const std::wstring& source) {
     std::string text;
     if (!readWholeFile(source, text)) {
@@ -99,6 +157,13 @@ bool exportConfig(const std::wstring& source) {
     deleteFilesIn(imageDir());
 
     // Cursor images are copied next to the settings; the helper refuses any other path.
+    // This runs elevated with paths from a file the user can change: only image files
+    // of the owner of that settings file (or Windows' own cursors) are copied, so it
+    // cannot be used to copy another user's files to where everyone can read them.
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR ownerSd = nullptr;
+    GetNamedSecurityInfoW(source.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+                          &ownerSd);
     int n = 0;
     for (auto& [key, p] : cfg.pointers) {
         for (int r = 0; r < kCursorRoleCount; ++r) {
@@ -109,7 +174,7 @@ bool exportConfig(const std::wstring& source) {
             bool allowed = ext == L".cur" || ext == L".ani" || ext == L".ico" || ext == L".png" || ext == L".bmp" ||
                            ext == L".gif";
             std::wstring dst = imageDir() + L"\\image" + std::to_wstring(++n) + ext;
-            if (allowed && CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
+            if (allowed && copyUserImage(src, dst, owner)) {
                 ci.path = narrow(dst);
             } else {
                 logf("secure: %s image for %s not copied", toString(static_cast<CursorRole>(r)), key.c_str());
@@ -117,8 +182,10 @@ bool exportConfig(const std::wstring& source) {
             }
         }
     }
+    if (ownerSd) LocalFree(ownerSd);
     // Settings that only make sense for the user's own session.
     cfg.global.startWithWindows = false;
+    cfg.global.updateToken.clear();
     cfg.global.startMinimized = true;
     if (!writeFileAtomic(configPath(), json::serialize(toJson(cfg)))) {
         logf("secure: cannot write %s (%lu)", narrow(configPath()).c_str(), GetLastError());
@@ -147,18 +214,6 @@ bool stopService(SC_HANDLE svc, DWORD timeoutMs = 15000) {
     return waitForState(svc, SERVICE_STOPPED, timeoutMs);
 }
 
-void enableDebugPrivilege() {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return;
-    TOKEN_PRIVILEGES tp{};
-    tp.PrivilegeCount = 1;
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid)) {
-        AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr);
-    }
-    CloseHandle(token);
-}
-
 bool runsAsSystem(HANDLE process) {
     HANDLE token = nullptr;
     if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return false;
@@ -173,29 +228,44 @@ bool runsAsSystem(HANDLE process) {
 }
 
 // MultiMouse processes running as SYSTEM: the service and the helpers it starts on
-// the sign-in desktop of each session. Ends those a stopped service left behind.
+// the sign-in desktop of each session. Asks those a stopped service left behind to
+// end (their stop event lets administrators signal it) and waits for them. No debug
+// privilege: they are not forced.
 int endSystemCopies() {
+    WTS_SESSION_INFOW* sessions = nullptr;
+    DWORD count = 0;
+    if (WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) {
+        for (DWORD i = 0; i < count; ++i) {
+            if (HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, stopEventName(sessions[i].SessionId).c_str())) {
+                SetEvent(e);
+                CloseHandle(e);
+            }
+        }
+        WTSFreeMemory(sessions);
+    }
     std::wstring self = exePath();
     std::wstring name = self.substr(self.find_last_of(L"\\/") + 1);
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
-    int n = 0;
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
-        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
-        if (_wcsicmp(pe.szExeFile, name.c_str()) != 0 && _wcsicmp(pe.szExeFile, L"MultiMouse.exe") != 0) continue;
-        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
-        if (!h) continue;
-        if (runsAsSystem(h) && TerminateProcess(h, 1)) {
-            WaitForSingleObject(h, 3000);
-            logf("secure: ended a leftover helper (pid %lu)", pe.th32ProcessID);
-            ++n;
+    int left = 0;
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        left = 0;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return 0;
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+            if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+            if (_wcsicmp(pe.szExeFile, name.c_str()) != 0 && _wcsicmp(pe.szExeFile, L"MultiMouse.exe") != 0) continue;
+            if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
+                if (runsAsSystem(h)) ++left;
+                CloseHandle(h);
+            }
         }
-        CloseHandle(h);
+        CloseHandle(snap);
+        if (left == 0) break;
+        Sleep(100);
     }
-    CloseHandle(snap);
-    return n;
+    if (left) logf("secure: %d MultiMouse processes still run as SYSTEM (they end at the next restart)", left);
+    return left;
 }
 
 bool copyWithRetry(const std::wstring& from, const std::wstring& to) {
@@ -403,7 +473,6 @@ DWORD apply(const std::wstring& sourceConfig) {
 DWORD uninstall() {
     if (!isProcessElevated()) return kNotElevated;
     DWORD result = kOk;
-    enableDebugPrivilege();
     if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS)) {
         if (SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS)) {
             // Disabled first: while its deletion is pending (until it stops, or a
@@ -421,11 +490,17 @@ DWORD uninstall() {
                 DWORD n = 0;
                 if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&sp), sizeof(sp), &n) &&
                     sp.dwProcessId != 0) {
+                    // No debug privilege: this works where the process allows administrators
+                    // to end it; otherwise the deletion waits for the next restart (it is
+                    // disabled above, so it does not start again).
                     if (HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, sp.dwProcessId)) {
                         logf("secure: the service did not stop, ending it (pid %lu)", sp.dwProcessId);
                         TerminateProcess(h, 1);
                         WaitForSingleObject(h, 5000);
                         CloseHandle(h);
+                    } else {
+                        logf("secure: the service did not stop and cannot be ended (%lu); removed at the next restart",
+                             GetLastError());
                     }
                 }
             }
@@ -437,7 +512,7 @@ DWORD uninstall() {
         result = kServiceFailed;
     }
     // Helpers still running on the sign-in desktop (the service could not end them).
-    if (endSystemCopies() > 0) Sleep(300);
+    endSystemCopies();
     // What a helper changed is session wide (system cursors, double-click time, click
     // lock ...): put back what it recorded in SYSTEM's hive, then the user's cursors.
     HKEY systemHive = nullptr;
@@ -693,11 +768,13 @@ struct Helper {
 };
 
 HANDLE createStopEvent(DWORD session) {
-    // Only SYSTEM (the helper) may open it.
+    // SYSTEM (the helper) may wait for it; administrators may also set it (the
+    // uninstall asks a helper that outlived its service to end).
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1, &sd, nullptr)) {
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x100002;;;BA)", SDDL_REVISION_1, &sd,
+                                                              nullptr)) {
         sa.lpSecurityDescriptor = sd;
     }
     HANDLE e = CreateEventW(sd ? &sa : nullptr, TRUE, FALSE, stopEventName(session).c_str());

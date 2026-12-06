@@ -195,6 +195,9 @@ int uninstallMain(const Args& a, const Existing& e, bool quiet) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    // A setup usually runs from Downloads, with administrator rights: DLLs only from
+    // System32, never one someone put next to it.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     Args a = parseArgs();
     // Children must not keep the installation folder busy as their current folder.
     SetCurrentDirectoryW(tempDir().c_str());

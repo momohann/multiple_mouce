@@ -20,9 +20,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
+            VALUE "CompanyName", "MultiMouse contributors"
+            VALUE "Comments", "One on-screen pointer per mouse, pen or touch device."
             VALUE "FileDescription", "MultiMouse - one pointer per input device"
             VALUE "FileVersion", MM_VER_STRING
             VALUE "InternalName", "MultiMouse"
+            VALUE "LegalCopyright", "Copyright (C) 2026 MultiMouse contributors"
             VALUE "OriginalFilename", "MultiMouse.exe"
             VALUE "ProductName", "MultiMouse"
             VALUE "ProductVersion", MM_VER_STRING

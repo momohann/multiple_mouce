@@ -110,7 +110,7 @@ DWORD removeInstallation(bool machine, const std::wstring& dir);
 void applyAutostart(const Plan& plan);
 // "MultiMouse.exe --uninstall --quiet --keep-service": the user's part of removing
 // MultiMouse (stops it, restores the mouse settings, autostart, its records).
-DWORD runAppUninstall(const std::wstring& dir, bool removeSettings);
+DWORD runAppUninstall(const std::wstring& dir, bool machine, bool removeSettings);
 // Starts MultiMouse as the signed-in user (also when the setup runs elevated).
 bool launchApp(const std::wstring& dir);
 

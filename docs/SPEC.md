@@ -207,6 +207,9 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - 実行ファイル・設定・画像は `C:\Program Files\MultiMouse` に置きます。書き込めるのは、昇格したプロセスだけです。
 - 表示用プロセスは、その中の画像以外は読み込みません。対話的な UI を持ちません。
 - パイプには、サインインしているユーザーだけが接続できます。クライアントは、相手がサービス (セッション 0) であることを確認します。依頼は 1 分に 10 回までです。
+- 停止用の名前付きイベント (`Global\MultiMouse.SecureDesktop.Stop.<セッション>`) は、SYSTEM がすべて、管理者が `EVENT_MODIFY_STATE` (シグナル) だけ操作できます (0.4.3)。
+- `--secure-install` / `--secure-apply` が書き出す設定には、GitHub のトークンを入れません。画像は、リンク (再解析ポイント) ではない 4 MiB 以下の通常のファイルで、開いたファイルの実際のパスが指定どおりで、所有者が元の設定ファイルの所有者か実行したユーザーであるもの、または `%WINDIR%\Cursors` の中のものだけをコピーします (0.4.3)。
+- アンインストールは SeDebugPrivilege を使いません。サービスが 30 秒で止まらず、そのプロセスを終了できない場合は、無効にしたまま次の再起動で削除されるのを待ちます。サインイン画面に残った表示用プロセスには停止用イベントで終了を依頼し、3 秒待っても残っていればログに記録します (0.4.3)。
 
 ---
 
@@ -281,7 +284,20 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - セットアップは通常の権限で動き、管理者が必要な手順だけを昇格したコピー (`--elevated`) で行います。自動起動の登録や起動は、通常の権限の側で行います。
 - すべてのユーザー向けでは、補助サービスもインストール先の exe を使います (`--secure-install` は exe をコピーしません)。
 - アンインストールは、インストール先の外 (`%TEMP%`) に自分をコピーして実行し、終わったら自分を削除します。順に、MultiMouse の終了、本体の `--uninstall --quiet --keep-service` (自動起動・記録・マウス設定の復元)、補助サービスの削除、ショートカット・登録・フォルダーの削除を行います。
+- 管理者として動く部分 (0.4.3):
+  - 昇格したコピーが実行する本体 (`--secure-install` など) は、セットアップの中のファイルを、管理者だけが書き込める新しい一時フォルダー (`%TEMP%\MultiMouse-Setup-<pid>-…`、SYSTEM と Administrators のみ) に展開したものです。ユーザーが書き込めるフォルダーの exe は、管理者として実行しません。
+  - 補助サービスを入れるときは、`%ProgramFiles%\MultiMouse\MultiMouse.exe` をセットアップの中のファイルから書き込みます (すべてのユーザー向けのインストール先がそこでない場合)。
+  - すべてのユーザー向けのインストール先が `Program Files` の外の場合、新しく作ったフォルダーと、名前が `MultiMouse` のフォルダーには、SYSTEM・Administrators がフル コントロール、Users が読み取りと実行だけのアクセス許可を設定します (継承しない)。
+  - すべてのユーザー向けのアンインストールでは、昇格した手順を、インストール先にあるセットアップ (管理者だけが書き込める) で行います。
+- 本体・セットアップとも、最初に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` を呼びます (0.4.3)。
 - コマンドラインと終了コードは README を参照してください。
+
+### 6.4 配布と Windows Defender (0.4.3)
+- 配布する exe は GitHub Actions (`windows-latest`) の MSVC でビルドし、`publish-exe` ジョブで `claude/win64-exe` に置きます (コミットメッセージに `[publish-exe]`、または手動実行)。`version.json` の `version` は `CMakeLists.txt`、`notes` は `.github/exe-branch/update-notes.txt` から取ります。
+- MSVC のリンク: `/guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA`。CI で `DllCharacteristics` (HIGH_ENTROPY_VA・DYNAMIC_BASE・NX_COMPAT・GUARD_CF) を確認し、`MultiMouse.exe --restore` (終了コード 0) と `MultiMouse-Setup.exe --uninstall --quiet` (17 = 未インストール) で起動を確認します。
+- バージョン情報: `CompanyName`・`LegalCopyright`・`Comments` を含めます。
+- 更新のダウンロードは `%LOCALAPPDATA%\MultiMouse\Updates\MultiMouse-Setup-<バージョン>.exe` に保存し、古いものは消します。起動の直前に、共有の読み取りだけを許して開いたハンドルで SHA-256 をもう一度確認し、セットアップを起動するまでそのハンドルを閉じません。
+- 誤検知への対処 (報告先、除外を勧めない理由、コード署名) は README の「セキュリティと Windows Defender」に書きます。
 
 ---
 
@@ -376,6 +392,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - Winlogon デスクトップ上の SYSTEM プロセスで、入力の受け取り・フック・描画ができること。
 - 合成タッチによる同時ドラッグと、タブの切り替えが、対象のアプリで期待どおり動くこと。
 - セットアップのインストール (両方の種類)・変更・更新・アンインストールが最後まで終わり、補助サービスがインストール先の exe を使うこと。
+- MSVC でビルドした exe (0.4.3) が起動し、コモン コントロール v6 の見た目のままであること。最新の定義の Windows Defender で検出されないこと。
 
 ## 13. 今後の候補
 - 同じレシーバにつないだ複数マウスの識別

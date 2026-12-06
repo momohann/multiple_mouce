@@ -7,8 +7,10 @@
 // shellapi.h before shldisp.h: both see ShellExecute as the same macro.
 #include <shellapi.h>
 
+#include <aclapi.h>
 #include <exdisp.h>
 #include <knownfolders.h>
+#include <sddl.h>
 #include <shldisp.h>
 #include <shlguid.h>
 #include <shlobj.h>
@@ -17,6 +19,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <iterator>
 
 #include "core/Lang.h"
 #include "platform/ConfigStore.h"
@@ -62,6 +65,45 @@ bool payloadData(int id, const void*& data, DWORD& size) {
 }
 
 bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Administrators and SYSTEM may change it; everyone may read and run (installation
+// folders for all users outside Program Files, which would otherwise let every user
+// replace the program an administrator runs).
+constexpr wchar_t kMachineDirSddl[] = L"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+// Administrators and SYSTEM only (programs an elevated setup extracts to run them).
+constexpr wchar_t kAdminOnlySddl[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+bool setDirSecurity(const std::wstring& dir, const wchar_t* sddl) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) return false;
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    bool ok = GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present &&
+              SetNamedSecurityInfoW(const_cast<LPWSTR>(dir.c_str()), SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                    dacl, nullptr) == ERROR_SUCCESS;
+    LocalFree(sd);
+    if (!ok) logf("setup: cannot protect %s (%lu)", narrow(dir).c_str(), GetLastError());
+    return ok;
+}
+
+// A new folder with that security from the start (fails when the name exists: nobody
+// can have put files in it before).
+bool createSecureDir(const std::wstring& dir, const wchar_t* sddl) {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr)) {
+        return false;
+    }
+    bool ok = CreateDirectoryW(dir.c_str(), &sa) != FALSE;
+    LocalFree(sa.lpSecurityDescriptor);
+    return ok;
+}
+
+bool insideFolder(const std::wstring& path, const std::wstring& folder) {
+    if (folder.empty() || path.size() <= folder.size()) return false;
+    return _wcsnicmp(path.c_str(), folder.c_str(), folder.size()) == 0 && (path[folder.size()] == L'\\' || path[folder.size()] == L'/');
+}
 
 std::wstring parentDir(const std::wstring& path) {
     size_t slash = path.find_last_of(L"\\/");
@@ -216,18 +258,89 @@ DWORD runAndWait(const std::wstring& exe, const std::wstring& args, DWORD timeou
     return code;
 }
 
-std::wstring extractDir() { return tempDir() + L"MultiMouse-Setup-" + std::to_wstring(GetCurrentProcessId()); }
+std::wstring g_extractDir;                        // created by extractAppToTemp()
+HANDLE g_extractLock = INVALID_HANDLE_VALUE;      // keeps it from being renamed or replaced
 
-// MultiMouse.exe from the payload in a temporary folder (when the installed one is gone).
-std::wstring extractAppToTemp() {
-    std::wstring dir = extractDir();
-    std::wstring exe = dir + L"\\MultiMouse.exe";
-    if (exists(exe)) return exe;
-    return ensureDirTree(dir) && installPayload(MM_PAYLOAD_APP, exe) ? exe : std::wstring();
+// The folder was created by this process (not put there by someone else in between).
+bool ownedByThisToken(HANDLE h) {
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) !=
+        ERROR_SUCCESS) {
+        return false;
+    }
+    bool ok = false;
+    HANDLE token = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        alignas(TOKEN_OWNER) BYTE buf[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_OWNER)];
+        DWORD n = 0;
+        if (GetTokenInformation(token, TokenOwner, buf, sizeof(buf), &n)) {
+            ok = owner && EqualSid(owner, reinterpret_cast<TOKEN_OWNER*>(buf)->Owner);
+        }
+        CloseHandle(token);
+    }
+    LocalFree(sd);
+    return ok;
 }
 
-std::wstring appExeFor(const std::wstring& dir) {
+// Opens the new folder without sharing delete access, so that while this setup runs
+// nobody can rename it, put another folder in its place or rename a folder above it,
+// and returns its real path (no junction on the way that could be pointed elsewhere).
+std::wstring lockNewDir(const std::wstring& dir) {
+    HANDLE h = CreateFileW(dir.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    wchar_t real[MAX_PATH * 2] = {};
+    DWORD n = 0;
+    if (GetFileInformationByHandle(h, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && ownedByThisToken(h) &&
+        (n = GetFinalPathNameByHandleW(h, real, static_cast<DWORD>(std::size(real)), FILE_NAME_NORMALIZED)) > 0 &&
+        n < std::size(real)) {
+        std::wstring path(real, n);
+        if (path.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+            path.clear();  // a network folder: not used
+        } else if (path.rfind(L"\\\\?\\", 0) == 0) {
+            path = path.substr(4);
+        }
+        if (!path.empty()) {
+            g_extractLock = h;
+            return path;
+        }
+    }
+    CloseHandle(h);
+    return {};
+}
+
+// MultiMouse.exe from the payload in a temporary folder. With administrator rights
+// the folder is new and only administrators may change it: a program (or a DLL next
+// to it) the user's processes could swap must never run elevated.
+std::wstring extractAppToTemp() {
+    if (g_extractDir.empty()) {
+        std::wstring base = tempDir() + L"MultiMouse-Setup-" + std::to_wstring(GetCurrentProcessId());
+        if (!isProcessElevated()) {
+            if (ensureDirTree(base)) g_extractDir = base;
+        } else {
+            for (int i = 0; i < 20 && g_extractDir.empty(); ++i) {
+                std::wstring d = base + L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(i);
+                if (createSecureDir(d, kAdminOnlySddl)) g_extractDir = lockNewDir(d);
+            }
+        }
+        if (g_extractDir.empty()) {
+            logf("setup: no folder for a temporary copy of MultiMouse (%lu)", GetLastError());
+            return {};
+        }
+    }
+    std::wstring exe = g_extractDir + L"\\MultiMouse.exe";
+    if (exists(exe)) return exe;
+    return installPayload(MM_PAYLOAD_APP, exe) ? exe : std::wstring();
+}
+
+// The MultiMouse.exe to run for an installation. `trusted`: only administrators can
+// change that folder (all users). Elevated, any other folder's copy is not used.
+std::wstring appExeFor(const std::wstring& dir, bool trusted) {
     std::wstring exe = dir + L"\\" + kAppExe;
+    if (isProcessElevated() && !trusted) return extractAppToTemp();
     return exists(exe) ? exe : extractAppToTemp();
 }
 
@@ -564,9 +677,22 @@ bool serviceInstalled() {
 }
 
 DWORD installFiles(const Plan& plan, const Progress& progress) {
+    bool created = !exists(plan.dir);
     if (!ensureDirTree(plan.dir)) {
         logf("setup: cannot create %s (%lu)", narrow(plan.dir).c_str(), GetLastError());
         return kFilesFailed;
+    }
+    if (plan.machine && !insideFolder(plan.dir, knownFolder(FOLDERID_ProgramFiles)) &&
+        !insideFolder(plan.dir, knownFolder(FOLDERID_ProgramFilesX86))) {
+        // Outside Program Files a new folder may inherit "every user may change" (in
+        // the root of C: for instance). A folder of our own gets Program Files' kind
+        // of protection.
+        std::wstring leaf = plan.dir.substr(plan.dir.find_last_of(L"\\/") + 1);
+        if (created || _wcsicmp(leaf.c_str(), L"MultiMouse") == 0) {
+            if (!setDirSecurity(plan.dir, kMachineDirSddl)) return kFilesFailed;
+        } else {
+            logf("setup: %s existed before; its permissions are left as they are", narrow(plan.dir).c_str());
+        }
     }
     sweepLeftovers(plan.dir);
     for (const auto& f : kPayload) {
@@ -639,17 +765,29 @@ DWORD applyService(const Plan& plan, const std::wstring& userConfig) {
     if (!plan.has(kCompService)) {
         return serviceInstalled() ? removeService(plan.dir) : static_cast<DWORD>(kOk);
     }
-    std::wstring exe = plan.dir + L"\\" + kAppExe;
-    // "--secure-install" (MultiMouse.exe) registers and starts the service. For all
-    // users it uses this very program; for "only me" it copies it to Program Files.
+    // The service runs C:\Program Files\MultiMouse\MultiMouse.exe as SYSTEM, and
+    // "--secure-install" runs with administrator rights: both use a copy written from
+    // this setup's own payload into Program Files, never the program of an "only me"
+    // installation (the user's processes can change that one).
+    std::wstring pf = defaultDir(true);
+    std::wstring exe = pf + L"\\" + kAppExe;
+    bool setupManaged = exists(pf + L"\\" + kManifestFile) && !exists(pf + L"\\" + kServiceMarker) && exists(exe);
+    if (!setupManaged) {
+        if (!ensureDirTree(pf) || !installPayload(MM_PAYLOAD_APP, exe)) return kServiceFailed;
+        installPayload(MM_PAYLOAD_ENGLISH, pf + L"\\lang\\en.txt");
+        // The service's own copy: turning the service off removes it again.
+        writeFileAtomic(pf + L"\\" + kServiceMarker, "MultiMouse secure desktop service binary\r\n");
+    }
     DWORD code = runAndWait(exe, L"--secure-install " + quoteArg(userConfig), 120000);
     return code == 0 ? kOk : kServiceFailed;
 }
 
-DWORD removeService(const std::wstring& dir) {
+DWORD removeService(const std::wstring&) {
     std::wstring programFiles = defaultDir(true);
     if (!serviceInstalled() && !exists(programFiles + L"\\" + kServiceMarker)) return kOk;
-    std::wstring exe = appExeFor(dir);
+    // This setup's own MultiMouse.exe (current version), from a folder only
+    // administrators can change.
+    std::wstring exe = extractAppToTemp();
     if (exe.empty()) return kServiceFailed;
     DWORD code = runAndWait(exe, L"--secure-uninstall", 60000);
     return code == 0 ? kOk : kServiceFailed;
@@ -660,7 +798,12 @@ DWORD removeInstallation(bool machine, const std::wstring& dir) {
     std::wstring self = exePath();
     for (const auto& f : kPayload) removeFile(dir + L"\\" + f.path);
     removeFile(dir + L"\\" + kManifestFile);
-    if (!sameFile(self, dir + L"\\" + kSetupCopy)) removeFile(dir + L"\\" + kSetupCopy);
+    if (!sameFile(self, dir + L"\\" + kSetupCopy)) {
+        removeFile(dir + L"\\" + kSetupCopy);
+    } else if (isProcessElevated()) {
+        // The installed setup removes the installation (see runElevatedStep).
+        MoveFileExW((dir + L"\\" + kSetupCopy).c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
     sweepLeftovers(dir);
     RemoveDirectoryW((dir + L"\\lang").c_str());
     RemoveDirectoryW((dir + L"\\tools").c_str());
@@ -703,8 +846,8 @@ void applyAutostart(const Plan& plan) {
     }
 }
 
-DWORD runAppUninstall(const std::wstring& dir, bool removeSettings) {
-    std::wstring exe = appExeFor(dir);
+DWORD runAppUninstall(const std::wstring& dir, bool machine, bool removeSettings) {
+    std::wstring exe = appExeFor(dir, machine);
     if (exe.empty()) return kFilesFailed;
     std::wstring args = L"--uninstall --quiet --keep-service";
     if (removeSettings) args += L" --remove-settings";
@@ -761,6 +904,13 @@ DWORD runElevatedStep(HWND owner, const std::wstring& step, const Plan& plan, co
                         (lang::english() ? L"en" : L"ja");
     if (!userConfig.empty()) args += L" --config " + quoteArg(userConfig);
     std::wstring exe = exePath();
+    // The uninstall goes on from a copy in %TEMP%, which the user's processes could
+    // swap before it runs elevated: the setup in the installation folder (all users:
+    // only administrators can change it) takes the elevated part.
+    if (step == L"uninstall" && plan.machine) {
+        std::wstring installed = plan.dir + L"\\" + kSetupCopy;
+        if (exists(installed)) exe = installed;
+    }
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
@@ -835,7 +985,7 @@ DWORD doUninstall(HWND owner, const Existing& existing, bool removeSettings, con
          removeSettings ? "removed" : "kept");
     progress(tr(L"MultiMouse を終了して、マウスの設定を元に戻しています…"));
     closeRunningApp();
-    if (runAppUninstall(existing.dir, removeSettings) != kOk) logf("setup: MultiMouse --uninstall reported a problem");
+    if (runAppUninstall(existing.dir, existing.machine, removeSettings) != kOk) logf("setup: MultiMouse --uninstall reported a problem");
 
     Plan plan = planFor(existing);
     DWORD result = kOk;
@@ -907,9 +1057,13 @@ std::wstring tempDir() {
 }
 
 void cleanupTemp() {
-    std::wstring dir = extractDir();
-    DeleteFileW((dir + L"\\MultiMouse.exe").c_str());
-    RemoveDirectoryW(dir.c_str());
+    if (g_extractDir.empty()) return;
+    DeleteFileW((g_extractDir + L"\\MultiMouse.exe").c_str());
+    if (g_extractLock != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_extractLock);
+        g_extractLock = INVALID_HANDLE_VALUE;
+    }
+    RemoveDirectoryW(g_extractDir.c_str());
 }
 
 }  // namespace mm::setup

@@ -79,6 +79,51 @@ std::string safeVersion(const std::string& v) {
 }
 
 std::string boolText(bool b) { return b ? "yes" : "no"; }
+
+// %LOCALAPPDATA%\MultiMouse\Updates (created on demand); empty if unavailable.
+std::wstring updateDownloadDir() {
+    std::wstring base = knownFolder(FOLDERID_LocalAppData);
+    if (base.empty()) return {};
+    std::wstring dir = base + L"\\MultiMouse";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    dir += L"\\Updates";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    DWORD attr = GetFileAttributesW(dir.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        return {};
+    }
+    return dir;
+}
+
+void removeOldDownloads(const std::wstring& dir, const std::wstring& keep) {
+    if (dir.empty()) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\MultiMouse-Setup-*.exe").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::wstring path = dir + L"\\" + fd.cFileName;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _wcsicmp(path.c_str(), keep.c_str()) != 0) {
+            DeleteFileW(path.c_str());  // fails harmlessly while a setup is still running
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+bool readHandle(HANDLE h, std::string& out, size_t maxBytes) {
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 || static_cast<unsigned long long>(size.QuadPart) > maxBytes) {
+        return false;
+    }
+    out.resize(static_cast<size_t>(size.QuadPart));
+    size_t done = 0;
+    while (done < out.size()) {
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(out.size() - done, 1u << 20));
+        DWORD got = 0;
+        if (!ReadFile(h, out.data() + done, chunk, &got, nullptr) || got == 0) return false;
+        done += got;
+    }
+    return true;
+}
 }  // namespace
 
 // ====================================================================== profiles
@@ -738,12 +783,11 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
             } else if (sha256Hex(data) != req.sha256) {
                 d->error = tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。");
             } else {
-                wchar_t tmp[MAX_PATH] = {};
-                GetTempPathW(MAX_PATH, tmp);
-                std::wstring dir = std::wstring(tmp) + L"MultiMouse-Update";
-                CreateDirectoryW(dir.c_str(), nullptr);
+                // Per-user folder (not the shared temp folder); older downloads are removed.
+                std::wstring dir = updateDownloadDir();
                 std::wstring file = dir + L"\\MultiMouse-Setup-" + widen(safeVersion(req.version)) + L".exe";
-                if (maintenance::writeFile(file, data)) {
+                removeOldDownloads(dir, file);
+                if (!dir.empty() && maintenance::writeFile(file, data)) {
                     d->ok = true;
                     d->file = file;
                 } else {
@@ -761,8 +805,21 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
                     MB_ICONWARNING | MB_SETFOREGROUND);
         return;
     }
+    // Check the saved file again and keep it locked against changes until the
+    // setup has started, so nothing can swap it between the check and the launch.
+    HANDLE lock = CreateFileW(r->file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::string saved;
+    if (lock == INVALID_HANDLE_VALUE || !readHandle(lock, saved, 200u << 20) || sha256Hex(saved) != r->sha256) {
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        if (updateStatus_) setText(updateStatus_, tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。"));
+        MessageBoxW(hwnd_, tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。"), L"MultiMouse",
+                    MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
     if (updateStatus_) setText(updateStatus_, tr(L"セットアップを起動しました。"));
     runSetup(r->file, false);
+    CloseHandle(lock);
 }
 
 void MainWindow::updateFromFile() {

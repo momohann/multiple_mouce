@@ -4,6 +4,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the setup and portable zip to the claude/win64-exe branch"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   windows-msvc:
@@ -16,6 +24,29 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check exploit protections in the programs
+        shell: pwsh
+        run: |
+          # DllCharacteristics of a PE32+ image: high-entropy ASLR, ASLR, DEP, Control Flow Guard.
+          $need = @{ 0x0020 = 'HIGH_ENTROPY_VA'; 0x0040 = 'DYNAMIC_BASE'; 0x0100 = 'NX_COMPAT'; 0x4000 = 'GUARD_CF' }
+          foreach ($exe in 'build/bin/MultiMouse.exe', 'build/bin/MultiMouse-Setup.exe') {
+            $b = [IO.File]::ReadAllBytes($exe)
+            $pe = [BitConverter]::ToInt32($b, 0x3C)
+            $flags = [BitConverter]::ToUInt16($b, $pe + 24 + 70)
+            foreach ($bit in $need.Keys) {
+              if (($flags -band $bit) -eq 0) { throw "$exe lacks $($need[$bit])" }
+            }
+            Write-Host ("{0}: DllCharacteristics 0x{1:X4}" -f $exe, $flags)
+          }
+      - name: Smoke test (the programs start and exit)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $p = Start-Process build/bin/MultiMouse.exe -ArgumentList '--restore' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "MultiMouse.exe --restore exited with $($p.ExitCode)" }
+          # Nothing is installed on the runner: 17 = "not installed".
+          $s = Start-Process build/bin/MultiMouse-Setup.exe -ArgumentList '--uninstall', '--quiet' -Wait -PassThru
+          if ($s.ExitCode -ne 17) { throw "MultiMouse-Setup.exe --uninstall --quiet exited with $($s.ExitCode)" }
       - name: Upload setup, portable zip and program
         uses: actions/upload-artifact@v4
         with:
@@ -42,3 +73,44 @@ jobs:
           cmake -S . -B build-mingw -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release -DMM_BUILD_TESTS=OFF
           cmake --build build-mingw
           ls -l build-mingw/bin/MultiMouse.exe build-mingw/bin/MultiMouse-Setup.exe build-mingw/bin/MultiMouse-portable.zip
+
+  # Puts the MSVC build (setup and portable zip) on the download branch, with
+  # version.json and SHA256SUMS.txt. Runs for a push whose commit message contains
+  # "[publish-exe]", or by hand (Actions > build > Run workflow > publish).
+  publish-exe:
+    needs: windows-msvc
+    if: >-
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-exe]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-exe
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/win64-exe
+          path: exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: MultiMouse-win64
+          path: artifact
+      - name: Update the download branch
+        run: >-
+          python3 source/.github/exe-branch/publish_exe.py --source source --artifact artifact --exe exe
+          --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME"
+      - name: Commit and push
+        working-directory: exe
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to publish"; exit 0; fi
+          version=$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')
+          git commit -m "MultiMouse v${version}: MSVC build from ${GITHUB_REF_NAME} ${GITHUB_SHA::7}"
+          git push origin HEAD:claude/win64-exe

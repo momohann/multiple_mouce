@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.4.2 LANGUAGES CXX)
+project(MultiMouse VERSION 0.4.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,7 @@ add_library(mm_core STATIC
 )
 target_include_directories(mm_core PUBLIC src)
 if(MSVC)
-    target_compile_options(mm_core PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(mm_core PRIVATE /W4 /utf-8 /permissive- /guard:cf)
 else()
     target_compile_options(mm_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -56,6 +56,7 @@ set(MM_UPDATE_BRANCH "claude/win64-exe" CACHE STRING "Branch of MM_UPDATE_REPO t
 
 if(WIN32 AND MM_BUILD_APP)
     enable_language(RC)
+    set(MM_MSVC_HARDENING /guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
 
     add_executable(MultiMouse WIN32
         src/app/Main.cpp
@@ -116,9 +117,11 @@ if(WIN32 AND MM_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_BIN_DIR}/lang/en.txt")
 
     if(MSVC)
-        target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc)
-        # The manifest is embedded through res/app.rc.
-        target_link_options(MultiMouse PRIVATE /MANIFEST:NO)
+        target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
+        # The manifest is embedded through res/app.rc. Hardening: control flow guard,
+        # CET shadow stack, and DLLs the program imports only from System32 (not from
+        # its own folder; SetDefaultDllDirectories covers the ones loaded later).
+        target_link_options(MultiMouse PRIVATE /MANIFEST:NO ${MM_MSVC_HARDENING})
     else()
         target_compile_options(MultiMouse PRIVATE -Wall -Wextra -municode)
         target_compile_definitions(MultiMouse PRIVATE __USE_MINGW_ANSI_STDIO=1)
@@ -157,8 +160,8 @@ if(WIN32 AND MM_BUILD_APP)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/setup_payload.rc" PROPERTIES
         OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/README.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
     if(MSVC)
-        target_compile_options(MultiMouseSetup PRIVATE /W4 /utf-8 /permissive- /EHsc)
-        target_link_options(MultiMouseSetup PRIVATE /MANIFEST:NO)
+        target_compile_options(MultiMouseSetup PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
+        target_link_options(MultiMouseSetup PRIVATE /MANIFEST:NO ${MM_MSVC_HARDENING})
     else()
         target_compile_options(MultiMouseSetup PRIVATE -Wall -Wextra -municode)
         target_compile_definitions(MultiMouseSetup PRIVATE __USE_MINGW_ANSI_STDIO=1)
