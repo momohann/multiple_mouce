@@ -214,11 +214,27 @@ TEST(physical_groups) {
     PhysicalGroup b = physicalGroup("5a0b3c1d-0000-1111-2222-333344445555", mouse);
     CHECK(!a.key.empty() && a.key == b.key);
     CHECK(a.node == 2 && b.node == 2);
-    // Without a usable container the composite parent still groups them.
+    // USB: the device node groups them, whatever the container.
     PhysicalGroup c = physicalGroup("{00000000-0000-0000-FFFF-FFFFFFFFFFFF}", pen);
     PhysicalGroup d = physicalGroup("", mouse);
-    CHECK(c.key == d.key);
-    CHECK(c.key == "node#usb\\vid_28bd&pid_094a\\sn1");
+    CHECK(c.key == d.key && c.key == a.key);
+    CHECK(c.key == "usb#usb\\vid_28bd&pid_094a\\sn1");
+    // Two mice behind one hub (that Windows put in one container) stay two devices.
+    PhysicalGroup m1 = physicalGroup("{11111111-2222-3333-4444-555555555555}",
+                                     {"HID\\VID_046D&PID_C077\\8&1", "USB\\VID_046D&PID_C077\\7&1&0&1",
+                                      "USB\\VID_05E3&PID_0610\\6&1"});
+    PhysicalGroup m2 = physicalGroup("{11111111-2222-3333-4444-555555555555}",
+                                     {"HID\\VID_046D&PID_C077\\8&2", "USB\\VID_046D&PID_C077\\7&1&0&2",
+                                      "USB\\VID_05E3&PID_0610\\6&1"});
+    CHECK(m1.key != m2.key);
+    // A gaming mouse's macro interface (keyboard / second mouse collection) is the mouse.
+    PhysicalGroup g0 = physicalGroup("", {"HID\\VID_1532&PID_0084&MI_00\\8&1", "USB\\VID_1532&PID_0084&MI_00\\7&1",
+                                          "USB\\VID_1532&PID_0084\\SN9"});
+    PhysicalGroup g1 = physicalGroup("", {"HID\\VID_1532&PID_0084&MI_01&COL02\\8&2",
+                                          "USB\\VID_1532&PID_0084&MI_01\\7&2", "USB\\VID_1532&PID_0084\\SN9"});
+    CHECK(g0.key == g1.key && !g0.software);
+    // A vendor's virtual mouse is marked as software.
+    CHECK(physicalGroup("", {"HID\\VID_1532&PID_0F1F\\2&1", "ROOT\\RZVIRTUAL\\0000"}).software);
     // Internal devices (local machine container) stay apart.
     PhysicalGroup tp = physicalGroup("{00000000-0000-0000-ffff-ffffffffffff}",
                                      {"HID\\VEN_ELAN&DEV_0001&COL01\\5&1", "ACPI\\ELAN0001\\4&1"});

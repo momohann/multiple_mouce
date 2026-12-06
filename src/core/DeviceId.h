@@ -55,13 +55,17 @@ bool splitSlotKey(const std::string& key, std::string& deviceKey, int& slot);
 // One physical device often exposes several HID collections (a pen display: pen,
 // mouse mode, vendor interfaces; a keyboard: keyboard + mouse for its knob). They are
 // grouped so the device has one pointer and one entry in the settings window.
-//  * containerId: DEVPKEY_Device_ContainerId of the collection ("{...}" or bare).
-//    Windows gives every function of one physical device the same container; the
-//    "local machine" container (internal / virtual devices) is ignored.
+//  * USB: the USB device node ("usb#<instance id>") - all its interfaces and
+//    collections; separate devices behind one hub stay separate.
+//  * otherwise containerId: DEVPKEY_Device_ContainerId of the collection ("{...}" or
+//    bare). Windows gives every function of one physical device (Bluetooth...) the
+//    same container; the "local machine" container (internal / virtual devices) is
+//    ignored, and the node naming the device is used instead.
 //  * chain: device instance ids from the HID collection up towards the root.
 struct PhysicalGroup {
-    std::string key;  // "container#<guid>" or "node#<instance id>"; empty when unknown
+    std::string key;  // "usb#<id>", "container#<guid>" or "node#<instance id>"; empty when unknown
     int node = -1;    // index into chain of the node that names the physical device
+    bool software = false;  // enumerated by software (ROOT / SWD): a vendor's virtual device
 };
 PhysicalGroup physicalGroup(const std::string& containerId, const std::vector<std::string>& chain);
 

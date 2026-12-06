@@ -74,6 +74,7 @@ enum class NotifyCode : WPARAM {
     ElevatedYield,      // switched to the normal mouse for an administrator window
     AnnotationOn,       // drawing mode started (how to draw / leave)
     HookLost,           // Windows keeps removing the input hook: paused so no click goes astray
+    AllMiceOff,         // every mouse is switched off in the settings: the normal mouse works meanwhile
 };
 
 }  // namespace mm

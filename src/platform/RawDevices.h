@@ -24,6 +24,9 @@ struct RawDeviceInfo {
     // Mouse collections: 1 = reports a position (X / Y), 0 = only buttons / a wheel
     // (extra buttons of a pen tablet, a keyboard, a foot switch), -1 = unknown.
     int motion = -1;
+    // Enumerated by software (ROOT / SWD): a vendor's virtual device that sends the
+    // macros of a mouse; it is attached to that vendor's physical mouse.
+    bool software = false;
 };
 
 // Mice, HID digitizers (pen / touch screen / touch pad) and keyboards.

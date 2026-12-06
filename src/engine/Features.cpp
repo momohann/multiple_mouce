@@ -123,7 +123,27 @@ ButtonBinding Engine::Impl::bindingFor(const Pointer& p, int physical) const {
     return allowed ? b : ButtonBinding{};
 }
 
+// A window of MultiMouse itself (the settings window, its dialogs, the tray menu) under
+// the pointer. Every pointer may always use those: no setting (view only, priority,
+// the pen first, limits) can leave the user without a mouse for MultiMouse.
+bool Engine::Impl::ownWindowAt(PointD pos) const {
+    HWND w = WindowFromPoint(POINT{static_cast<LONG>(std::lround(pos.x)), static_cast<LONG>(std::lround(pos.y))});
+    if (!w) return false;
+    HWND root = GetAncestor(w, GA_ROOT);
+    if (!root) root = w;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(root, &pid);
+    if (pid != GetCurrentProcessId()) return false;
+    // Pointer and overlay windows let clicks through; they are not "using" MultiMouse.
+    return (GetWindowLongPtrW(root, GWL_EXSTYLE) & WS_EX_TRANSPARENT) == 0;
+}
+
+bool Engine::Impl::viewOnlyHere(const Pointer& p) const {
+    return on(Feature::ViewOnly) && p.settings.assist.viewOnly && !ownWindowAt(p.pos);
+}
+
 bool Engine::Impl::clickAllowed(Pointer& p) {
+    if (ownWindowAt(p.pos)) return true;
     if (on(Feature::ViewOnly) && p.settings.assist.viewOnly) return false;
     uint64_t now = nowMs();
     if (on(Feature::Priority) && !p.settings.assist.priority) {

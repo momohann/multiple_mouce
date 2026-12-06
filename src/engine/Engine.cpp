@@ -103,6 +103,21 @@ void Engine::setConfinementSuspended(bool suspended) {
 
 bool Engine::confinementSuspended() const { return impl_->confineSuspendedFlag_.load(); }
 
+void Engine::setSettingsOpen(bool open) {
+    Impl* d = impl_.get();
+    {
+        std::lock_guard<std::mutex> lock(d->commandMutex_);
+        d->commands_.push_back([d, open] {
+            if (d->uiOpen_ == open) return;
+            d->uiOpen_ = open;
+            logf("settings window %s - pointer limits %s", open ? "open" : "closed",
+                 d->limitsLifted() ? "lifted" : "in effect");
+            for (auto& [id, p] : d->pointers_) d->refreshAllowed(*p);
+        });
+    }
+    if (d->hwnd_) PostMessageW(d->hwnd_, WM_MM_ENGINE_COMMAND, 0, 0);
+}
+
 // ====================================================================== lifecycle
 
 bool Engine::Impl::start(HWND ui) {
@@ -248,6 +263,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             else if (wp == GIDC_REMOVAL) removeDevice(reinterpret_cast<HANDLE>(lp));
             refreshSystemPen();
             publishStatuses();
+            updateActive();
             return 0;
         case WM_MM_CONFIG_CHANGED:
             onConfigChanged();
@@ -426,6 +442,7 @@ std::unique_ptr<DeviceRuntime> Engine::Impl::makeDevice(RawDeviceInfo info) {
             d->info.kind = DeviceKind::Pen;
         }
     }
+    attachSoftwareDevice(*d);
     resolveConfigKey(*d);
     refreshDigitizerTarget(*d);
     logf("device: %s kind=%s key=%s group=%s (%s)%s", d->info.product.c_str(), toString(d->info.kind),
@@ -586,6 +603,39 @@ void Engine::Impl::addDevice(HANDLE h) {
         return;
     }
     devices_[h] = makeDevice(std::move(info));
+    // A vendor's virtual mouse that appeared before the vendor's mouse joins it now.
+    const DeviceRuntime& added = *devices_[h];
+    if (!added.info.software && added.info.kind == DeviceKind::Mouse) {
+        for (auto& [oh, other] : devices_) {
+            if (other->info.software && other->group == other->info.group) attachSoftwareDevice(*other);
+        }
+    }
+}
+
+// The macros of a gaming mouse often come from its vendor's virtual device (a
+// software-enumerated mouse with the vendor's id): they belong to the vendor's physical
+// mouse - the one used last when there are several - not to a pointer of their own.
+void Engine::Impl::attachSoftwareDevice(DeviceRuntime& d) {
+    if (!d.info.software || d.info.kind != DeviceKind::Mouse || d.info.identity.vid == 0) return;
+    const DeviceRuntime* best = nullptr;
+    uint64_t bestTick = 0;
+    for (const auto& [h, other] : devices_) {
+        if (other.get() == &d || other->info.software || other->info.kind != DeviceKind::Mouse ||
+            other->info.identity.vid != d.info.identity.vid) {
+            continue;
+        }
+        uint64_t tick = 0;
+        for (const auto& [id, p] : pointers_) {
+            if (p->group == other->group) tick = std::max(tick, p->lastActivityTick);
+        }
+        if (!best || tick > bestTick) {
+            best = other.get();
+            bestTick = tick;
+        }
+    }
+    if (!best || best->group == d.group) return;
+    logf("device: %s is software of %s - it acts for that mouse", d.info.product.c_str(), best->info.product.c_str());
+    d.group = best->group;
 }
 
 void Engine::Impl::removeDevice(HANDLE h) {
@@ -886,9 +936,28 @@ void Engine::Impl::updateActive() {
     // helper takes over once the sign-in screen appears).
     bool lockOverlay = CursorWindow::inUiAccessBand() && !lockCovered_;
     bool locked = !opts_.secureDesktop && sessionLocked_ && !lockOverlay;
-    bool want = config_.global.enabled && settled && !locked && !rawInputBroken_ && !hookBroken_;
+    // Every mouse switched off would leave no mouse at all - not even one to switch a
+    // pointer on again in MultiMouse: the normal mouse works until one is on.
+    bool miceOff = allMiceDisabled();
+    if (miceOff != allMiceOff_) {
+        allMiceOff_ = miceOff;
+        logf("%s", miceOff ? "every mouse is switched off - the normal mouse works meanwhile" : "a mouse is switched on again");
+        if (miceOff && ui_ && !opts_.secureDesktop) PostMessageW(ui_, WM_MM_NOTIFY, static_cast<WPARAM>(NotifyCode::AllMiceOff), 0);
+    }
+    bool want = config_.global.enabled && settled && !locked && !rawInputBroken_ && !hookBroken_ && !miceOff;
     if (want && !active_) activate();
     else if (!want && active_) deactivate();
+}
+
+bool Engine::Impl::allMiceDisabled() const {
+    bool anyMouse = false;
+    for (const auto& [h, d] : devices_) {
+        if (d->info.kind != DeviceKind::Mouse || d->info.motion == 0 || d->info.software || isPenMouseCollection(*d)) continue;
+        anyMouse = true;
+        auto it = config_.pointers.find(groupConfigKey(*d));
+        if (it == config_.pointers.end() || it->second.enabled) return false;
+    }
+    return anyMouse;
 }
 
 bool Engine::Impl::imageAllowed(const std::string& path) const {

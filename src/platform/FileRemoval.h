@@ -6,8 +6,11 @@
 // - a running program file can be renamed: files in use are moved out of the folder
 //   being removed into a "parking" folder in %TEMP%, so the folder itself goes now;
 // - the temporary copy that carries out the uninstall is opened with
-//   FILE_FLAG_DELETE_ON_CLOSE before it starts and inherits that handle: Windows
-//   deletes the file when the copy exits;
+//   FILE_FLAG_DELETE_ON_CLOSE before it starts and inherits that handle. Windows only
+//   deletes a program file that no longer runs, and a process closes its handles
+//   before it stops running from its file, so as it exits the copy hands the handle
+//   to timeout.exe (part of Windows), which only waits a few seconds: when that ends,
+//   Windows deletes the file;
 // - with administrator rights, what is still in use is also registered for removal
 //   at the next restart (MoveFileEx), in case it is in use until then.
 #pragma once
@@ -48,6 +51,10 @@ bool startSelfDeletingCopy(const std::wstring& args, HANDLE inheritExtra, PROCES
 // Deletes what earlier uninstalls left in %TEMP% (parked files, copies, setup logs)
 // as far as it is no longer in use. `keepLogs`: leave the setup logs.
 void sweepTemp(bool keepLogs);
+
+// Called by such a copy as the last thing before it exits: arranges that Windows
+// deletes its file once it has exited (nothing happens in any other program).
+void finishSelfDeletingCopy();
 
 // Waits (at most timeoutMs) until the process `pid` has exited.
 void waitForProcess(DWORD pid, DWORD timeoutMs);

@@ -195,6 +195,13 @@ public:
     DeviceRuntime* syntheticDevice();
     DeviceRuntime* nativePenDevice();
     std::string groupConfigKey(const DeviceRuntime& d) const;
+    void attachSoftwareDevice(DeviceRuntime& d);
+    bool ownWindowAt(PointD pos) const;
+    bool allMiceDisabled() const;
+    bool viewOnlyHere(const Pointer& p) const;
+    // Window / display / edge limits are off: lifted from the tray menu, or while the
+    // settings window is open (so that every pointer can reach it).
+    bool limitsLifted() const { return confineSuspended_ || uiOpen_; }
     void addDevice(HANDLE h);
     void removeDevice(HANDLE h);
     void resolveConfigKey(DeviceRuntime& d);
@@ -432,6 +439,8 @@ public:
     int baseSize_ = 32;             // Windows pointer size (96 DPI)
     uint64_t identifyUntil_ = 0;    // names shown until then (0 = not identifying)
     bool confineSuspended_ = false; // displays / window limits lifted from the tray menu
+    bool uiOpen_ = false;           // the settings window is open (limits lifted while it is)
+    bool allMiceOff_ = false;       // every connected mouse is switched off in the settings
 
     // Keyboard.
     bool ctrlDown_ = false;

@@ -1,6 +1,7 @@
 #include "platform/FileRemoval.h"
 
 #include <sddl.h>
+#include <shellapi.h>
 
 #include <cwctype>
 #include <iterator>
@@ -222,12 +223,13 @@ bool startSelfDeletingCopy(const std::wstring& args, HANDLE inheritExtra, PROCES
         logf("removal: cannot copy the program to %s (%lu)", narrow(dir).c_str(), GetLastError());
         return false;
     }
-    // Windows deletes the copy when the last handle of this open closes: the copy
-    // inherits it, so that is when the copy exits. While it is open nobody can delete,
+    // Windows deletes the copy when the last handle of this open closes and the copy no
+    // longer runs: the copy inherits it and hands it on as it exits (see
+    // finishSelfDeletingCopy). While it is open nobody can delete,
     // rename or replace the file (no FILE_SHARE_DELETE) - elevated, nobody but
     // administrators can change it either - so what starts is what was written.
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE del = CreateFileW(copy.c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+    HANDLE del = CreateFileW(copy.c_str(), DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     if (del == INVALID_HANDLE_VALUE) {
         logf("removal: no delete-on-close handle for the copy (%lu)", GetLastError());
@@ -252,7 +254,8 @@ bool startSelfDeletingCopy(const std::wstring& args, HANDLE inheritExtra, PROCES
         STARTUPINFOEXW si{};
         si.StartupInfo.cb = sizeof(si);
         si.lpAttributeList = attrs;
-        std::wstring cmd = L"\"" + copy + L"\" " + args;
+        std::wstring cmd = L"\"" + copy + L"\" " + args + L" --self-handle " +
+                           std::to_wstring(reinterpret_cast<uintptr_t>(del));
         ok = CreateProcessW(copy.c_str(), cmd.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr,
                             dir.c_str(), &si.StartupInfo, &pi);
         err = GetLastError();
@@ -303,6 +306,59 @@ void sweepTemp(bool keepLogs) {
             DeleteFileW((temp + log + L".old").c_str());  // the run before
         }
     }
+}
+
+void finishSelfDeletingCopy() {
+    // The handle value startSelfDeletingCopy put on the command line.
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return;
+    HANDLE h = nullptr;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (_wcsicmp(argv[i], L"--self-handle") == 0) {
+            h = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(argv[i + 1], nullptr, 10)));
+        }
+    }
+    LocalFree(argv);
+    if (!h || GetFileType(h) != FILE_TYPE_DISK) return;
+    // Only that handle: it must be open on this program's own file.
+    BY_HANDLE_FILE_INFORMATION mine{}, given{};
+    HANDLE self = CreateFileW(exePath().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, 0, nullptr);
+    if (self == INVALID_HANDLE_VALUE) return;
+    bool same = GetFileInformationByHandle(self, &mine) && GetFileInformationByHandle(h, &given) &&
+                mine.dwVolumeSerialNumber == given.dwVolumeSerialNumber && mine.nFileIndexHigh == given.nFileIndexHigh &&
+                mine.nFileIndexLow == given.nFileIndexLow;
+    CloseHandle(self);
+    if (!same) return;
+    // This program's file is deleted when the last handle of that open closes, but not
+    // while the program still runs from it. A program of Windows that only waits a few
+    // seconds (timeout.exe) keeps a copy of the handle until this process is gone; when
+    // it ends, Windows deletes the file.
+    wchar_t sys[MAX_PATH] = {};
+    UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    std::wstring exe = std::wstring(sys) + L"\\timeout.exe";
+    std::wstring cmd = L"\"" + exe + L"\" /t 5 /nobreak";
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<BYTE> buf(size ? size : 64);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buf.data());
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) return;
+    if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &h, sizeof(HANDLE), nullptr, nullptr)) {
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.lpAttributeList = attrs;
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                           nullptr, sys, &si.StartupInfo, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            logf("removal: could not hand over the copy's removal (%lu)", GetLastError());
+        }
+    }
+    DeleteProcThreadAttributeList(attrs);
 }
 
 void waitForProcess(DWORD pid, DWORD timeoutMs) {

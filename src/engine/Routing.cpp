@@ -36,7 +36,15 @@ void Engine::Impl::routeButtonsWithoutPointer(DeviceRuntime& d, const RAWMOUSE& 
     if (!f) return;
     const uint64_t now = nowMs();
 
-    if (d.info.motion != 0) {
+    // The buttons-only collection of a mouse (its macro / extra buttons interface)
+    // belongs to that mouse's pointer, like the mouse's own buttons.
+    const bool ofAMouse = d.info.motion != 0 ||
+                          std::any_of(devices_.begin(), devices_.end(), [&](const auto& kv) {
+                              const DeviceRuntime& o = *kv.second;
+                              return &o != &d && o.group == d.group && o.info.kind == DeviceKind::Mouse &&
+                                     o.info.motion != 0 && !isPenMouseCollection(o);
+                          });
+    if (ofAMouse) {
         // A mouse that has not moved since MultiMouse started. The real cursor is where
         // another pointer or the pen left it: a press there would be theirs.
         if (!(f & pressFlags())) return;  // the release of a press that went nowhere
@@ -219,7 +227,7 @@ void Engine::Impl::foreignWheel(int delta, bool horizontal, Pointer* target) {
         }
         return;
     }
-    if (on(Feature::ViewOnly) && target->settings.assist.viewOnly) return;
+    if (viewOnlyHere(*target)) return;
     target->lastActivityTick = now;
     if (target->moved) arbitrateMove(*target);
     deliverWheel(*target, delta, horizontal, target->pos);

@@ -24,6 +24,7 @@ enum : UINT {
     IDM_TRAY_DEVICE_TEST,
     IDM_TRAY_PROFILE_NONE,
     IDM_TRAY_UPDATE,
+    IDM_TRAY_CLEAR_LIMITS,
     // Profiles: IDM_TRAY_PROFILE + index.
     IDM_TRAY_PROFILE = 40500,
     // Per pointer: IDM_TRAY_POINTER + index * kTrayPointerStride + TrayPointerAction.

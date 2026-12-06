@@ -87,8 +87,8 @@ PointerSettings Engine::Impl::settingsFor(const std::string& key, DeviceKind kin
 
 std::vector<RectI> Engine::Impl::allowedRects(const PointerSettings& s) const {
     std::vector<RectI> rects;
-    // Limits lifted from the tray menu: every display.
-    if (!confineSuspended_) for (const auto& id : s.display.monitors) {
+    // Limits lifted from the tray menu, or while the settings window is open: every display.
+    if (!limitsLifted()) for (const auto& id : s.display.monitors) {
         if (const MonitorInfo* m = findMonitorById(monitors_, id)) rects.push_back(m->rect);
     }
     if (rects.empty()) {
@@ -106,7 +106,7 @@ bool sameTarget(const WindowTargetSettings& a, const WindowTargetSettings& b) {
 
 void Engine::Impl::refreshAllowed(Pointer& p) {
     std::vector<RectI> rects = allowedRects(p.settings);
-    if (p.windowConfined && !p.windowRect.empty() && !p.digitizer && !confineSuspended_) {
+    if (p.windowConfined && !p.windowRect.empty() && !p.digitizer && !limitsLifted()) {
         // Fixed window: the part of the allowed displays covered by the window.
         std::vector<RectI> clipped;
         for (const auto& r : rects) {
@@ -832,7 +832,7 @@ void Engine::Impl::setPosition(Pointer& p, PointD np) {
 void Engine::Impl::moveRelative(Pointer& p, PointD delta) {
     PointD np{p.pos.x + delta.x, p.pos.y + delta.y};
     const EdgeSettings& edges = p.settings.display.edges;
-    if (on(Feature::ScreenEdges) && edges.mode != EdgeMode::Normal && !p.windowConfined) {
+    if (on(Feature::ScreenEdges) && edges.mode != EdgeMode::Normal && !p.windowConfined && !limitsLifted()) {
         setPosition(p, moveWithEdges(p.pos, np, p.allowed, edges, p.dpi / 96.0, p.edge, nowMs()));
     } else {
         setPosition(p, confinePoint(p.pos, np, p.allowed));
@@ -863,7 +863,7 @@ void Engine::Impl::arbitrateMove(Pointer& p) {
     if (p.digitizer || !active_) return;
     // Autoscroll keeps the real cursor at its origin; view-only pointers never take it.
     if (p.autoscroll) return;
-    if (on(Feature::ViewOnly) && p.settings.assist.viewOnly) return;
+    if (viewOnlyHere(p)) return;
     int x = roundi(p.pos.x);
     int y = roundi(p.pos.y);
     if (buttonOwner_ != 0 && findPointer(buttonOwner_) == nullptr) buttonOwner_ = 0;
@@ -1197,7 +1197,7 @@ void Engine::Impl::releaseLogical(Pointer& p, MouseButton b) {
 
 void Engine::Impl::onWheel(Pointer& p, int delta, bool horizontal) {
     if (annotating_ && !p.digitizer) return;
-    if (on(Feature::ViewOnly) && p.settings.assist.viewOnly) return;
+    if (viewOnlyHere(p)) return;
     p.lastActivityTick = nowMs();
     if (p.idleHidden) {
         p.idleHidden = false;

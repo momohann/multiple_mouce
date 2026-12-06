@@ -75,6 +75,7 @@ public:
     bool create();
     HWND hwnd() const { return hwnd_; }
     void showWindow();
+    void clearAllLimits();
     bool preTranslate(MSG* msg);
     // After the start: automatic update check (if configured).
     void startupTasks();

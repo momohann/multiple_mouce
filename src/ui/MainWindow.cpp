@@ -116,6 +116,39 @@ bool MainWindow::create() {
     return true;
 }
 
+// Tray menu: every pointer may go to every window and display again, for good: the
+// window / display / edge limits and "view only" are removed from the settings of all
+// pointers (also those not connected now), and "lock the other pointers" ends.
+void MainWindow::clearAllLimits() {
+    int r = MessageBoxW(hwnd_,
+                        tr(L"すべてのポインタの制限を完全に解除します。\n"
+                           L"・固定したウィンドウやタブの中に閉じ込める設定\n"
+                           L"・使えるディスプレイの制限と、画面の端の動作（止まる・反対側に出る）\n"
+                           L"・「見るだけ」（クリックしない）の設定\n"
+                           L"・他のポインタのロック\n"
+                           L"を、接続していないデバイスの分も含めてすべて元に戻します。よろしいですか？"),
+                        tr(L"制限の解除"), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND);
+    if (r != IDYES) return;
+    int changed = 0;
+    store_.modify([&](AppConfig& c) {
+        for (auto& [key, s] : c.pointers) {
+            bool limited = !s.display.monitors.empty() || s.display.edges.mode != EdgeMode::Normal ||
+                           (s.target.mode == WindowTargetMode::Fixed && s.target.confine) || s.assist.viewOnly;
+            if (!limited) continue;
+            ++changed;
+            s.display.monitors.clear();
+            s.display.edges.mode = EdgeMode::Normal;
+            s.target.confine = false;
+            s.assist.viewOnly = false;
+        }
+    }, hwnd_);
+    if (featureState_.othersLocked) engine_.toggleLockOthers();
+    engine_.setConfinementSuspended(false);
+    logf("ui: limits of %d pointer(s) removed from the tray menu", changed);
+    tray_.balloon(L"MultiMouse", trf(L"%1 個のポインタの制限を解除しました。すべてのポインタがどのウィンドウ・ディスプレイにも移動できます。",
+                                     {std::to_wstring(changed)}));
+}
+
 void MainWindow::showWindow() {
     ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd_);
@@ -740,6 +773,7 @@ void MainWindow::onTrayCommand(UINT cmd) {
                                               : tr(L"ウィンドウ・ディスプレイの制限を元に戻しました。"));
             return;
         }
+        case IDM_TRAY_CLEAR_LIMITS: clearAllLimits(); return;
         case IDM_TRAY_GATHER: engine_.gather(""); return;
         case IDM_TRAY_ANNOTATE: engine_.toggleAnnotation(); return;
         case IDM_TRAY_ANNOTATE_CLEAR: engine_.clearAnnotation(); return;
@@ -947,6 +981,10 @@ void MainWindow::onNotify(NotifyCode code) {
                         tr(L"Windows がマウスフックを何度も外したため、クリックが別のポインタやペンの位置に届かないよう、"
                            L"通常のマウスに戻しました。\n「全体設定」で有効にし直すと再試行します。"),
                         L"MultiMouse", MB_ICONWARNING);
+            break;
+        case NotifyCode::AllMiceOff:
+            tray_.balloon(L"MultiMouse", tr(L"すべてのマウスのポインタが「無効」になっているため、MultiMouse を操作できるよう"
+                                            L"通常のマウスに戻しています。どれかを有効にすると元に戻ります。"));
             break;
         case NotifyCode::WatchdogTripped:
             tray_.balloon(L"MultiMouse", tr(L"応答が遅れたため一時的に通常のマウスに戻しました。"));
@@ -1230,6 +1268,15 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             for (int i = 0; i < 4; ++i) ListView_SetColumnWidth(list_, i, layout_.px(widths[i]));
             return 0;
         }
+        case WM_SHOWWINDOW:
+            // While the settings are open every pointer can reach them (no window,
+            // display or edge limit keeps a mouse away from MultiMouse).
+            engine_.setSettingsOpen(wp != 0 && !IsIconic(hwnd_));
+            break;
+        case WM_SIZE:
+            if (wp == SIZE_MINIMIZED) engine_.setSettingsOpen(false);
+            else if (IsWindowVisible(hwnd_)) engine_.setSettingsOpen(true);
+            break;
         case WM_CLOSE:
             ShowWindow(hwnd_, SW_HIDE);
             store_.saveIfDirty();

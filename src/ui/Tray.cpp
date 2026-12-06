@@ -177,6 +177,7 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     // Window / tab / display limits per pointer.
     AppendMenuW(menu, MF_STRING | (m.confineSuspended ? MF_CHECKED : 0), IDM_TRAY_UNCONFINE,
                 tr(L"ウィンドウ・ディスプレイの制限を一時的に解除(&U)"));
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_CLEAR_LIMITS, tr(L"すべてのポインタの制限を完全に解除(&R)..."));
     HMENU pointersMenu = CreatePopupMenu();
     if (m.pointers.empty()) AppendMenuW(pointersMenu, MF_STRING | MF_GRAYED, 0, tr(L"(ポインタがありません)"));
     for (size_t i = 0; i < m.pointers.size(); ++i) {

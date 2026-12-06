@@ -545,6 +545,7 @@ int removePortableFiles(const std::wstring& dir, DWORD waitPid) {
     RemoveDirectoryW((dir + L"\\tools").c_str());
     RemoveDirectoryW(dir.c_str());  // only when nothing of the user's is in it
     file_removal::sweepTemp(true);
+    file_removal::finishSelfDeletingCopy();
     return ok ? 0 : 1;
 }
 }  // namespace

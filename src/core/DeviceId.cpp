@@ -147,6 +147,19 @@ PhysicalGroup physicalGroup(const std::string& containerId, const std::vector<st
         while (enumeratorOf(chain[i]) == "bthledevice" && i + 1 < chain.size()) ++i;
         g.node = static_cast<int>(i);
     }
+    if (g.node >= 0) {
+        const std::string e = enumeratorOf(chain[static_cast<size_t>(g.node)]);
+        // A USB device - every interface and collection of it - is one physical device
+        // (the macro / keyboard functions of a gaming mouse included). Its container is
+        // not used: Windows puts devices behind a hub whose ports it takes for built-in
+        // into the hub's container, which would make two mice on one hub one pointer.
+        if (e == "usb") {
+            g.key = "usb#" + toLowerAscii(chain[static_cast<size_t>(g.node)]);
+            return g;
+        }
+        // Enumerated by software (a vendor's virtual mouse for macros, remote tools).
+        g.software = e == "root" || e == "swd";
+    }
     std::string c = toLowerAscii(containerId);
     if (!c.empty() && c.front() == '{') c.erase(0, 1);
     if (!c.empty() && c.back() == '}') c.pop_back();

@@ -290,5 +290,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (SUCCEEDED(hr)) CoUninitialize();
     logf("setup: exit code %d", result);
     logShutdown();
+    file_removal::finishSelfDeletingCopy();  // the temporary copy of an uninstall
     return result;
 }

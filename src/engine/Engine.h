@@ -103,6 +103,9 @@ public:
     // Lifts the display / window limits of every pointer until called with false.
     void setConfinementSuspended(bool suspended);
     bool confinementSuspended() const;
+    // The settings window is shown: while it is, every pointer can reach it (window,
+    // display and edge limits are off).
+    void setSettingsOpen(bool open);
     // The user's Windows mouse settings (without the engine's temporary changes).
     MouseValues systemMouseValues() const;
 

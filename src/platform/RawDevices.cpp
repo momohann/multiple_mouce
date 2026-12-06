@@ -211,6 +211,7 @@ bool queryRawDevice(HANDLE handle, RawDeviceInfo& out) {
         if (out.kind == DeviceKind::Mouse) out.motion = hidReportsPosition(wpath);
         PhysicalGroup g = physicalGroup(facts.container, facts.chain);
         out.group = g.key.empty() ? out.identity.key : g.key;
+        out.software = g.software;
         if (g.node >= 0 && static_cast<size_t>(g.node) < facts.nodes.size()) {
             out.groupName = narrow(devNodeString(facts.nodes[static_cast<size_t>(g.node)], DEVPKEY_Device_BusReportedDeviceDesc));
         }
