@@ -1,6 +1,6 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "4bfcc28b1754380d1d190b1f9600ca30e25b5056603f1e40e0dd0c3a50342bb0",
-  "notes": "セットアップ（機能の選択）・ポータブル版・30 の追加機能・英語の表示・セーフモード"
+  "sha256": "5c05273b6e474d1e355e2416397fddbb8b848db992d11df1eb5f4d836db1cf9c",
+  "notes": "ゲームのカーソル・ペンのタップとサイドボタン・同じ機器が別のポインタになる問題・アンインストール後のロック画面・設定画面の見やすさを修正"
 }
