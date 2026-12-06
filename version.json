@@ -1,6 +1,6 @@
 {
-  "version": "0.4.3",
+  "version": "0.4.4",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "4745ed04049f8b0d5e4ffe3a33cc9448f377d9073b78c04bb868fb143c2befb9",
-  "notes": "セキュリティの強化（DLL の読み込み先の制限、管理者で動く部分の見直しなど）と、Windows Defender の誤検知への対策（Visual Studio でのビルド、バージョン情報の追加など）"
+  "sha256": "93a6dd0ed76a1db4eec14bf3425db1feb41aff8d4fea062902000a37d9a3028b",
+  "notes": "マウスのクリックがペンや別のマウスのポインタの位置で起きる問題の修正（移動とクリックを 1 つの入力にまとめる、外れたマウスフックの登録し直し、まだ動かしていないマウスや他のソフトが送るクリックの振り分け、押したままになったボタンの解放など）"
 }

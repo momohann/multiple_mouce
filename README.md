@@ -1,4 +1,4 @@
-# MultiMouse 実行ファイル (Windows x64) v0.4.3
+# MultiMouse 実行ファイル (Windows x64) v0.4.4
 
 このブランチには、ビルド済みのファイルだけが入っています。
 ソースコード・仕様書・設計メモは `claude/inspiring-newton-pzpxeh` ブランチにあります (`README.md`、`docs/SPEC.md`)。
@@ -11,7 +11,7 @@
 | `version.json` | 更新の確認用の情報 (下記) |
 | `SHA256SUMS.txt` | 改ざん・破損確認用のハッシュ値 |
 
-- 元のソース: `claude/inspiring-newton-pzpxeh` のコミット `cbabc3c`
+- 元のソース: `claude/inspiring-newton-pzpxeh` のコミット `d50e9e1`
 - ビルド: GitHub Actions の Visual Studio (MSVC, x64)、Release、静的リンク、CFG・CET・ASLR・DEP の保護を有効化
 - 必要な DLL: Windows に標準で入っているものだけです (追加のランタイムは不要)
 - 対象: Windows 10 1809 以降 / Windows 11 (64bit)
