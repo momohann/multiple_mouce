@@ -1,10 +1,16 @@
 #include "setup/Setup.h"
 
+// The COM base headers first: with WIN32_LEAN_AND_MEAN, windows.h leaves them out and
+// the Windows SDK's exdisp.h / shldisp.h need them ("interface", IDispatch).
+#include <objbase.h>
+#include <ole2.h>
+// shellapi.h before shldisp.h: both see ShellExecute as the same macro.
+#include <shellapi.h>
+
 #include <exdisp.h>
 #include <knownfolders.h>
-#include <objbase.h>
-#include <shellapi.h>
 #include <shldisp.h>
+#include <shlguid.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
