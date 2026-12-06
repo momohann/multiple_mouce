@@ -11,7 +11,7 @@
 | `version.json` | 更新の確認用の情報 (下記) |
 | `SHA256SUMS.txt` | 改ざん・破損確認用のハッシュ値 |
 
-- 元のソース: `claude/inspiring-newton-pzpxeh` のコミット `a139959`
+- 元のソース: `claude/inspiring-newton-pzpxeh` のコミット `a10295b`
 - ビルド: MinGW-w64 (x86_64, posix) によるクロスビルド、Release、静的リンク
 - 必要な DLL: Windows に標準で入っているものだけです (追加のランタイムは不要)
 - 対象: Windows 10 1809 以降 / Windows 11 (64bit)
