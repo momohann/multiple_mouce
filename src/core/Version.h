@@ -31,4 +31,24 @@ struct UpdateManifest {
 // Only https URLs are accepted.
 bool parseUpdateManifest(std::string_view json, UpdateManifest& out);
 
+// The GitHub branch a build is published on (by default the one this program came
+// from: MM_UPDATE_REPO / MM_UPDATE_BRANCH). Its version.json is the update manifest.
+struct GitHubBranch {
+    std::string repo;    // "owner/name"
+    std::string branch;  // "claude/win64-exe"
+};
+// "owner/name" of letters, digits, '.', '-', '_'; a branch name without spaces, "..",
+// control characters or a leading '/'.
+bool validGitHubBranch(const GitHubBranch& b);
+// https://api.github.com/repos/<repo>/contents/<path>?ref=<branch>: read with
+// "Accept: application/vnd.github.raw"; with a token this also works for a private
+// repository.
+std::string gitHubContentsUrl(const GitHubBranch& b, std::string_view path);
+// https://raw.githubusercontent.com/<repo>/<branch>/<path> (public repositories).
+std::string gitHubRawUrl(const GitHubBranch& b, std::string_view path);
+// The path of a file in that branch when `url` points into it
+// (raw.githubusercontent.com/<repo>/[refs/heads/]<branch>/<path> or
+// github.com/<repo>/raw/<branch>/<path>); "" for anything else.
+std::string gitHubPathInBranch(std::string_view url, const GitHubBranch& b);
+
 }  // namespace mm

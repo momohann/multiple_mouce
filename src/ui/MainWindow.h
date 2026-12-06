@@ -240,7 +240,13 @@ private:
     void saveDiagnostics();
     std::string systemReport();
     void checkForUpdates(bool interactive);
+    void autoCheckForUpdates();  // when on and the last check is a few hours old
     void onUpdateResult(UpdateResult* r);
+    void setUpdateAvailable(const std::string& version);
+    void announceUpdate();
+    std::wstring updateSourceText() const;
+    // Changes the global settings everywhere they are kept (store, snapshot, page copy).
+    void editGlobal(const std::function<void(GlobalSettings&)>& fn);
     void updateFromFile();
     void runSetup(const std::wstring& path, bool modify);
     void openDeviceTest();
@@ -323,6 +329,9 @@ private:
     HWND backupStatus_ = nullptr;
     HWND updateStatus_ = nullptr;
     bool updateBusy_ = false;
+    std::string updateAvailable_;  // newer version known from the last check ("" = none)
+    std::string updateAnnounced_;  // version the notification was shown for in this run
+    static constexpr UINT_PTR kUpdateTimer = 2;
 
     HWINEVENTHOOK foregroundHook_ = nullptr;
     HWND lastForeground_ = nullptr;      // last window of another program in front

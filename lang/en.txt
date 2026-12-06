@@ -218,7 +218,11 @@ Shift キーを押しながら起動すると、ポインタの機能を止め�
 セーフモードで再起動	Restart in safe mode
 アップデート	Updates
 更新情報の URL	Update info URL
-起動時に確認する（1日1回）	Check at startup (once a day)
+自動で確認する（数時間ごと）	Check automatically
+空欄: GitHub の %1（%2 ブランチ）の version.json	Empty: version.json on GitHub, %1 (branch %2)
+GitHub のトークン	GitHub token
+非公開のときだけ	Private repositories only
+非公開のリポジトリ用（読み取り権限のトークン、暗号化して保存）	Private repositories only: a read-only token (stored encrypted)
 今すぐ確認	Check now
 ファイルから更新...	Update from a file...
 補助サービス（ロック画面・管理者のウィンドウ・タスクバー）	Helper service (lock screen, administrator windows, taskbar)
@@ -484,7 +488,16 @@ zip ファイル (*.zip)	Zip files (*.zip)
 確認できませんでした: %1	Could not check: %1
 更新を確認できませんでした。\n%1	Could not check for updates.\n%1
 最新のバージョンです（%1）。	You have the latest version (%1).
-新しいバージョン %1 があります。	Version %1 is available.
+新しいバージョン %1 があります（今は %2）。	Version %1 is available (you have %2).
+新しいバージョン %1 があります（今は %2）。「今すぐ確認」から更新できます。	Version %1 is available (you have %2). Use "Check now" to update.
+新しいバージョン %1 があります	Version %1 is available
+新しいバージョン %1 があります（メンテナンス／トレイメニューから更新）	Version %1 is available (update from Maintenance or the tray menu)
+MultiMouse %1 があります	MultiMouse %1 is available
+%1 に新しいバージョンが公開されています（今は %2）。ここをクリックすると更新します。	A new version is published on %1 (you have %2). Click here to update.
+GitHub の %1（%2 ブランチ）	GitHub %1 (branch %2)
+GitHub のリポジトリが非公開の場合は、「GitHub のトークン」を設定してください。	If the GitHub repository is private, enter a "GitHub token".
+トークンでこのリポジトリ・ブランチを読めません。トークンの対象と権限を確認してください。	The token cannot read this repository or branch. Check which repositories it covers and its permissions.
+トークンが無効か、期限が切れています。	The token is invalid or has expired.
 MultiMouse の新しいバージョン %1 があります（今は %2）。\n\n%3\n\n今すぐダウンロードして更新しますか？\n［いいえ］あとで　［キャンセル］このバージョンは知らせない	MultiMouse %1 is available (you have %2).\n\n%3\n\nDownload and update now?\n[No] Later   [Cancel] Skip this version
 ダウンロードしています…	Downloading...
 ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。	The downloaded file is damaged (SHA-256 does not match).
@@ -504,6 +517,7 @@ MultiMouse のプログラム (*.exe)	MultiMouse programs (*.exe)
 現在のバージョン: %1	Current version: %1
 
 # ui/Tray.cpp
+新しいバージョン %1 に更新(&U)...	&Update to version %1...
 MultiMouse (無効)	MultiMouse (disabled)
 MultiMouse (動作中)	MultiMouse (running)
 MultiMouse (停止中: ロック画面・UAC・セーフモード)	MultiMouse (stopped: lock screen, UAC or safe mode)
@@ -544,6 +558,7 @@ MultiMouse (停止中: ロック画面・UAC・セーフモード)	MultiMouse (s
 デスクトップ	Desktop
 
 # platform/Maintenance.cpp
+転送先が多すぎます。	Too many redirects.
 URL の形式が正しくありません。	The URL is not valid.
 https:// で始まる URL だけを使えます。	Only URLs starting with https:// can be used.
 通信を開始できませんでした。	Could not start the connection.

@@ -661,6 +661,7 @@ void MainWindow::showTrayMenu() {
         m.deviceTest = featureOn(g, Feature::DeviceTest);
     }
     m.profiles = featureOn(g, Feature::Profiles);
+    m.updateVersion = widen(updateAvailable_);
     trayProfiles_.clear();
     for (const auto& pe : snapshot_.profiles) {
         if (pe.name == g.activeProfile) m.activeProfile = static_cast<int>(trayProfiles_.size());
@@ -727,6 +728,7 @@ void MainWindow::onTrayCommand(UINT cmd) {
     switch (cmd) {
         case 0: return;
         case IDM_TRAY_SETTINGS: showWindow(); return;
+        case IDM_TRAY_UPDATE: checkForUpdates(true); return;  // reads the branch again, then asks
         case IDM_TRAY_TOGGLE: toggleEnabled(); return;
         case IDM_TRAY_HIGHLIGHT: engine_.highlight({}); return;
         case IDM_TRAY_IDENTIFY: engine_.identify(); return;
@@ -864,6 +866,10 @@ void MainWindow::updateStatusText() {
     std::wstring rights = isProcessElevated() ? tr(L"管理者") : hasUiAccess() ? tr(L"UI Access") : tr(L"標準");
     std::wstring text = trf(L"状態: %1    デバイス: %2    表示中のポインタ: %3    権限: %4",
                             {state, std::to_wstring(perDevice.size()), std::to_wstring(active), rights});
+    if (!updateAvailable_.empty()) {
+        text = trf(L"新しいバージョン %1 があります（メンテナンス／トレイメニューから更新）", {widen(updateAvailable_)}) +
+               L"    " + text;
+    }
     if (featureOn(snapshot_.global, Feature::Profiles) && !snapshot_.global.activeProfile.empty()) {
         text += L"    " + trf(L"プロファイル: %1", {widen(snapshot_.global.activeProfile)});
     }
@@ -1137,6 +1143,9 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case WM_LBUTTONDBLCLK:
                     showWindow();
                     break;
+                case NIN_BALLOONUSERCLICK:
+                    if (tray_.lastBalloonTag() == Tray::kBalloonUpdate) checkForUpdates(true);
+                    break;
             }
             return 0;
         case WM_MM_DEVICES_CHANGED:
@@ -1202,6 +1211,8 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kSaveTimer) {
                 KillTimer(hwnd_, kSaveTimer);
                 store_.saveIfDirty();
+            } else if (wp == kUpdateTimer) {
+                autoCheckForUpdates();
             }
             return 0;
         case WM_DPICHANGED: {

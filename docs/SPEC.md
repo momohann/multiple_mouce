@@ -1,4 +1,4 @@
-# MultiMouse 仕様書 (v0.4.1)
+# MultiMouse 仕様書 (v0.4.2)
 
 ## 1. 概要
 入力デバイスごとに独立したマウスポインタを画面に表示する Windows (x64) 用常駐アプリ。
@@ -233,7 +233,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 |---|---|---|---|
 | `diagnostics` | 診断レポート | オン | ログ・設定・デバイス一覧・環境情報を zip にまとめる |
 | `device-test` | デバイステスト | オン | ボタン・移動量・報告レート・ペンの状態のリアルタイム表示 |
-| `updates` | 更新の確認 | オン | 更新情報の JSON (`version`, `url`, `sha256`, `notes`) を確認して更新。ファイルからの更新、補助サービスのコピーの更新 |
+| `updates` | 更新の確認 | オン | 配布用の GitHub のブランチ (既定) か指定した URL の更新情報 JSON (`version`, `url`, `sha256`, `notes`) を確認し、新しいバージョンをお知らせして更新。ファイルからの更新、補助サービスのコピーの更新 (6.3) |
 | `backup` | 設定のバックアップと復元 | オン | 自動バックアップ (`%APPDATA%\MultiMouse\backups`)、書き出し・読み込み・復元 |
 | `button-mapping` | ボタンの割り当て | オン | デバイスのボタンに別のボタン・キー操作 |
 | `gestures` | マウスジェスチャー | オン | ボタンを押したまま描いた形で操作 |
@@ -284,6 +284,19 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - コマンドラインと終了コードは README を参照してください。
 
 ---
+
+### 6.3 更新のお知らせ (0.4.2)
+- 確認先: 「更新情報の URL」が空欄なら、ビルド時の `MM_UPDATE_REPO` / `MM_UPDATE_BRANCH` (既定 `momohann/multiple_mouce` / `claude/win64-exe`) の `version.json`。
+  - GitHub のトークンがあるときは `https://api.github.com/repos/<repo>/contents/<path>?ref=<branch>` を `Accept: application/vnd.github.raw` と `Authorization: Bearer <トークン>` で読みます (非公開のリポジトリ)。ないときは `https://raw.githubusercontent.com/<repo>/<branch>/<path>`。
+  - `version.json` の `url` がそのブランチのファイル (`raw.githubusercontent.com/<repo>/[refs/heads/]<branch>/…`、`github.com/<repo>/raw/<branch>/…`) なら、セットアップも同じ方法でダウンロードします。それ以外の URL にはトークンを送りません。リダイレクトも、別のホストへはヘッダーなしで追います。
+- 自動確認 (`updateAutoCheck`、既定オン): 起動時と、30 分ごとのタイマーで前回の確認から 6 時間以上たったとき。失敗したときは約 1 時間後。セーフモードと `updates` 機能がオフのときはしません。
+- 新しいバージョン (`version` が今より新しい) が見つかったとき:
+  - 自動確認: タスクトレイの通知 (1 回の起動につきバージョンごとに 1 回、`updateSkipVersion` のバージョンは出さない。クリックで「今すぐ確認」と同じ動作)。
+  - 常に: トレイメニュー先頭の「新しいバージョン %1 に更新...」、アイコンのヒントの 2 行目、設定画面の状態表示の先頭、「メンテナンス」ページの状態。
+  - 手動の確認 (「今すぐ確認」・通知・トレイメニュー): 内容を表示し、［はい］ダウンロード (SHA-256 を確認) してセットアップを実行 / ［いいえ］あとで / ［キャンセル］このバージョンは知らせない。
+- 見つかったバージョンは `updateLatestVersion` に保存し、次の起動時はネットワークを使わずにすぐ表示します (更新して今のバージョン以下になれば消えます)。
+- トークン (`updateToken`): DPAPI (`CryptProtectData`、現在のユーザー) で暗号化した 16 進文字列。復号できない (別のユーザー・PC) ときは未設定と同じ。診断情報の zip の `config.json` からは除きます。
+- 0.4.0/0.4.1 の `updateCheckAtStartup` は読みません (自動確認は既定でオン)。
 
 ## 7. 動作方式
 1. Raw Input でデバイスごとの入力を受け取ります。

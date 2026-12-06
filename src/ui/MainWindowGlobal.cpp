@@ -487,11 +487,35 @@ void MainWindow::buildMaintenancePage(HWND p) {
         y += 24;
         label(p, tr(L"更新情報の URL"), 16, y, 120);
         HWND url = edit(p, 140, y, 412);
-        SendMessageW(url, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://.../multimouse-update.json"));
+#if defined(MM_UPDATE_REPO) && defined(MM_UPDATE_BRANCH)
+        static const std::wstring cue = trf(L"空欄: GitHub の %1（%2 ブランチ）の version.json",
+                                            {widen(MM_UPDATE_REPO), widen(MM_UPDATE_BRANCH)});
+#else
+        static const std::wstring cue = L"https://.../multimouse-update.json";
+#endif
+        SendMessageW(url, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
         bindText(G, url, [](auto& g) -> auto& { return g.updateUrl; });
         y += 30;
-        bindCheck(G, check(p, tr(L"起動時に確認する（1日1回）"), 16, y, 210),
-                  [](auto& g) -> auto& { return g.updateCheckAtStartup; });
+        // A private repository needs a token (read access to its contents). It is kept
+        // encrypted for this Windows user and sent to api.github.com only.
+        label(p, tr(L"GitHub のトークン"), 16, y, 120);
+        HWND token = edit(p, 140, y, 200, 24, ES_PASSWORD);
+        SendMessageW(token, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tr(L"非公開のときだけ")));
+        G.items.push_back({token, [token](const GlobalSettings& g) { setText(token, maintenance::unprotectSecret(g.updateToken)); },
+                           [token](GlobalSettings& g) {
+                               std::wstring t = getText(token);
+                               // Pasted with spaces or a line break around it.
+                               size_t a = t.find_first_not_of(L" \t\r\n");
+                               size_t b = t.find_last_not_of(L" \t\r\n");
+                               t = a == std::wstring::npos ? std::wstring() : t.substr(a, b - a + 1);
+                               g.updateToken = maintenance::protectSecret(t);
+                           },
+                           nullptr});
+        note(p, tr(L"非公開のリポジトリ用（読み取り権限のトークン、暗号化して保存）"), 348, y - 2,
+             204, 36);
+        y += 36;
+        bindCheck(G, check(p, tr(L"自動で確認する（数時間ごと）"), 16, y, 210),
+                  [](auto& g) -> auto& { return g.updateAutoCheck; });
         HWND checkNow = button(p, tr(L"今すぐ確認"), 232, y - 1, 150);
         actions_[checkNow] = [this] { checkForUpdates(true); };
         HWND fromFile = button(p, tr(L"ファイルから更新..."), 388, y - 1, 164);

@@ -23,6 +23,7 @@ enum : UINT {
     IDM_TRAY_LOCK_OTHERS,
     IDM_TRAY_DEVICE_TEST,
     IDM_TRAY_PROFILE_NONE,
+    IDM_TRAY_UPDATE,
     // Profiles: IDM_TRAY_PROFILE + index.
     IDM_TRAY_PROFILE = 40500,
     // Per pointer: IDM_TRAY_POINTER + index * kTrayPointerStride + TrayPointerAction.
@@ -77,6 +78,7 @@ struct TrayMenuModel {
     bool profiles = false;
     std::vector<std::wstring> profileNames;
     int activeProfile = -1;
+    std::wstring updateVersion;  // a newer version is published ("" = none)
 };
 
 // Generated at runtime (no binary resources needed). `active` selects the colour.
@@ -89,7 +91,12 @@ public:
     void destroy();
     void recreate();  // after Explorer restarts ("TaskbarCreated")
     void setState(bool enabled, bool active);
-    void balloon(const std::wstring& title, const std::wstring& text);
+    // Second line of the icon's tip ("" = none), e.g. that an update is available.
+    void setNote(const std::wstring& note);
+    // `tag` tells what a click on the notification is about (lastBalloonTag()).
+    static constexpr int kBalloonUpdate = 1;
+    void balloon(const std::wstring& title, const std::wstring& text, int tag = 0);
+    int lastBalloonTag() const { return balloonTag_; }
     // Shows the menu at the cursor (or at the icon) and returns the command (0 = none).
     UINT showMenu(const TrayMenuModel& m);
 
@@ -101,6 +108,9 @@ private:
     bool active_ = true;
     HICON iconOn_ = nullptr;
     HICON iconOff_ = nullptr;
+    std::wstring note_;
+    int balloonTag_ = 0;
+    std::wstring tipText() const;
 };
 
 }  // namespace mm::ui

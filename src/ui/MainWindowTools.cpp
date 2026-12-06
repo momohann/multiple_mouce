@@ -477,7 +477,18 @@ void MainWindow::saveDiagnostics() {
     ZipWriter zip;
     zip.add("system.txt", "\xEF\xBB\xBF" + systemReport(), zt);
     std::string data;
-    if (readWholeFile(store_.path(), data)) zip.add("config.json", data, zt);
+    if (readWholeFile(store_.path(), data)) {
+        // The GitHub token stays out of the report (encrypted, but still the user's).
+        json::ParseResult pr = json::parse(data);
+        const json::Value* g = pr.ok ? pr.value.find("global") : nullptr;
+        if (g && g->isObject() && !(*g)["updateToken"].asString().empty()) {
+            json::Value copy = *g;
+            copy.set("updateToken", "(removed)");
+            pr.value.set("global", copy);
+            data = json::serialize(pr.value);
+        }
+        zip.add("config.json", data, zt);
+    }
     if (maintenance::readFileShared(maintenance::programDir() + L"\\install.json", data)) zip.add("install.json", data, zt);
     auto addLogs = [&](const std::wstring& dir, const std::string& prefix) {
         WIN32_FIND_DATAW fd{};
@@ -513,10 +524,81 @@ void MainWindow::saveDiagnostics() {
 
 // ====================================================================== updates
 
+namespace {
+
+constexpr int64_t kAutoCheckSeconds = 6 * 3600;  // GitHub allows 60 unauthenticated API calls an hour
+
+GitHubBranch publishedBranch() {
+#if defined(MM_UPDATE_REPO) && defined(MM_UPDATE_BRANCH)
+    return {MM_UPDATE_REPO, MM_UPDATE_BRANCH};
+#else
+    return {};
+#endif
+}
+
+// Where to read a file of the update: a file in the published GitHub branch is read
+// through the GitHub API when a token is set (private repository), else from the
+// public raw URL. The token goes to api.github.com only.
+struct Fetch {
+    std::wstring url;
+    std::vector<std::wstring> headers;
+    bool gitHub = false;
+};
+
+Fetch fetchFor(const std::string& url, const std::wstring& token) {
+    GitHubBranch b = publishedBranch();
+    Fetch f;
+    std::string path = validGitHubBranch(b) ? (url.empty() ? std::string("version.json") : gitHubPathInBranch(url, b))
+                                            : std::string();
+    if (path.empty()) {
+        f.url = widen(url);
+        return f;
+    }
+    f.gitHub = true;
+    if (token.empty()) {
+        f.url = widen(gitHubRawUrl(b, path));
+        return f;
+    }
+    f.url = widen(gitHubContentsUrl(b, path));
+    f.headers = {L"Accept: application/vnd.github.raw", L"X-GitHub-Api-Version: 2022-11-28",
+                 L"Authorization: Bearer " + token};
+    return f;
+}
+
+bool fetch(const Fetch& f, std::string& out, std::wstring& error, size_t maxBytes) {
+    int status = 0;
+    if (maintenance::httpsGet(f.url, out, error, maxBytes, f.headers, &status)) return true;
+    if (f.gitHub && (status == 401 || status == 403 || status == 404)) {
+        if (f.headers.empty()) {
+            error += L"\n" + std::wstring(tr(L"GitHub のリポジトリが非公開の場合は、「GitHub のトークン」を設定してください。"));
+        } else if (status == 404) {
+            error += L"\n" + std::wstring(tr(L"トークンでこのリポジトリ・ブランチを読めません。トークンの対象と権限を確認してください。"));
+        } else {
+            error += L"\n" + std::wstring(tr(L"トークンが無効か、期限が切れています。"));
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::wstring MainWindow::updateSourceText() const {
+    GitHubBranch b = publishedBranch();
+    if (!snapshot_.global.updateUrl.empty() || !validGitHubBranch(b)) return widen(snapshot_.global.updateUrl);
+    return trf(L"GitHub の %1（%2 ブランチ）", {widen(b.repo), widen(b.branch)});
+}
+
+void MainWindow::editGlobal(const std::function<void(GlobalSettings&)>& fn) {
+    store_.modify([&](AppConfig& c) { fn(c.global); }, hwnd_);
+    fn(snapshot_.global);
+    fn(global_);
+    scheduleSave();
+}
+
 void MainWindow::checkForUpdates(bool interactive) {
     if (updateBusy_) return;
     std::string url = snapshot_.global.updateUrl;
-    if (url.empty()) {
+    if (url.empty() && !validGitHubBranch(publishedBranch())) {
         if (interactive) {
             MessageBoxW(hwnd_, tr(L"「更新情報の URL」を入力してください（https:// で始まる JSON の URL）。"), L"MultiMouse",
                         MB_ICONINFORMATION);
@@ -526,18 +608,16 @@ void MainWindow::checkForUpdates(bool interactive) {
     updateBusy_ = true;
     if (updateStatus_) setText(updateStatus_, tr(L"確認しています…"));
     int64_t now = static_cast<int64_t>(std::time(nullptr));
-    store_.modify([&](AppConfig& c) { c.global.updateLastCheck = now; }, hwnd_);
-    snapshot_.global.updateLastCheck = now;
-    global_.updateLastCheck = now;
-    scheduleSave();
+    editGlobal([&](GlobalSettings& g) { g.updateLastCheck = now; });
+    Fetch f = fetchFor(url, maintenance::unprotectSecret(snapshot_.global.updateToken));
     HWND ui = hwnd_;
-    worker_.post([ui, url, interactive] {
+    worker_.post([ui, f, interactive] {
         auto* r = new UpdateResult;
         r->stage = UpdateResult::Checked;
         r->interactive = interactive;
         std::string body;
         std::wstring err;
-        if (maintenance::httpsGet(widen(url), body, err, 1u << 20)) {
+        if (fetch(f, body, err, 1u << 20)) {
             UpdateManifest m;
             if (parseUpdateManifest(body, m)) {
                 r->ok = true;
@@ -555,28 +635,79 @@ void MainWindow::checkForUpdates(bool interactive) {
     });
 }
 
+void MainWindow::autoCheckForUpdates() {
+    const GlobalSettings& g = snapshot_.global;
+    if (safeMode_ || !featureOn(g, Feature::Updates) || !g.updateAutoCheck) return;
+    if (g.updateUrl.empty() && !validGitHubBranch(publishedBranch())) return;
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    if (now - g.updateLastCheck < kAutoCheckSeconds && now >= g.updateLastCheck) return;
+    checkForUpdates(false);
+}
+
+// A newer version is known (from the last check, also after a restart): shown in the
+// status bar, the maintenance page, the tray icon's tip and menu. "" = up to date.
+void MainWindow::setUpdateAvailable(const std::string& version) {
+    std::string v = (!version.empty() && isNewerVersion(version, MM_VERSION) && featureOn(snapshot_.global, Feature::Updates))
+                        ? version
+                        : std::string();
+    if (v == updateAvailable_) return;
+    updateAvailable_ = v;
+    tray_.setNote(v.empty() ? std::wstring() : trf(L"新しいバージョン %1 があります", {widen(v)}));
+    if (updateStatus_ && !updateBusy_ && !v.empty()) {
+        setText(updateStatus_, trf(L"新しいバージョン %1 があります（今は %2）。「今すぐ確認」から更新できます。",
+                                   {widen(v), widen(MM_VERSION)}));
+    }
+    updateStatusText();
+}
+
+// Once per version and run (none for a version the user chose to skip): a click on
+// the notification opens the update.
+void MainWindow::announceUpdate() {
+    if (updateAvailable_.empty() || updateAvailable_ == updateAnnounced_) return;
+    if (updateAvailable_ == snapshot_.global.updateSkipVersion) return;
+    updateAnnounced_ = updateAvailable_;
+    tray_.balloon(trf(L"MultiMouse %1 があります", {widen(updateAvailable_)}),
+                  trf(L"%1 に新しいバージョンが公開されています（今は %2）。ここをクリックすると更新します。",
+                      {updateSourceText(), widen(MM_VERSION)}),
+                  Tray::kBalloonUpdate);
+}
+
 void MainWindow::onUpdateResult(UpdateResult* raw) {
     std::unique_ptr<UpdateResult> r(raw);
     updateBusy_ = false;
     if (r->stage == UpdateResult::Checked) {
         if (!r->ok) {
             if (updateStatus_) setText(updateStatus_, trf(L"確認できませんでした: %1", {r->error}));
+            if (!r->interactive) {
+                // Offline at the start, for instance: try again in about an hour.
+                int64_t retry = static_cast<int64_t>(std::time(nullptr)) - kAutoCheckSeconds + 3600;
+                editGlobal([&](GlobalSettings& g) { g.updateLastCheck = retry; });
+            }
             if (r->interactive) {
                 MessageBoxW(hwnd_, trf(L"更新を確認できませんでした。\n%1", {r->error}).c_str(), L"MultiMouse",
-                            MB_ICONWARNING);
+                            MB_ICONWARNING | MB_SETFOREGROUND);
             }
             return;
         }
+        std::string latest = r->version;
+        editGlobal([&](GlobalSettings& g) { g.updateLatestVersion = latest; });
+        setUpdateAvailable(latest);
         if (!isNewerVersion(r->version, MM_VERSION)) {
             if (updateStatus_) setText(updateStatus_, trf(L"最新のバージョンです（%1）。", {widen(MM_VERSION)}));
             if (r->interactive) {
                 MessageBoxW(hwnd_, trf(L"最新のバージョンです（%1）。", {widen(MM_VERSION)}).c_str(), L"MultiMouse",
-                            MB_ICONINFORMATION);
+                            MB_ICONINFORMATION | MB_SETFOREGROUND);
             }
             return;
         }
-        if (!r->interactive && r->version == snapshot_.global.updateSkipVersion) return;
-        if (updateStatus_) setText(updateStatus_, trf(L"新しいバージョン %1 があります。", {widen(r->version)}));
+        if (updateStatus_) {
+            setText(updateStatus_, trf(L"新しいバージョン %1 があります（今は %2）。", {widen(r->version), widen(MM_VERSION)}));
+        }
+        // Automatic checks only announce it; the question comes when the user asks.
+        if (!r->interactive) {
+            announceUpdate();
+            return;
+        }
         std::wstring notes = widen(r->notes);
         if (notes.size() > 600) notes = notes.substr(0, 600) + L"…";
         int a = MessageBoxW(hwnd_,
@@ -584,27 +715,25 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
                                 L"今すぐダウンロードして更新しますか？\n［いいえ］あとで　［キャンセル］このバージョンは知らせない",
                                 {widen(r->version), widen(MM_VERSION), notes})
                                 .c_str(),
-                            L"MultiMouse", MB_YESNOCANCEL | MB_ICONINFORMATION);
+                            L"MultiMouse", MB_YESNOCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND);
         if (a == IDCANCEL) {
             std::string v = r->version;
-            store_.modify([&](AppConfig& c) { c.global.updateSkipVersion = v; }, hwnd_);
-            snapshot_.global.updateSkipVersion = v;
-            global_.updateSkipVersion = v;
-            scheduleSave();
+            editGlobal([&](GlobalSettings& g) { g.updateSkipVersion = v; });
             return;
         }
         if (a != IDYES) return;
         updateBusy_ = true;
         if (updateStatus_) setText(updateStatus_, tr(L"ダウンロードしています…"));
         UpdateResult req = *r;
+        Fetch f = fetchFor(req.url, maintenance::unprotectSecret(snapshot_.global.updateToken));
         HWND ui = hwnd_;
-        worker_.post([ui, req] {
+        worker_.post([ui, req, f] {
             auto* d = new UpdateResult(req);
             d->stage = UpdateResult::Downloaded;
             d->ok = false;
             std::string data;
             std::wstring err;
-            if (!maintenance::httpsGet(widen(req.url), data, err, 200u << 20)) {
+            if (!fetch(f, data, err, 200u << 20)) {
                 d->error = err;
             } else if (sha256Hex(data) != req.sha256) {
                 d->error = tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。");
@@ -629,7 +758,7 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
     if (!r->ok) {
         if (updateStatus_) setText(updateStatus_, trf(L"ダウンロードできませんでした: %1", {r->error}));
         MessageBoxW(hwnd_, trf(L"更新をダウンロードできませんでした。\n%1", {r->error}).c_str(), L"MultiMouse",
-                    MB_ICONWARNING);
+                    MB_ICONWARNING | MB_SETFOREGROUND);
         return;
     }
     if (updateStatus_) setText(updateStatus_, tr(L"セットアップを起動しました。"));
@@ -711,7 +840,12 @@ void MainWindow::updateMaintenanceStatus() {
                                                  {all.front().name, std::to_wstring(all.size())}));
     }
     if (updateStatus_ && !updateBusy_ && getText(updateStatus_).empty()) {
-        setText(updateStatus_, trf(L"現在のバージョン: %1", {widen(MM_VERSION)}));
+        if (!updateAvailable_.empty()) {
+            setText(updateStatus_, trf(L"新しいバージョン %1 があります（今は %2）。「今すぐ確認」から更新できます。",
+                                       {widen(updateAvailable_), widen(MM_VERSION)}));
+        } else {
+            setText(updateStatus_, trf(L"現在のバージョン: %1", {widen(MM_VERSION)}));
+        }
     }
 }
 
@@ -720,11 +854,13 @@ void MainWindow::startupTasks() {
     if (featureOn(g, Feature::Backup) && g.backupKeep > 0) {
         maintenance::backupSettings(store_.path(), g.backupKeep, false);
     }
-    int64_t now = static_cast<int64_t>(std::time(nullptr));
-    if (!safeMode_ && featureOn(g, Feature::Updates) && g.updateCheckAtStartup && !g.updateUrl.empty() &&
-        now - g.updateLastCheck > 20 * 3600) {
-        checkForUpdates(false);
-    }
+    if (safeMode_) return;
+    // What the last check found is shown right away (it may have been days ago); the
+    // branch is read again when the last check is older than a few hours.
+    setUpdateAvailable(g.updateLatestVersion);
+    announceUpdate();
+    autoCheckForUpdates();
+    SetTimer(hwnd_, kUpdateTimer, 30 * 60 * 1000, nullptr);
 }
 
 }  // namespace mm::ui

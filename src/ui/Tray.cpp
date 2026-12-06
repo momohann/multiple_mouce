@@ -54,7 +54,7 @@ bool Tray::create(HWND owner, UINT callbackMsg) {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = msg_;
     nid.hIcon = (enabled_ && active_) ? iconOn_ : iconOff_;
-    wcscpy_s(nid.szTip, L"MultiMouse");
+    wcsncpy_s(nid.szTip, tipText().c_str(), _TRUNCATE);
     created_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
     nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
@@ -90,15 +90,27 @@ void Tray::setState(bool enabled, bool active) {
     nid.uID = kTrayId;
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.hIcon = (enabled && active) ? iconOn_ : iconOff_;
-    const wchar_t* tip = !enabled ? tr(L"MultiMouse (無効)")
-                         : active ? tr(L"MultiMouse (動作中)")
-                                  : tr(L"MultiMouse (停止中: ロック画面・UAC・セーフモード)");
-    wcscpy_s(nid.szTip, tip);
+    wcsncpy_s(nid.szTip, tipText().c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-void Tray::balloon(const std::wstring& title, const std::wstring& text) {
+std::wstring Tray::tipText() const {
+    std::wstring tip = !enabled_ ? tr(L"MultiMouse (無効)")
+                       : active_ ? tr(L"MultiMouse (動作中)")
+                                 : tr(L"MultiMouse (停止中: ロック画面・UAC・セーフモード)");
+    if (!note_.empty()) tip += L"\n" + note_;
+    return tip;
+}
+
+void Tray::setNote(const std::wstring& note) {
+    if (note == note_) return;
+    note_ = note;
+    setState(enabled_, active_);
+}
+
+void Tray::balloon(const std::wstring& title, const std::wstring& text, int tag) {
     if (!created_) return;
+    balloonTag_ = tag;
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = owner_;
@@ -112,6 +124,10 @@ void Tray::balloon(const std::wstring& title, const std::wstring& text) {
 
 UINT Tray::showMenu(const TrayMenuModel& m) {
     HMENU menu = CreatePopupMenu();
+    if (!m.updateVersion.empty()) {
+        AppendMenuW(menu, MF_STRING, IDM_TRAY_UPDATE, trf(L"新しいバージョン %1 に更新(&U)...", {m.updateVersion}).c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(menu, MF_STRING, IDM_TRAY_SETTINGS, tr(L"設定を開く(&S)"));
     std::wstring toggle = tr(L"有効(&E)");
     if (!m.toggleHotkey.empty()) toggle += L"\t" + m.toggleHotkey;

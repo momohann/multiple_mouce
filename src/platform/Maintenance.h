@@ -36,8 +36,16 @@ void loadInstalledFeatures();
 bool readFileShared(const std::wstring& path, std::string& out, size_t maxBytes = 16u << 20);
 bool writeFile(const std::wstring& path, const std::string& data);
 
-// ---- network: GET over https only (WinHTTP, system proxy settings).
-bool httpsGet(const std::wstring& url, std::string& out, std::wstring& error, size_t maxBytes = 64u << 20);
+// ---- network: GET over https only (WinHTTP, system proxy settings). `headers`
+// ("Name: value") go to the URL's host only: a redirect to another host (or to http)
+// is followed without them. `status` receives the final HTTP status (0 = no answer).
+bool httpsGet(const std::wstring& url, std::string& out, std::wstring& error, size_t maxBytes = 64u << 20,
+              const std::vector<std::wstring>& headers = {}, int* status = nullptr);
+
+// ---- secrets kept in the settings file (the GitHub token): encrypted for this
+// Windows user with DPAPI, hex encoded. "" when empty or on failure.
+std::string protectSecret(const std::wstring& plain);
+std::wstring unprotectSecret(const std::string& hex);
 
 // ---- system information
 std::string windowsVersion();   // "Windows 10.0.22631.4317 (23H2)"

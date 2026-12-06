@@ -291,6 +291,8 @@ TEST(settings_defaults_like_windows) {
     AppConfig c;
     CHECK(!c.global.alwaysShowNames);
     CHECK(c.global.hideForAppCursor);  // never two cursors (the game's and ours) by default
+    CHECK(c.global.updateAutoCheck);   // a new version on the GitHub branch is announced
+    CHECK(c.global.updateUrl.empty());  // = the GitHub branch the program came from
     CHECK(c.version == kConfigVersion);
     for (int i = 0; i < kCursorRoleCount; ++i) {
         CursorRole back;
@@ -334,6 +336,11 @@ TEST(settings_tolerant) {
     CHECK(c.pointers["k"].movement.sensitivity <= 50.0);
     CHECK(c.global.enabled);
     CHECK(c.global.hideForAppCursor);
+    // 0.4.0/0.4.1 settings (updateCheckAtStartup written as false): automatic checks
+    // of the GitHub branch are on.
+    auto old = json::parse(R"({"global":{"updateUrl":"","updateCheckAtStartup":false}})");
+    CHECK(old.ok);
+    CHECK(configFromJson(old.value).global.updateAutoCheck);
 }
 
 TEST(settings_resolve) {
@@ -519,6 +526,9 @@ TEST(settings_roundtrip_v3) {
     c.global.gamepadSpeed = 2.5;
     c.global.updateUrl = "https://example.com/mm.json";
     c.global.updateLastCheck = 1764000000;
+    c.global.updateToken = "01000000d08c9ddf";
+    c.global.updateAutoCheck = false;
+    c.global.updateLatestVersion = "0.4.3";
     c.global.backupKeep = 3;
     PointerSettings p = makeDefaultPointer(0, DeviceKind::Mouse, "M");
     p.movement.mode = MovementMode::Curve;
@@ -558,6 +568,9 @@ TEST(settings_roundtrip_v3) {
     CHECK_NEAR(d.global.gamepadSpeed, 2.5, 1e-12);
     CHECK(d.global.updateUrl == c.global.updateUrl);
     CHECK(d.global.updateLastCheck == 1764000000);
+    CHECK(d.global.updateToken == "01000000d08c9ddf");
+    CHECK(!d.global.updateAutoCheck);
+    CHECK(d.global.updateLatestVersion == "0.4.3");
     CHECK(d.global.backupKeep == 3);
     CHECK(d.global.activeProfile == "授業");
     const PointerSettings& q = d.pointers["dev"];
@@ -740,6 +753,41 @@ TEST(versions_and_manifest) {
                                    std::string(64, 'a') + "\"}", m));
     CHECK(!parseUpdateManifest(R"({"version":"0.4.1","url":"https://example.com/x.exe","sha256":"xyz"})", m));
     CHECK(!parseUpdateManifest("not json", m));
+}
+
+TEST(github_branch_urls) {
+    GitHubBranch b{"momohann/multiple_mouce", "claude/win64-exe"};
+    CHECK(validGitHubBranch(b));
+    CHECK(gitHubContentsUrl(b, "version.json") ==
+          "https://api.github.com/repos/momohann/multiple_mouce/contents/version.json?ref=claude/win64-exe");
+    CHECK(gitHubRawUrl(b, "MultiMouse-Setup.exe") ==
+          "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe");
+    CHECK(gitHubContentsUrl(b, "a b.json").find("contents/a%20b.json?") != std::string::npos);
+    // The manifest's download URL points into the same branch: read it through the API.
+    CHECK(gitHubPathInBranch(
+              "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe", b) ==
+          "MultiMouse-Setup.exe");
+    CHECK(gitHubPathInBranch(
+              "https://raw.githubusercontent.com/Momohann/Multiple_Mouce/refs/heads/claude/win64-exe/dir/x.exe", b) ==
+          "dir/x.exe");
+    CHECK(gitHubPathInBranch("https://github.com/momohann/multiple_mouce/raw/claude/win64-exe/x.exe", b) == "x.exe");
+    // Anything else gets no token.
+    CHECK(gitHubPathInBranch("https://example.com/momohann/multiple_mouce/claude/win64-exe/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/other/repo/claude/win64-exe/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/main/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe2/x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/../x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/x?y=1", b).empty());
+    CHECK(gitHubPathInBranch("http://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com.evil.example/momohann/multiple_mouce/claude/win64-exe/x",
+                             b)
+              .empty());
+    CHECK(!validGitHubBranch({"momohann", "main"}));
+    CHECK(!validGitHubBranch({"a/b/c", "main"}));
+    CHECK(!validGitHubBranch({"a b/c", "main"}));
+    CHECK(!validGitHubBranch({"a/b", ""}));
+    CHECK(!validGitHubBranch({"a/b", "x..y"}));
+    CHECK(!validGitHubBranch({"a/b", "x y"}));
 }
 
 TEST(profiles) {

@@ -1,5 +1,6 @@
 #include "platform/Maintenance.h"
 
+#include <wincrypt.h>
 #include <winhttp.h>
 
 #include <algorithm>
@@ -150,85 +151,180 @@ bool writeFile(const std::wstring& path, const std::string& data) {
 
 // ---------------------------------------------------------------- network
 
-bool httpsGet(const std::wstring& url, std::string& out, std::wstring& error, size_t maxBytes) {
+namespace {
+
+struct HttpHandle {
+    HINTERNET h = nullptr;
+    explicit HttpHandle(HINTERNET v = nullptr) : h(v) {}
+    HttpHandle(const HttpHandle&) = delete;
+    HttpHandle& operator=(const HttpHandle&) = delete;
+    ~HttpHandle() {
+        if (h) WinHttpCloseHandle(h);
+    }
+};
+
+bool sameHost(const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }
+
+}  // namespace
+
+bool httpsGet(const std::wstring& firstUrl, std::string& out, std::wstring& error, size_t maxBytes,
+              const std::vector<std::wstring>& headers, int* statusOut) {
     out.clear();
-    URL_COMPONENTS uc{};
-    uc.dwStructSize = sizeof(uc);
-    wchar_t host[256] = {}, path[2048] = {}, extra[2048] = {};
-    uc.lpszHostName = host;
-    uc.dwHostNameLength = 256;
-    uc.lpszUrlPath = path;
-    uc.dwUrlPathLength = 2048;
-    uc.lpszExtraInfo = extra;
-    uc.dwExtraInfoLength = 2048;
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) {
-        error = tr(L"URL の形式が正しくありません。");
-        return false;
+    if (statusOut) *statusOut = 0;
+    HttpHandle session(WinHttpOpen(L"MultiMouse-Update", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                   WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session.h) {
+        session.h = WinHttpOpen(L"MultiMouse-Update", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                                WINHTTP_NO_PROXY_BYPASS, 0);
     }
-    if (uc.nScheme != INTERNET_SCHEME_HTTPS) {
-        error = tr(L"https:// で始まる URL だけを使えます。");
-        return false;
-    }
-    HINTERNET session = WinHttpOpen(L"MultiMouse-Update", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                    WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        session = WinHttpOpen(L"MultiMouse-Update", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                              WINHTTP_NO_PROXY_BYPASS, 0);
-    }
-    if (!session) {
+    if (!session.h) {
         error = tr(L"通信を開始できませんでした。");
         return false;
     }
-    WinHttpSetTimeouts(session, 15000, 15000, 20000, 60000);
-    bool ok = false;
-    HINTERNET connect = WinHttpConnect(session, host, uc.nPort, 0);
-    HINTERNET request = nullptr;
-    std::wstring object = std::wstring(path) + extra;
-    if (connect) {
-        request = WinHttpOpenRequest(connect, L"GET", object.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                     WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    }
-    if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(request, nullptr)) {
-        DWORD status = 0, size = sizeof(status);
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                            &status, &size, WINHTTP_NO_HEADER_INDEX);
-        if (status != 200) {
-            error = trf(L"サーバーがエラーを返しました（HTTP %1）。", {std::to_wstring(status)});
-        } else {
-            ok = true;
-            for (;;) {
-                DWORD avail = 0;
-                if (!WinHttpQueryDataAvailable(request, &avail)) {
-                    ok = false;
-                    error = tr(L"ダウンロード中に接続が切れました。");
-                    break;
-                }
-                if (avail == 0) break;
-                if (out.size() + avail > maxBytes) {
-                    ok = false;
-                    error = tr(L"ファイルが大きすぎます。");
-                    break;
-                }
-                size_t at = out.size();
-                out.resize(at + avail);
-                DWORD read = 0;
-                if (!WinHttpReadData(request, out.data() + at, avail, &read)) {
-                    ok = false;
-                    error = tr(L"ダウンロード中に接続が切れました。");
-                    break;
-                }
-                out.resize(at + read);
+    WinHttpSetTimeouts(session.h, 15000, 15000, 20000, 60000);
+    std::wstring url = firstUrl;
+    std::wstring firstHost;
+    // Redirects are followed here, not by WinHTTP, so that the headers (a token) never
+    // reach another host.
+    for (int hop = 0; hop < 6; ++hop) {
+        URL_COMPONENTS uc{};
+        uc.dwStructSize = sizeof(uc);
+        wchar_t host[256] = {}, path[2048] = {}, extra[2048] = {};
+        uc.lpszHostName = host;
+        uc.dwHostNameLength = 256;
+        uc.lpszUrlPath = path;
+        uc.dwUrlPathLength = 2048;
+        uc.lpszExtraInfo = extra;
+        uc.dwExtraInfoLength = 2048;
+        if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) {
+            error = tr(L"URL の形式が正しくありません。");
+            return false;
+        }
+        if (uc.nScheme != INTERNET_SCHEME_HTTPS) {
+            error = tr(L"https:// で始まる URL だけを使えます。");
+            return false;
+        }
+        if (hop == 0) firstHost = host;
+        bool withHeaders = !headers.empty() && sameHost(firstHost, host);
+        HttpHandle connect(WinHttpConnect(session.h, host, uc.nPort, 0));
+        std::wstring object = std::wstring(path) + extra;
+        HttpHandle request(connect.h ? WinHttpOpenRequest(connect.h, L"GET", object.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                                          WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                                     : nullptr);
+        if (!request.h) {
+            error = trf(L"接続できませんでした（エラー %1）。", {std::to_wstring(GetLastError())});
+            return false;
+        }
+        DWORD noRedirects = WINHTTP_DISABLE_REDIRECTS;
+        WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &noRedirects, sizeof(noRedirects));
+        if (withHeaders) {
+            for (const auto& h : headers) {
+                WinHttpAddRequestHeaders(request.h, h.c_str(), static_cast<DWORD>(-1L),
+                                         WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
             }
         }
-    } else if (error.empty()) {
-        error = trf(L"接続できませんでした（エラー %1）。", {std::to_wstring(GetLastError())});
+        if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request.h, nullptr)) {
+            error = trf(L"接続できませんでした（エラー %1）。", {std::to_wstring(GetLastError())});
+            return false;
+        }
+        DWORD status = 0, size = sizeof(status);
+        WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
+        if (statusOut) *statusOut = static_cast<int>(status);
+        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+            wchar_t location[4096] = {};
+            DWORD len = sizeof(location);
+            if (!WinHttpQueryHeaders(request.h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, location, &len,
+                                     WINHTTP_NO_HEADER_INDEX) ||
+                location[0] == 0) {
+                error = trf(L"サーバーがエラーを返しました（HTTP %1）。", {std::to_wstring(status)});
+                return false;
+            }
+            url = location[0] == L'/' ? L"https://" + std::wstring(host) + location : std::wstring(location);
+            continue;
+        }
+        if (status != 200) {
+            error = trf(L"サーバーがエラーを返しました（HTTP %1）。", {std::to_wstring(status)});
+            return false;
+        }
+        for (;;) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(request.h, &avail)) {
+                error = tr(L"ダウンロード中に接続が切れました。");
+                out.clear();
+                return false;
+            }
+            if (avail == 0) break;
+            if (out.size() + avail > maxBytes) {
+                error = tr(L"ファイルが大きすぎます。");
+                out.clear();
+                return false;
+            }
+            size_t at = out.size();
+            out.resize(at + avail);
+            DWORD read = 0;
+            if (!WinHttpReadData(request.h, out.data() + at, avail, &read)) {
+                error = tr(L"ダウンロード中に接続が切れました。");
+                out.clear();
+                return false;
+            }
+            out.resize(at + read);
+        }
+        return true;
     }
-    if (request) WinHttpCloseHandle(request);
-    if (connect) WinHttpCloseHandle(connect);
-    WinHttpCloseHandle(session);
-    if (!ok) out.clear();
-    return ok;
+    error = tr(L"転送先が多すぎます。");
+    return false;
+}
+
+namespace {
+const wchar_t kSecretEntropy[] = L"MultiMouse update token";
+}
+
+std::string protectSecret(const std::wstring& plain) {
+    if (plain.empty()) return {};
+    DATA_BLOB in{static_cast<DWORD>(plain.size() * sizeof(wchar_t)),
+                 reinterpret_cast<BYTE*>(const_cast<wchar_t*>(plain.data()))};
+    DATA_BLOB entropy{sizeof(kSecretEntropy), reinterpret_cast<BYTE*>(const_cast<wchar_t*>(kSecretEntropy))};
+    DATA_BLOB outBlob{};
+    if (!CryptProtectData(&in, L"MultiMouse", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob)) {
+        logf("protectSecret failed (%lu)", GetLastError());
+        return {};
+    }
+    static const char* hex = "0123456789abcdef";
+    std::string result;
+    result.reserve(outBlob.cbData * 2);
+    for (DWORD i = 0; i < outBlob.cbData; ++i) {
+        result += hex[outBlob.pbData[i] >> 4];
+        result += hex[outBlob.pbData[i] & 15];
+    }
+    LocalFree(outBlob.pbData);
+    return result;
+}
+
+std::wstring unprotectSecret(const std::string& text) {
+    if (text.empty() || text.size() % 2 != 0) return {};
+    std::vector<BYTE> bytes(text.size() / 2);
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        int hi = nibble(text[2 * i]), lo = nibble(text[2 * i + 1]);
+        if (hi < 0 || lo < 0) return {};
+        bytes[i] = static_cast<BYTE>(hi * 16 + lo);
+    }
+    DATA_BLOB in{static_cast<DWORD>(bytes.size()), bytes.data()};
+    DATA_BLOB entropy{sizeof(kSecretEntropy), reinterpret_cast<BYTE*>(const_cast<wchar_t*>(kSecretEntropy))};
+    DATA_BLOB outBlob{};
+    // Fails for a settings file copied from another user or PC: the token is then unset.
+    if (!CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob)) return {};
+    std::wstring plain(reinterpret_cast<const wchar_t*>(outBlob.pbData), outBlob.cbData / sizeof(wchar_t));
+    SecureZeroMemory(outBlob.pbData, outBlob.cbData);
+    LocalFree(outBlob.pbData);
+    return plain;
 }
 
 // ---------------------------------------------------------------- system information

@@ -853,8 +853,10 @@ json::Value toJson(const GlobalSettings& g) {
     gv.set("keyboardPairing", g.keyboardPairing);
 
     gv.set("updateUrl", g.updateUrl);
-    gv.set("updateCheckAtStartup", g.updateCheckAtStartup);
+    gv.set("updateToken", g.updateToken);
+    gv.set("updateAutoCheck", g.updateAutoCheck);
     gv.set("updateLastCheck", g.updateLastCheck);
+    gv.set("updateLatestVersion", g.updateLatestVersion);
     gv.set("updateSkipVersion", g.updateSkipVersion);
     gv.set("backupKeep", g.backupKeep);
 
@@ -918,8 +920,12 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     g.keyboardPairing = boolean(gv, "keyboardPairing", false);
 
     g.updateUrl = gv["updateUrl"].asString();
-    g.updateCheckAtStartup = boolean(gv, "updateCheckAtStartup", false);
+    g.updateToken = gv["updateToken"].asString();
+    // 0.4.0/0.4.1 wrote "updateCheckAtStartup" (off unless chosen, and only with a URL).
+    // Automatic checks of the GitHub branch are on by default since 0.4.2.
+    g.updateAutoCheck = boolean(gv, "updateAutoCheck", true);
     g.updateLastCheck = static_cast<int64_t>(std::max(0.0, num(gv, "updateLastCheck", 0.0)));
+    g.updateLatestVersion = gv["updateLatestVersion"].asString();
     g.updateSkipVersion = gv["updateSkipVersion"].asString();
     g.backupKeep = std::clamp(inum(gv, "backupKeep", 10), 0, 100);
 

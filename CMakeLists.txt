@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.4.1 LANGUAGES CXX)
+project(MultiMouse VERSION 0.4.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +49,11 @@ if(MM_BUILD_TESTS)
 endif()
 
 # ------------------------------------------------------------------ Windows app
+# The GitHub branch the built program is published on: its version.json announces
+# updates (settings: an empty "更新情報の URL" means this branch).
+set(MM_UPDATE_REPO "momohann/multiple_mouce" CACHE STRING "GitHub repository (owner/name) checked for updates")
+set(MM_UPDATE_BRANCH "claude/win64-exe" CACHE STRING "Branch of MM_UPDATE_REPO that holds version.json")
+
 if(WIN32 AND MM_BUILD_APP)
     enable_language(RC)
 
@@ -90,11 +95,12 @@ if(WIN32 AND MM_BUILD_APP)
     )
     target_link_libraries(MultiMouse PRIVATE
         mm_core user32 gdi32 gdiplus hid setupapi comctl32 comdlg32 shell32 shlwapi
-        wtsapi32 userenv advapi32 ole32 oleaut32 dwmapi uxtheme shcore cfgmgr32 winmm winhttp)
+        wtsapi32 userenv advapi32 ole32 oleaut32 dwmapi uxtheme shcore cfgmgr32 winmm winhttp crypt32)
     target_compile_definitions(MultiMouse PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006
-        MM_VERSION="${PROJECT_VERSION}")
+        MM_VERSION="${PROJECT_VERSION}"
+        MM_UPDATE_REPO="${MM_UPDATE_REPO}" MM_UPDATE_BRANCH="${MM_UPDATE_BRANCH}")
     # Version resource values come from the project version above.
     configure_file(res/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" @ONLY)
     target_include_directories(MultiMouse PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

@@ -30,7 +30,8 @@ src/platform/  Win32ラッパー
   AppTabs        UI オートメーションによるタブの列挙・切り替え + COM ワーカースレッド
   SecureDesktop  補助サービス (登録/削除、設定の書き出し、表示用プロセスの起動、UI Access での本体の起動)
   Overlay        画面への書き込み・スポットライト・拡大鏡・持ち主表示の全画面ウィンドウ
-  Maintenance    バックアップ、診断レポート、更新の確認 (WinHTTP)、install.json の読み込み
+  Maintenance    バックアップ、診断レポート、https の取得 (WinHTTP、リダイレクトは自前で追う)、
+                 トークンの暗号化 (DPAPI)、install.json の読み込み
   Tr             tr() / trf(): 日本語の文字列 → 表示言語の文字列
 src/engine/    入力→ポインタの中核 (エンジンスレッド)
   Engine         スレッド・デバイス・有効/無効の切り替え
@@ -292,6 +293,14 @@ MultiMouse.exe (標準ユーザー)
 - 起動中の本体は `WM_MM_EXIT_FOR_UNINSTALL` で終了させます。UI Access で動く本体へ、低い整合性レベルのセットアップから送れるように、本体は `ChangeWindowMessageFilterEx` でこのメッセージを許可します。
 - 昇格したセットアップから本体を起動するときは、エクスプローラー (`IShellDispatch2::ShellExecute`) 経由で通常の権限で起動します。
 - アンインストールは、インストール先のフォルダーを消せるように `%TEMP%` のコピーで実行し、最後に `cmd /c` で自分を消します。
+
+## 更新のお知らせ
+- 確認先は `core/Version` の `GitHubBranch` (CMake の `MM_UPDATE_REPO` / `MM_UPDATE_BRANCH` を `MainWindowTools.cpp` の `publishedBranch()` で使う)。`gitHubContentsUrl` / `gitHubRawUrl` / `gitHubPathInBranch` は OS 非依存でテストしています。
+- `fetchFor(url, token)`: そのブランチのファイルなら、トークンありは API (`Accept: application/vnd.github.raw`)、なしは raw の URL。ほかの URL はそのまま (トークンなし)。
+- `maintenance::httpsGet` は WinHTTP の自動リダイレクトを止め (`WINHTTP_DISABLE_REDIRECTS`)、最大 5 回まで自分で追います。追加のヘッダー (トークン) は最初のホストにだけ付けます。
+- 確認はワーカースレッドで行い、`WM_MM_UPDATE_RESULT` で UI スレッドへ返します。結果の `version` は `updateLatestVersion` に保存し、`MainWindow::setUpdateAvailable` がトレイ (ヒントの 2 行目・メニュー)・状態表示・メンテナンスページに出します。通知 (`Tray::balloon` のタグ `kBalloonUpdate`) のクリック (`NIN_BALLOONUSERCLICK`) とトレイメニューは `checkForUpdates(true)` を呼びます。
+- 定期確認は `kUpdateTimer` (30 分) で、前回から 6 時間以上たっていれば確認します。GitHub の未認証の API 制限 (1 時間に 60 回) に余裕があります。
+- 設定画面は `editGlobal` で、ストア・スナップショット・ページの編集中のコピーを同時に変えます (あとで `commitGlobal` が古い値で上書きしないように)。
 
 ## 今後の拡張候補
 

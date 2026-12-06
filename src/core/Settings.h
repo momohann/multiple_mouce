@@ -417,10 +417,14 @@ struct GlobalSettings {
     bool keyboardPairing = false;       // keyboards type into the window of their paired pointer
 
     // ---- maintenance
-    std::string updateUrl;              // update manifest (JSON); empty = not configured
-    bool updateCheckAtStartup = false;
-    int64_t updateLastCheck = 0;        // unix time of the last automatic check
-    std::string updateSkipVersion;
+    std::string updateUrl;              // update manifest (JSON); empty = the GitHub branch the
+                                        // program is published on (MM_UPDATE_REPO / _BRANCH)
+    std::string updateToken;            // GitHub token for a private repository, encrypted for
+                                        // this Windows user (DPAPI, hex); "" = none
+    bool updateAutoCheck = true;        // check at the start and every few hours
+    int64_t updateLastCheck = 0;        // unix time of the last check
+    std::string updateLatestVersion;    // version the last check found (shown until updated)
+    std::string updateSkipVersion;      // no notification for this version
     int backupKeep = 10;                // automatic backups kept (0 = none)
 
     // ---- profiles
