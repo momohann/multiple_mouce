@@ -51,6 +51,8 @@ struct Plan {
     std::wstring dir;
     std::vector<Feature> features;
     std::vector<std::string> components;
+    // Uninstall: also the settings and logs (of every user, for all users installs).
+    bool removeData = false;
     bool has(const char* component) const;
     void set(const char* component, bool on);
     InstallManifest manifest() const;

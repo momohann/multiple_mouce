@@ -6,7 +6,8 @@
 //   MultiMouse-Setup.exe --uninstall     remove MultiMouse
 // Options: --quiet (or /S) without windows; --scope=machine|user; --dir=PATH;
 // --features=default|all|none|key,key...; --components=key,key...; --launch;
-// --remove-settings (uninstall); --lang=ja|en.
+// --keep-settings (uninstall: keep the settings and logs, otherwise everything goes);
+// --lang=ja|en.
 #include "platform/Win.h"
 
 #include <commctrl.h>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "core/Lang.h"
+#include "platform/FileRemoval.h"
 #include "platform/Log.h"
 #include "platform/Tr.h"
 #include "setup/PayloadIds.h"
@@ -77,22 +79,6 @@ bool insideDir(const std::wstring& file, const std::wstring& dir) {
 
 void logProgress(const std::wstring& text) { logf("setup: %s", narrow(text).c_str()); }
 
-// The temporary copy that ran the uninstall deletes itself once it has exited.
-void scheduleSelfDelete() {
-    std::wstring self = exePath();
-    wchar_t comspec[MAX_PATH] = L"cmd.exe";
-    GetEnvironmentVariableW(L"ComSpec", comspec, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(comspec) + L"\" /c ping -n 3 127.0.0.1 >nul & del /f /q \"" + self + L"\"";
-    std::wstring dir = tempDir();
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-}
-
 bool applyOptions(const Args& a, Plan& plan, bool existing) {
     std::wstring scope = a.value(L"--scope");
     if (a.has(L"--user")) scope = L"user";
@@ -129,66 +115,103 @@ std::wstring usage() {
               L"--features=default|all|none|名前,...\tインストールする機能\n"
               L"--components=名前,...\tservice, english, cleanup, startmenu, desktop, autostart\n"
               L"--launch\t終わったら MultiMouse を起動する（--quiet のとき）\n"
-              L"--remove-settings\tアンインストールで設定とログも削除する\n"
+              L"--keep-settings\tアンインストールで設定とログを残す（既定ではすべて削除）\n"
               L"--lang=ja|en\tセットアップの表示言語");
+}
+
+// The handle value a parent passed on the command line ("--result-pipe 1234"), if it
+// is an inherited pipe.
+HANDLE inheritedPipe(const Args& a) {
+    std::wstring v = a.value(L"--result-pipe");
+    if (v.empty()) return nullptr;
+    auto h = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(v.c_str(), nullptr, 10)));
+    return h && GetFileType(h) == FILE_TYPE_PIPE ? h : nullptr;
 }
 
 int uninstallMain(const Args& a, const Existing& e, bool quiet) {
     if (!e.found) {
         if (!quiet) MessageBoxW(nullptr, tr(L"MultiMouse はインストールされていません。"), title(), MB_ICONINFORMATION);
+        // Leftovers of an earlier uninstall can still be removed.
+        file_removal::sweepTemp(true);
         return kNotInstalled;
     }
-    // Started from the installation folder: go on from a copy in %TEMP% so that the
-    // folder (and this file) can be removed.
+    // Everything (settings and logs included) unless asked to keep the settings.
+    bool removeSettings = !a.has(L"--keep-settings");
+    // Started from the installation folder: the work goes on in a temporary copy that
+    // Windows deletes when it exits; this process waits for its result (Windows and
+    // scripts see the uninstall end when it has ended) while the copy removes the
+    // folder - this file is moved out of it while it is in use.
     std::wstring self = exePath();
     if (!a.has(L"--temp-copy") && insideDir(self, e.dir)) {
-        std::wstring copy = tempDir() + L"MultiMouse-Uninstall-" + std::to_wstring(GetTickCount64()) + L".exe";
-        if (CopyFileW(self.c_str(), copy.c_str(), FALSE)) {
-            std::wstring cmd = L"\"" + copy + L"\" --uninstall --temp-copy --wait-pid " +
-                               std::to_wstring(GetCurrentProcessId());
-            if (quiet) cmd += L" --quiet";
-            if (a.has(L"--remove-settings")) cmd += L" --remove-settings";
-            if (!a.value(L"--lang").empty()) cmd += L" --lang=" + a.value(L"--lang");
-            std::wstring dir = tempDir();
-            STARTUPINFOW si{};
-            si.cb = sizeof(si);
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE rd = nullptr, wr = nullptr;
+        if (CreatePipe(&rd, &wr, &sa, 0)) {
+            SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+            std::wstring args = L"--uninstall --temp-copy --wait-pid " + std::to_wstring(GetCurrentProcessId()) +
+                                L" --result-pipe " + std::to_wstring(reinterpret_cast<uintptr_t>(wr));
+            if (quiet) args += L" --quiet";
+            if (!removeSettings) args += L" --keep-settings";
+            if (!a.value(L"--lang").empty()) args += L" --lang=" + a.value(L"--lang");
+            logf("setup: continuing the uninstall from a temporary copy");
+            logShutdown();  // the copy writes the same log
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(copy.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+            if (file_removal::startSelfDeletingCopy(args, wr, pi)) {
+                CloseHandle(wr);
                 CloseHandle(pi.hThread);
+                DWORD result = kFilesFailed;
+                DWORD got = 0;
+                if (!ReadFile(rd, &result, sizeof(result), &got, nullptr) || got != sizeof(result)) {
+                    // The copy ended without a word: its exit code tells.
+                    WaitForSingleObject(pi.hProcess, INFINITE);
+                    if (!GetExitCodeProcess(pi.hProcess, &result)) result = kFilesFailed;
+                }
+                CloseHandle(rd);
                 CloseHandle(pi.hProcess);
-                return kOk;
+                return static_cast<int>(result);
             }
-            DeleteFileW(copy.c_str());
+            CloseHandle(rd);
+            CloseHandle(wr);
+            logInit(tempDir() + L"MultiMouse-Setup-continued.log");
         }
-        logf("setup: could not continue from a temporary copy; this file stays");
+        logf("setup: could not continue from a temporary copy; going on from the installation folder");
     }
-    std::wstring waitPid = a.value(L"--wait-pid");
-    if (!waitPid.empty()) {
-        if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(_wtoi(waitPid.c_str())))) {
-            WaitForSingleObject(h, 15000);
-            CloseHandle(h);
-        }
-    }
+    HANDLE resultPipe = inheritedPipe(a);
+    DWORD starter = static_cast<DWORD>(_wtoi(a.value(L"--wait-pid").c_str()));
+
     DWORD result;
     if (quiet) {
-        result = doUninstall(nullptr, e, a.has(L"--remove-settings"), logProgress);
+        result = doUninstall(nullptr, e, removeSettings, logProgress);
     } else {
         std::wstring text =
             trf(L"MultiMouse %1 をアンインストールします。\n"
-                L"プログラム・自動起動・補助サービスを削除し、Windows のマウスの設定を元に戻します。\n\n"
-                L"設定ファイルとログも削除しますか？\n"
-                L"［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止",
+                L"プログラム・自動起動・補助サービス・ショートカット・一時ファイル・更新用にダウンロードしたファイルを"
+                L"すべて削除し、Windows のマウスの設定を元に戻します。\n\n"
+                L"設定とログも削除しますか？\n"
+                L"［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止",
                 {e.version});
         int answer = MessageBoxW(nullptr, text.c_str(), tr(L"MultiMouse のアンインストール"),
-                                 MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_SETFOREGROUND);
+                                 MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON1 | MB_SETFOREGROUND);
         if (answer == IDCANCEL) {
             result = kCancelled;
         } else {
-            SetupWindow window(Mode::Uninstall, e, planFor(e), answer == IDYES);
+            removeSettings = answer == IDYES;
+            SetupWindow window(Mode::Uninstall, e, planFor(e), removeSettings);
             result = window.run();
         }
     }
-    if (a.has(L"--temp-copy")) scheduleSelfDelete();
+    // Report first: the process that started this copy then exits, and its file (moved
+    // out of the installation folder while in use) can go as well.
+    if (resultPipe) {
+        DWORD written = 0;
+        WriteFile(resultPipe, &result, sizeof(result), &written, nullptr);
+        CloseHandle(resultPipe);
+    }
+    if (result != kCancelled) {
+        file_removal::waitForProcess(starter, 30000);
+        bool ok = result == kOk;
+        if (ok) logShutdown();  // nothing to look into: the setup logs go as well
+        file_removal::sweepTemp(!ok);
+    }
     return static_cast<int>(result);
 }
 

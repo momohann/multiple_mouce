@@ -23,6 +23,7 @@
 
 #include "core/Lang.h"
 #include "platform/ConfigStore.h"
+#include "platform/FileRemoval.h"
 #include "platform/Log.h"
 #include "platform/Tr.h"
 #include "setup/PayloadIds.h"
@@ -183,7 +184,7 @@ void removeFile(const std::wstring& path) {
 
 // Leftovers of replaced files ("MultiMouse.exe.old", "*.new").
 void sweepLeftovers(const std::wstring& dir) {
-    for (const wchar_t* pattern : {L"\\*.old*", L"\\*.new"}) {
+    for (const wchar_t* pattern : {L"\\*.old*", L"\\*.new", L"\\*.tmp"}) {
         WIN32_FIND_DATAW fd{};
         HANDLE h = FindFirstFileW((dir + pattern).c_str(), &fd);
         if (h == INVALID_HANDLE_VALUE) continue;
@@ -795,22 +796,19 @@ DWORD removeService(const std::wstring&) {
 
 DWORD removeInstallation(bool machine, const std::wstring& dir) {
     bool ok = true;
-    std::wstring self = exePath();
-    for (const auto& f : kPayload) removeFile(dir + L"\\" + f.path);
-    removeFile(dir + L"\\" + kManifestFile);
-    if (!sameFile(self, dir + L"\\" + kSetupCopy)) {
-        removeFile(dir + L"\\" + kSetupCopy);
-    } else if (isProcessElevated()) {
-        // The installed setup removes the installation (see runElevatedStep).
-        MoveFileExW((dir + L"\\" + kSetupCopy).c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-    }
+    // Files still in use (the installed setup that runs this, a MultiMouse.exe another
+    // user still runs) are moved out of the folder, so the folder goes now.
+    std::wstring park;
+    for (const auto& f : kPayload) file_removal::removeOrPark(dir + L"\\" + f.path, park);
+    file_removal::removeOrPark(dir + L"\\" + kManifestFile, park);
+    file_removal::removeOrPark(dir + L"\\" + kSetupCopy, park);
+    file_removal::removeOrPark(dir + L"\\" + kServiceMarker, park);
     sweepLeftovers(dir);
-    RemoveDirectoryW((dir + L"\\lang").c_str());
-    RemoveDirectoryW((dir + L"\\tools").c_str());
-    if (exists(dir + L"\\" + kAppExe)) logf("setup: MultiMouse.exe is still in use; it goes at the next restart");
+    for (const wchar_t* sub : {L"lang", L"tools", L"images", L"logs"}) RemoveDirectoryW((dir + L"\\" + sub).c_str());
     if (!RemoveDirectoryW(dir.c_str()) && exists(dir)) {
         logf("setup: %s is not empty or in use, left in place", narrow(dir).c_str());
         if (isProcessElevated()) MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        ok = false;
     }
     {
         ComScope com;
@@ -845,6 +843,131 @@ void applyAutostart(const Plan& plan) {
         RegCloseKey(key);
     }
 }
+
+namespace {
+
+// The program a shortcut or a command line starts ("C:\...\MultiMouse.exe" --x).
+std::wstring commandProgram(const std::wstring& cmd) {
+    if (cmd.empty()) return {};
+    if (cmd[0] == L'"') {
+        size_t end = cmd.find(L'"', 1);
+        return end == std::wstring::npos ? cmd.substr(1) : cmd.substr(1, end - 1);
+    }
+    size_t space = cmd.find(L' ');
+    return space == std::wstring::npos ? cmd : cmd.substr(0, space);
+}
+
+std::wstring linkTarget(const std::wstring& lnk) {
+    std::wstring out;
+    IShellLinkW* link = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW,
+                                reinterpret_cast<void**>(&link)))) {
+        return out;
+    }
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file))) &&
+        SUCCEEDED(file->Load(lnk.c_str(), STGM_READ))) {
+        wchar_t path[MAX_PATH * 2] = {};
+        if (SUCCEEDED(link->GetPath(path, static_cast<int>(std::size(path)), nullptr, SLGP_RAWPATH))) out = path;
+    }
+    if (file) file->Release();
+    link->Release();
+    return out;
+}
+
+// The autostart entry "MultiMouse" of a user's Run key, when the program it starts is
+// gone (or lay in the removed folder).
+void removeDeadAutostart(HKEY userRoot, const std::wstring& removedDir) {
+    HKEY run = nullptr;
+    if (RegOpenKeyExW(userRoot, kRunKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &run) != ERROR_SUCCESS) return;
+    std::wstring exe = commandProgram(regString(run, nullptr, L"MultiMouse"));
+    if (!exe.empty() && (!exists(exe) || insideFolder(exe, removedDir))) {
+        RegDeleteValueW(run, L"MultiMouse");
+        logf("setup: removed the autostart entry for %s", narrow(exe).c_str());
+    }
+    RegCloseKey(run);
+}
+
+// Every user's traces of an all users installation (elevated): the autostart entries
+// and, with removeData, the settings and logs of each user on this PC (and of SYSTEM,
+// which the helper service runs as).
+void removeUsersLeftovers(const std::wstring& removedDir, bool removeData) {
+    HKEY users = HKEY_USERS;
+    wchar_t sid[256];
+    for (DWORD i = 0;; ++i) {
+        DWORD n = static_cast<DWORD>(std::size(sid));
+        if (RegEnumKeyExW(users, i, sid, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        std::wstring name(sid, n);
+        if (name.size() > 8 && name.compare(name.size() - 8, 8, L"_Classes") == 0) continue;
+        HKEY hive = nullptr;
+        if (RegOpenKeyExW(users, name.c_str(), 0, KEY_READ | KEY_WRITE | DELETE, &hive) != ERROR_SUCCESS) continue;
+        removeDeadAutostart(hive, removedDir);
+        if (removeData) RegDeleteTreeW(hive, kAppKey);
+        RegCloseKey(hive);
+    }
+    if (!removeData) return;
+    HKEY list = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &list) != ERROR_SUCCESS) {
+        return;
+    }
+    for (DWORD i = 0;; ++i) {
+        DWORD n = static_cast<DWORD>(std::size(sid));
+        if (RegEnumKeyExW(list, i, sid, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        wchar_t raw[MAX_PATH] = {};
+        DWORD size = sizeof(raw);
+        if (RegGetValueW(list, sid, L"ProfileImagePath", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, raw, &size) !=
+            ERROR_SUCCESS) {
+            continue;
+        }
+        wchar_t profile[MAX_PATH] = {};
+        DWORD m = ExpandEnvironmentStringsW(raw, profile, static_cast<DWORD>(std::size(profile)));
+        if (m == 0 || m > std::size(profile)) continue;
+        for (const wchar_t* sub : {L"\\AppData\\Roaming\\MultiMouse", L"\\AppData\\Local\\MultiMouse"}) {
+            std::wstring dir = std::wstring(profile) + sub;
+            if (exists(dir) && !file_removal::removeTreeIfReal(dir)) logf("setup: %s could not be removed", narrow(dir).c_str());
+        }
+    }
+    RegCloseKey(list);
+}
+
+// What the uninstall leaves of the current user (not elevated): the downloaded updates
+// always, the settings and logs unless kept, autostart, shortcuts and an entry in
+// "Apps & features" that point at the removed program.
+void cleanupCurrentUser(const Existing& e, bool removeSettings) {
+    std::wstring local = knownFolder(FOLDERID_LocalAppData);
+    std::wstring roaming = knownFolder(FOLDERID_RoamingAppData);
+    if (!local.empty()) {
+        file_removal::removeTree(local + L"\\MultiMouse\\Updates");
+        if (removeSettings) file_removal::removeTree(local + L"\\MultiMouse");
+    }
+    if (removeSettings && !roaming.empty()) file_removal::removeTree(roaming + L"\\MultiMouse");
+    if (removeSettings) RegDeleteTreeW(HKEY_CURRENT_USER, kAppKey);
+    removeDeadAutostart(HKEY_CURRENT_USER, e.dir);
+    {
+        ComScope com;
+        for (bool machine : {false, true}) {
+            for (bool desktop : {false, true}) {
+                std::wstring lnk = linkPath(machine, desktop);
+                if (lnk.empty() || !exists(lnk)) continue;
+                std::wstring target = linkTarget(lnk);
+                if (target.empty() || !exists(target) || insideFolder(target, e.dir)) {
+                    if (DeleteFileW(lnk.c_str())) logf("setup: removed the shortcut %s", narrow(lnk).c_str());
+                }
+            }
+        }
+    }
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        std::wstring loc = regString(root, kUninstallKey, L"InstallLocation");
+        if (!loc.empty() && !exists(loc + L"\\" + kAppExe) && !exists(loc + L"\\" + kSetupCopy)) {
+            if (RegDeleteKeyExW(root, kUninstallKey, KEY_WOW64_64KEY, 0) == ERROR_SUCCESS) {
+                logf("setup: removed a stale entry in Apps & features");
+            }
+        }
+    }
+}
+
+}  // namespace
 
 DWORD runAppUninstall(const std::wstring& dir, bool machine, bool removeSettings) {
     std::wstring exe = appExeFor(dir, machine);
@@ -883,6 +1006,7 @@ DWORD runStep(const std::wstring& step, const Plan& plan, const std::wstring& us
     if (step == L"uninstall") {
         DWORD s = removeService(plan.dir);
         DWORD r = plan.machine ? removeInstallation(true, plan.dir) : static_cast<DWORD>(kOk);
+        if (plan.machine) removeUsersLeftovers(plan.dir, plan.removeData);
         return r != kOk ? r : s;
     }
     return kBadArguments;
@@ -903,6 +1027,7 @@ DWORD runElevatedStep(HWND owner, const std::wstring& step, const Plan& plan, co
                         L" --components " + quoteArg(joinComponents(plan.components)) + L" --lang " +
                         (lang::english() ? L"en" : L"ja");
     if (!userConfig.empty()) args += L" --config " + quoteArg(userConfig);
+    if (plan.removeData) args += L" --remove-data";
     std::wstring exe = exePath();
     // The uninstall goes on from a copy in %TEMP%, which the user's processes could
     // swap before it runs elevated: the setup in the installation folder (all users:
@@ -940,6 +1065,7 @@ DWORD elevatedMain(const std::vector<std::wstring>& args) {
     plan.dir = argValue(args, L"--dir");
     plan.features = parseFeatureList(narrow(argValue(args, L"--features")));
     plan.components = splitComponents(narrow(argValue(args, L"--components")));
+    plan.removeData = std::find(args.begin(), args.end(), std::wstring(L"--remove-data")) != args.end();
     std::wstring step = argValue(args, L"--elevated");
     if (plan.dir.empty() || step.empty() || (scope != L"user" && scope != L"machine")) return kBadArguments;
     return runStep(step, plan, argValue(args, L"--config"));
@@ -988,6 +1114,7 @@ DWORD doUninstall(HWND owner, const Existing& existing, bool removeSettings, con
     if (runAppUninstall(existing.dir, existing.machine, removeSettings) != kOk) logf("setup: MultiMouse --uninstall reported a problem");
 
     Plan plan = planFor(existing);
+    plan.removeData = removeSettings;
     DWORD result = kOk;
     if (existing.machine) {
         progress(tr(L"ファイルを削除しています…（管理者の確認が表示されたら「はい」を選んでください）"));
@@ -1001,6 +1128,8 @@ DWORD doUninstall(HWND owner, const Existing& existing, bool removeSettings, con
         DWORD files = removeInstallation(false, existing.dir);
         if (result == kOk) result = files;
     }
+    progress(tr(L"残ったファイルと設定を片付けています…"));
+    cleanupCurrentUser(existing, removeSettings);
     // The helper service would keep showing pointers on the lock screen: say so plainly.
     if (serviceInstalled()) {
         logf("setup: the helper service is still installed after the uninstall");

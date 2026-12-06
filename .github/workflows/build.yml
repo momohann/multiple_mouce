@@ -47,6 +47,10 @@ jobs:
           # Nothing is installed on the runner: 17 = "not installed".
           $s = Start-Process build/bin/MultiMouse-Setup.exe -ArgumentList '--uninstall', '--quiet' -Wait -PassThru
           if ($s.ExitCode -ne 17) { throw "MultiMouse-Setup.exe --uninstall --quiet exited with $($s.ExitCode)" }
+      - name: Install and uninstall (nothing may be left behind)
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/install_uninstall.ps1 -Setup build/bin/MultiMouse-Setup.exe -Portable build/bin/MultiMouse-portable.zip
       - name: Upload setup, portable zip and program
         uses: actions/upload-artifact@v4
         with:

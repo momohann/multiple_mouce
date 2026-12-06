@@ -32,7 +32,7 @@ private:
     void restartWithUiAccess();
     void restart(const std::wstring& args);
     void exit();
-    int runUninstall(bool removeSettings, bool quiet, bool keepService);
+    int runUninstall(bool removeSettings, bool quiet, bool keepService, bool removeProgram);
     void startUninstall();
 
     HANDLE mutex_ = nullptr;

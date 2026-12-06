@@ -81,6 +81,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/platform/SecureDesktop.cpp
         src/platform/Tr.cpp
         src/platform/Maintenance.cpp
+        src/platform/FileRemoval.cpp
         src/engine/Engine.cpp
         src/engine/Pointers.cpp
         src/engine/Routing.cpp
@@ -138,6 +139,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/setup/SetupMain.cpp
         src/setup/Ops.cpp
         src/setup/SetupWindow.cpp
+        src/platform/FileRemoval.cpp
         src/platform/Log.cpp
         src/platform/WinUtil.cpp
         src/platform/ConfigStore.cpp

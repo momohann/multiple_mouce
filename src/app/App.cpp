@@ -2,8 +2,8 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
-#include <filesystem>
 #include <vector>
 
 #include <psapi.h>
@@ -14,6 +14,7 @@
 #include "platform/Autostart.h"
 #include "platform/ConfigStore.h"
 #include "platform/GdiPlus.h"
+#include "platform/FileRemoval.h"
 #include "platform/Log.h"
 #include "platform/Maintenance.h"
 #include "platform/SecureDesktop.h"
@@ -68,6 +69,8 @@ bool argPresent(const std::vector<std::wstring>& args, const wchar_t* name) {
     return false;
 }
 
+int removePortableFiles(const std::wstring& dir, DWORD waitPid);
+
 constexpr int kSecureHotkeyToggle = 1;
 constexpr int kSecureHotkeyHighlight = 2;
 }  // namespace
@@ -105,10 +108,14 @@ int App::run(const std::wstring& cmdLine) {
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    if (argPresent(args, L"--remove-portable")) {
+        return removePortableFiles(argValue(args, L"--remove-portable"),
+                                   static_cast<DWORD>(_wtoi(argValue(args, L"--wait-pid").c_str())));
+    }
     if (argPresent(args, L"--uninstall")) {
         // "--keep-service": the setup removes the helper service itself (one UAC prompt).
         return runUninstall(argPresent(args, L"--remove-settings"), argPresent(args, L"--quiet"),
-                            argPresent(args, L"--keep-service"));
+                            argPresent(args, L"--keep-service"), argPresent(args, L"--remove-program"));
     }
 
     if (hasArg(cmdLine, L"--restore") || argPresent(args, L"--secure-restore")) {
@@ -504,17 +511,49 @@ void stopOtherInstances() {
     }
 }
 
-void removeTree(const std::wstring& dir) {
-    std::error_code ec;
-    std::filesystem::remove_all(std::filesystem::path(dir), ec);
+// The folder of a data directory without creating it (appDataDir() would).
+std::wstring dataDirPath(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &p)) && p) dir = std::wstring(p) + L"\\MultiMouse";
+    CoTaskMemFree(p);
+    return dir;
+}
+
+// The files a portable copy consists of (MultiMouse-portable.zip).
+constexpr const wchar_t* kPortableFiles[] = {L"MultiMouse.exe", L"lang\\en.txt", L"tools\\MultiMouse-Cleanup.bat",
+                                             L"tools\\MultiMouse-Cleanup.ps1", L"README.md"};
+
+// "--remove-portable <folder> --wait-pid <pid>": run from a temporary copy that Windows
+// deletes when it exits; removes the portable copy's files once the uninstall that
+// started it has ended, and the folder when nothing else is in it.
+int removePortableFiles(const std::wstring& dir, DWORD waitPid) {
+    file_removal::waitForProcess(waitPid, 30000);
+    if (dir.size() < 4 || GetFileAttributesW((dir + L"\\install.json").c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
+    std::wstring park;
+    bool ok = true;
+    for (const wchar_t* f : kPortableFiles) ok = file_removal::removeOrPark(dir + L"\\" + f, park) && ok;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dir + L"\\MultiMouse.exe.*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW((dir + L"\\lang").c_str());
+    RemoveDirectoryW((dir + L"\\tools").c_str());
+    RemoveDirectoryW(dir.c_str());  // only when nothing of the user's is in it
+    file_removal::sweepTemp(true);
+    return ok ? 0 : 1;
 }
 }  // namespace
 
-// Removes everything MultiMouse put on this PC except the exe that runs this:
-// running copies, autostart, the helper service and its Program Files copy (UAC,
-// unless keepService), the crash-restore record, and with removeSettings the
-// settings and logs.
-int App::runUninstall(bool removeSettings, bool quiet, bool keepService) {
+// Removes everything MultiMouse put on this PC: running copies, autostart, the helper
+// service and its Program Files copy (UAC, unless keepService), the crash-restore
+// record, downloaded updates, with removeSettings the settings and logs, and with
+// removeProgram (a portable copy) this program's own files once it has exited.
+int App::runUninstall(bool removeSettings, bool quiet, bool keepService, bool removeProgram) {
     stopOtherInstances();
     // Put the Windows pointers and mouse settings back (a copy that was terminated
     // could not do it itself).
@@ -541,9 +580,30 @@ int App::runUninstall(bool removeSettings, bool quiet, bool keepService) {
         }
     }
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\MultiMouse");
+    const std::wstring roaming = dataDirPath(FOLDERID_RoamingAppData);
+    const std::wstring local = dataDirPath(FOLDERID_LocalAppData);
+    if (!local.empty()) file_removal::removeTree(local + L"\\Updates");  // downloaded setups: never kept
     if (removeSettings) {
-        removeTree(appDataDir());
-        removeTree(localDataDir());
+        if (!roaming.empty() && !file_removal::removeTree(roaming)) {
+            problems += trf(L"・削除できなかったファイルがあります: %1", {roaming}) + L"\n";
+        }
+        if (!local.empty()) file_removal::removeTree(local);
+    }
+    // A portable copy: its files go once this process has exited (a temporary copy of
+    // the program, which Windows deletes when it ends, removes them).
+    bool programRemoved = false;
+    if (removeProgram) {
+        std::wstring self = exePath();
+        std::wstring dir = self.substr(0, self.find_last_of(L"\\/"));
+        PROCESS_INFORMATION pi{};
+        std::wstring a = L"--remove-portable \"" + dir + L"\" --wait-pid " + std::to_wstring(GetCurrentProcessId());
+        if (file_removal::startSelfDeletingCopy(a, nullptr, pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            programRemoved = true;
+        } else {
+            problems += std::wstring(tr(L"・この MultiMouse のファイルを削除できませんでした。")) + L"\n";
+        }
     }
 
     if (quiet) return problems.empty() ? 0 : 1;
@@ -551,10 +611,13 @@ int App::runUninstall(bool removeSettings, bool quiet, bool keepService) {
                             ? std::wstring(tr(L"MultiMouse をアンインストールしました。")) + L"\n\n"
                             : std::wstring(tr(L"MultiMouse をアンインストールしましたが、次の問題がありました。")) +
                                   L"\n\n" + problems + L"\n";
-    text += tr(L"残っている作業:\n"
-               L"・この MultiMouse.exe ファイルを削除してください。\n"
-               L"・サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。");
-    if (!removeSettings) text += L"\n\n" + trf(L"設定とログは残しています: %1", {appDataDir()});
+    if (programRemoved) {
+        text += tr(L"このメッセージを閉じると、MultiMouse のファイルとフォルダも削除します。\n");
+    } else {
+        text += tr(L"残っている作業:\n・この MultiMouse.exe ファイルを削除してください。\n");
+    }
+    text += tr(L"サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。");
+    if (!removeSettings) text += L"\n\n" + trf(L"設定とログは残しています: %1", {roaming});
     MessageBoxW(nullptr, text.c_str(), L"MultiMouse", problems.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
     return problems.empty() ? 0 : 1;
 }
@@ -563,14 +626,15 @@ void App::startUninstall() {
     HWND owner = window_ ? window_->hwnd() : nullptr;
     int r = MessageBoxW(owner,
                         tr(L"MultiMouse をアンインストールします。\n"
-                           L"自動起動・補助サービス（Program Files 内のコピー）・復元用の記録を削除し、"
+                           L"この MultiMouse のファイル（フォルダ内の MultiMouse.exe など）・自動起動・補助サービス"
+                           L"（Program Files 内のコピー）・復元用の記録・更新用にダウンロードしたファイルを削除し、"
                            L"Windows のマウスの設定を元に戻します。\n\n"
                            L"設定ファイルとログも削除しますか？\n"
-                           L"［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止"),
-                        tr(L"MultiMouse のアンインストール"), MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2);
+                           L"［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止"),
+                        tr(L"MultiMouse のアンインストール"), MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON1);
     if (r == IDCANCEL) return;
     std::wstring exe = exePath();
-    std::wstring params = r == IDYES ? L"--uninstall --remove-settings" : L"--uninstall";
+    std::wstring params = r == IDYES ? L"--uninstall --remove-program --remove-settings" : L"--uninstall --remove-program";
     store_->saveIfDirty();
     engine_->stop();
     if (mutex_) {

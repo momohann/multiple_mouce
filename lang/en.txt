@@ -594,9 +594,7 @@ https:// で始まる URL だけを使えます。	Only URLs starting with https
 ・補助サービスを削除できませんでした（管理者の確認が取り消されました）。	- The helper service was not removed (administrator approval was canceled).
 MultiMouse をアンインストールしました。	MultiMouse has been uninstalled.
 MultiMouse をアンインストールしましたが、次の問題がありました。	MultiMouse has been uninstalled, but with these problems:
-残っている作業:\n・この MultiMouse.exe ファイルを削除してください。\n・サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。	Still to do:\n- Delete this MultiMouse.exe file.\n- Sign out or restart to fully restore the Windows mouse settings.
 設定とログは残しています: %1	Settings and logs were kept: %1
-MultiMouse をアンインストールします。\n自動起動・補助サービス（Program Files 内のコピー）・復元用の記録を削除し、Windows のマウスの設定を元に戻します。\n\n設定ファイルとログも削除しますか？\n［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse will be uninstalled.\nThe autostart entry, the helper service (the copy in Program Files) and the restore records are removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything / [No] Keep settings and logs / [Cancel] Stop
 MultiMouse のアンインストール	Uninstall MultiMouse
 アンインストールを開始できませんでした。	The uninstall could not be started.
 
@@ -637,8 +635,6 @@ MultiMouse を終了して、マウスの設定を元に戻しています…	Cl
 
 # setup/SetupMain.cpp
 MultiMouse セットアップ	MultiMouse Setup
-使い方: MultiMouse-Setup.exe [--modify | --update | --uninstall] [オプション]\n\n--quiet（/S）\t画面を表示せずに実行する\n--scope=machine|user\tすべてのユーザー／自分だけ\n--dir=フォルダ\tインストール先\n--features=default|all|none|名前,...\tインストールする機能\n--components=名前,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\t終わったら MultiMouse を起動する（--quiet のとき）\n--remove-settings\tアンインストールで設定とログも削除する\n--lang=ja|en\tセットアップの表示言語	Usage: MultiMouse-Setup.exe [--modify | --update | --uninstall] [options]\n\n--quiet (/S)\tno windows\n--scope=machine|user\tall users / only me\n--dir=FOLDER\tinstallation folder\n--features=default|all|none|name,...\tfeatures to install\n--components=name,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\tstart MultiMouse when done (with --quiet)\n--remove-settings\talso delete the settings and logs when uninstalling\n--lang=ja|en\tlanguage of the setup
-MultiMouse %1 をアンインストールします。\nプログラム・自動起動・補助サービスを削除し、Windows のマウスの設定を元に戻します。\n\n設定ファイルとログも削除しますか？\n［はい］すべて削除 ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse %1 will be uninstalled.\nThe program, autostart and the helper service are removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything / [No] Keep settings and logs / [Cancel] Stop
 
 # setup/SetupWindow.cpp
 < 戻る	< Back
@@ -689,3 +685,11 @@ MultiMouse %1 をインストールしました。	MultiMouse %1 was installed.
 インストールできませんでした。	The installation failed.
 変更できませんでした。	The change failed.
 「< 戻る」で選択画面に戻り、もう一度試せます。	Press "< Back" to return to the selection and try again.
+・削除できなかったファイルがあります: %1	- Some files could not be deleted: %1
+・この MultiMouse のファイルを削除できませんでした。	- The files of this MultiMouse could not be deleted.
+このメッセージを閉じると、MultiMouse のファイルとフォルダも削除します。\n	When you close this message, the MultiMouse files and folder are deleted as well.\n
+残っている作業:\n・この MultiMouse.exe ファイルを削除してください。\n	Still to do:\n- Delete this MultiMouse.exe file.\n
+MultiMouse をアンインストールします。\nこの MultiMouse のファイル（フォルダ内の MultiMouse.exe など）・自動起動・補助サービス（Program Files 内のコピー）・復元用の記録・更新用にダウンロードしたファイルを削除し、Windows のマウスの設定を元に戻します。\n\n設定ファイルとログも削除しますか？\n［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse will be uninstalled.\nThe files of this MultiMouse (MultiMouse.exe and the rest of its folder), the autostart entry, the helper service (the copy in Program Files), the restore records and downloaded updates are removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything (recommended) / [No] Keep settings and logs / [Cancel] Stop
+残ったファイルと設定を片付けています…	Cleaning up the remaining files and settings…
+使い方: MultiMouse-Setup.exe [--modify | --update | --uninstall] [オプション]\n\n--quiet（/S）\t画面を表示せずに実行する\n--scope=machine|user\tすべてのユーザー／自分だけ\n--dir=フォルダ\tインストール先\n--features=default|all|none|名前,...\tインストールする機能\n--components=名前,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\t終わったら MultiMouse を起動する（--quiet のとき）\n--keep-settings\tアンインストールで設定とログを残す（既定ではすべて削除）\n--lang=ja|en\tセットアップの表示言語	Usage: MultiMouse-Setup.exe [--modify | --update | --uninstall] [options]\n\n--quiet (/S)\tno windows\n--scope=machine|user\tall users / only me\n--dir=FOLDER\tinstallation folder\n--features=default|all|none|name,...\tfeatures to install\n--components=name,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\tstart MultiMouse when done (with --quiet)\n--keep-settings\tkeep the settings and logs when uninstalling (by default everything is deleted)\n--lang=ja|en\tlanguage of the setup
+MultiMouse %1 をアンインストールします。\nプログラム・自動起動・補助サービス・ショートカット・一時ファイル・更新用にダウンロードしたファイルをすべて削除し、Windows のマウスの設定を元に戻します。\n\n設定とログも削除しますか？\n［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse %1 will be uninstalled.\nThe program, autostart, the helper service, shortcuts, temporary files and downloaded updates are all removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything (recommended) / [No] Keep settings and logs / [Cancel] Stop
