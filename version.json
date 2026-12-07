@@ -1,6 +1,6 @@
 {
   "version": "0.5.0",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "c7d9a23aa1e22a2be378b465cbc6b86742bfa476b8f7d37f196335e813daf744",
+  "sha256": "956a720c1ebeebb1a1cdb6238c407a786562a05e5fa4289ca599421b8454ba8d",
   "notes": "マウスごとのオートクリッカーとマクロ（自動操作）、見やすくした設定画面とテーマ・文字の大きさの設定、ユーザーヘルプ（F1）、アンインストールで何も残さない、USB ハブの別々のマウスを別のポインタに、すべての制限の解除、不具合の修正"
 }
