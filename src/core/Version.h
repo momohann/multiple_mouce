@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mm {
 
@@ -20,15 +21,24 @@ int compareVersions(const Version& a, const Version& b);  // <0, 0, >0
 bool isNewerVersion(std::string_view candidate, std::string_view current);
 
 // Update manifest: {"version":"0.4.1","url":"https://.../MultiMouse-Setup.exe",
-//                   "sha256":"<64 hex>","notes":"..."}
+//                   "sha256":"<64 hex>","notes":"...",
+//                   "files":[{"path":"lang/en.txt","url":"https://...","sha256":"<64 hex>"}]}
+// The setup branch's url is the setup; the portable branch's url is MultiMouse.exe,
+// with the other files of the portable copy in "files" (paths relative to the exe).
+struct UpdateFile {
+    std::string path;    // "lang/en.txt": letters, digits, '.', '-', '_' and '/', no ".."
+    std::string url;
+    std::string sha256;
+};
 struct UpdateManifest {
     std::string version;
     std::string url;
     std::string sha256;  // lower case hex
     std::string notes;
+    std::vector<UpdateFile> files;
 };
-// False when the JSON is invalid or version / url / sha256 are missing or malformed.
-// Only https URLs are accepted.
+// False when the JSON is invalid or version / url / sha256 (also of a file) are missing
+// or malformed. Only https URLs are accepted.
 bool parseUpdateManifest(std::string_view json, UpdateManifest& out);
 
 // The GitHub branch a build is published on (by default the one this program came

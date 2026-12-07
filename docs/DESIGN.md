@@ -34,7 +34,7 @@ src/platform/  Win32ラッパー
   Maintenance    バックアップ、診断レポート、https の取得 (WinHTTP、リダイレクトは自前で追う)、
                  トークンの暗号化 (DPAPI)、install.json の読み込み
   Tr             tr() / trf(): 日本語の文字列 → 表示言語の文字列
-  ShellOpen      文書・フォルダーを開く (管理者・UI Access のときはエクスプローラー経由で通常の権限。通せなければ開かない)
+  ShellOpen      フォルダー・ファイルを開く (管理者・UI Access のときはエクスプローラー経由で通常の権限。通せなければ開かない)
   FileRemoval    削除・使用中のファイルの退避、閉じたときに消える一時コピー (アンインストール)
 src/engine/    入力→ポインタの中核 (エンジンスレッド)
   Engine         スレッド・デバイス・有効/無効の切り替え
@@ -45,6 +45,7 @@ src/engine/    入力→ポインタの中核 (エンジンスレッド)
 src/ui/        設定画面・トレイ・加速カーブの編集・デバイステスト
   Theme          配色 (明るい・暗い・ハイコントラスト)、1 px の枠線、平らなタブ、暗いときのチェックボックス
   UiKit          96 DPI 基準の配置 (大きさ・行の間隔の倍率)、スクロールするページ
+  HelpWindow     アプリ内のヘルプ (目次・検索・リッチ エディット)
   MainWindow*    設定画面 (Pages: ポインタごと、Global: 全体設定、Macros: 自動操作、Tools: プロファイル・バックアップ・更新)
 src/app/       起動・単一インスタンス・ホットキー・終了処理・セーフモード
 src/setup/     セットアップ (MultiMouse-Setup.exe)
@@ -52,7 +53,8 @@ src/setup/     セットアップ (MultiMouse-Setup.exe)
   SetupWindow    ウィザード (種類とフォルダー → 機能のツリー → 進行状況 → 完了)
   Ops            インストール・更新・アンインストールの各手順、昇格したコピーでの手順
 lang/en.txt    英語の表 (「日本語<TAB>English」)
-help/          ユーザーヘルプ (日本語・英語の HTML。スクリプトなし)
+help/          ユーザーヘルプの原稿 (help-ja.txt / help-en.txt。本体にリソースとして埋め込む)
+dist/          配布ブランチの README (README-setup.md / README-portable.md)
 res/           アイコン (make_icons.py で生成)、マニフェスト、リソース、セットアップに含めるファイルの一覧
 ```
 
@@ -280,7 +282,10 @@ MultiMouse.exe (標準ユーザー)
 
 - 公開する exe は MSVC (GitHub Actions) でビルドします。MinGW でクロスビルドした、署名のない静的リンクの exe は、ウイルス対策ソフトの機械学習による判定で誤検知されやすいことが知られているためです。MinGW のビルドは CI での確認用に残します。
 - CI では `DllCharacteristics` を読み、保護のフラグが外れていればビルドを失敗にします。`/DEPENDENTLOADFLAG` で起動できなくなっていないかを、`--restore` と `--uninstall --quiet` の終了コードで確かめます。
-- `publish-exe` ジョブは `contents: write` の `GITHUB_TOKEN` で `claude/win64-exe` にプッシュします (このプッシュでは新しいワークフローは動きません)。
+- `publish-exe` ジョブは `contents: write` の `GITHUB_TOKEN` で 2 つの配布ブランチにプッシュします (このプッシュでは新しいワークフローは動きません)。
+  - `claude/win64-exe`: 標準版。`MultiMouse-Setup.exe` と、それを指す `version.json`。
+  - `claude/win64-portable` (0.5.1): ポータブル版。zip を展開したファイル一式と zip。`version.json` は `MultiMouse.exe` を指し、`files` に `lang/en.txt` (URL と SHA-256) を載せる。
+  - README は `dist/README-<種類>.md` の `<!-- build -->` の行にバージョンとコミットを入れたもの。
 
 ## 安全装置
 
@@ -333,14 +338,14 @@ MultiMouse.exe (標準ユーザー)
 
 ## セットアップ
 
-- 配布する本体とファイルは、ビルド時に `res/setup_payload.rc.in` から作るリソース (RCDATA 201〜207) としてセットアップに埋め込みます。リポジトリが非公開でもダウンロードなしでインストールできます。
+- 配布する本体とファイルは、ビルド時に `res/setup_payload.rc.in` から作るリソース (RCDATA 201〜205) としてセットアップに埋め込みます。リポジトリが非公開でもダウンロードなしでインストールできます。
 - セットアップは asInvoker で動きます。管理者が必要な手順 (HKLM・Program Files・サービス) は、自分を `--elevated install|service|uninstall` で昇格して実行します。利用者ごとの手順 (自動起動・`HKCU`・本体の `--uninstall --keep-service`・起動) は昇格していない側で行うので、管理者の別アカウントで UAC に答えた場合も、利用者自身の設定が変わります。
 - すべてのユーザー向けのインストール先は、補助サービスと同じ `%ProgramFiles%\MultiMouse` です。セットアップは補助サービスの目印 (`installed-by-multimouse.txt`) を消し、`install.json` を置きます。本体の `--secure-install` は `install.json` があり目印がないフォルダーを「セットアップの管理下」とみなし、exe をコピーしません。補助サービスをオフにしても exe は消えません。
 - 使用中の exe は「`.new` に書く → 古いものを `.old` に改名 → 置き換え」で更新し、残った `.old` は次回に消します。
 - 起動中の本体は `WM_MM_EXIT_FOR_UNINSTALL` で終了させます。UI Access で動く本体へ、低い整合性レベルのセットアップから送れるように、本体は `ChangeWindowMessageFilterEx` でこのメッセージを許可します。
 - 昇格したセットアップから本体を起動するときは、エクスプローラー (`IShellDispatch2::ShellExecute`) 経由で通常の権限で起動します。
 - アンインストールは、インストール先のフォルダーを消せるように `%TEMP%` のコピーで実行します (0.5.0)。コピーは `FILE_FLAG_DELETE_ON_CLOSE` で開いたハンドルを継承して起動し、終了時に `timeout.exe` へ渡してから終わります (実行中のファイルは消えず、プロセスは終了前にハンドルを閉じるため)。インストール先のセットアップはパイプで結果を待ち、使用中の間はフォルダーの外へ移します。`cmd` / `ping` による自己削除は使いません。
-- ヘルプのページ (RCDATA 206・207) は常に `help\` に入れ、スタートメニューのコンポーネントのときは `MultiMouse Help.lnk` (セットアップの表示言語のページ) を作ります。アンインストール・後片付けではこれも消します。
+- スタートメニューのコンポーネントのときは `MultiMouse Help.lnk` (`MultiMouse.exe --help-window`) を作ります。0.5.0 の `help\*.html` は、更新・アンインストールのときに消します (`kLegacyFiles`)。
 
 ## 更新のお知らせ
 - 確認先は `core/Version` の `GitHubBranch` (CMake の `MM_UPDATE_REPO` / `MM_UPDATE_BRANCH` を `MainWindowTools.cpp` の `publishedBranch()` で使う)。`gitHubContentsUrl` / `gitHubRawUrl` / `gitHubPathInBranch` は OS 非依存でテストしています。
@@ -362,9 +367,16 @@ MultiMouse.exe (標準ユーザー)
 - `Layout::px` = 設計値 × DPI × 大きさ (%) / 9600。行の縦位置には行の間隔の倍率を掛けます。見た目の設定が変わると、フォントを作り直してすべての子ウィンドウを置き直します (`applyLook`)。
 - ページは `MultiMousePanel` で、`makeScrollable` したものは子ウィンドウを `DeferWindowPos` で動かしてスクロールします。フォーカスのないスライダー・コンボボックスのホイールは親へ回します (`wheelGuardProc`)。
 
-## ヘルプ (0.5.0)
-- `help/*.html` は CSP (`default-src 'none'; style-src 'unsafe-inline'`) を付けた、スクリプトなしの 1 ファイルです。ビルド時に `bin\help\` へコピーし、ポータブル版の zip とセットアップ (リソース) に入れます。
-- `MainWindow::openHelp` は表示言語のページ、なければもう一方を `shellOpen` で開きます。管理者・UI Access のときに直接 `ShellExecute` すると、ブラウザーがその権限 (UI Access のトークン) を受け継ぐためです。
+## ヘルプ (0.5.1)
+- 原稿は `help/help-ja.txt`・`help-en.txt`。`# 見出し {#id}` が目次の 1 項目 (トピック) で、`##`・箇条書き・番号付き・`> 注意`・表・コード・`**太字**`・`` `コード` `` を使える。`res/help.rc.in` で本体に RCDATA 301・302 として埋め込む。
+- `core/HelpDoc` が原稿をブロックに分け、ASCII だけの RTF (`\uN?`) にする。OS に依存しないので Linux でテストする (両言語のトピック・id・見出しの数が一致すること、RTF の括弧の対応)。
+- `ui/HelpWindow` は検索欄・目次 (リストボックス)・RichEdit 5 (`Msftedit.dll`、System32 から読み込む) のウィンドウ。ブラウザーやスクリプトは使わない。`F1` は開いているタブのトピックと見出し (タブ名と同じ) へ移動し、検索は全トピックから一致するものを目次に絞り込む。
+- スタートメニューからは `--help-window [トピック]` で、設定画面を出さずにヘルプだけを開く (単一インスタンスの確認より前に処理する)。
+
+## ポータブル版の更新 (0.5.1)
+- `install.json` がない本体はポータブル版とみなし、`MM_UPDATE_PORTABLE_BRANCH` (`claude/win64-portable`) の `version.json` を読む。
+- ダウンロードは `MultiMouse-<版>.exe` と、`files` のうち許可した `lang/en.txt` だけ (`MultiMouse-<版>-lang-en.txt`)。どちらも SHA-256 を確かめる。
+- 置き換えは、実行中の exe を `.old` に名前を変えてから新しい exe をコピーし、`lang\en.txt` を上書きして `--show` で再起動する (`replacePortable`)。exe のコピーに失敗したら元に戻す。
 
 ## 今後の拡張候補
 

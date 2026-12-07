@@ -1,4 +1,4 @@
-# MultiMouse 仕様書 (v0.4.2)
+# MultiMouse 仕様書 (v0.5.1)
 
 ## 1. 概要
 入力デバイスごとに独立したマウスポインタを画面に表示する Windows (x64) 用常駐アプリ。
@@ -245,7 +245,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
   - デバイステスト / ヘルプ (使い方)(&I) / 終了
   - アクセスキーは、メニューの中で重ならないようにしています (0.5.0)。
 - MultiMouse 自身のウィンドウは、制限に関係なくどのポインタでもクリックできます。設定画面が表示されている間は、どのポインタもウィンドウに閉じ込めません。すべてのマウスのポインタを無効にしたときは、通常のマウスに戻します (0.5.0)。
-- **ヘルプ** (0.5.0): 設定画面の「ヘルプ (F1)」ボタン・`F1`・トレイメニューで、exe と同じフォルダーの `help\MultiMouse-Help.html` (英語の表示のときは `MultiMouse-Help-en.html`。なければもう一方) を既定のブラウザーで開きます。管理者として実行中・UI Access のときは、エクスプローラー (`IShellDispatch2::ShellExecute`) を通して通常の権限で開きます。エクスプローラーを通せないときも MultiMouse の権限では開かず、ファイルの場所を知らせます (「設定フォルダを開く」「ログフォルダを開く」も同じ)。ファイルがないときも、その場所を知らせます。ヘルプはスクリプトを含まず、CSP で外部の読み込みを禁止しています。
+- **ヘルプ** (0.5.1): 設定画面の「ヘルプ (F1)」ボタン・`F1`・トレイメニューで、アプリ内のヘルプウィンドウを開きます (ブラウザーは使いません)。目次・検索 (`Ctrl+F`)・`Esc` で閉じる。`F1` は開いているページ・タブの説明へ移動します。表示言語と設定画面のテーマ・文字の大きさに従います。「設定フォルダを開く」「ログフォルダを開く」は、管理者として実行中・UI Access のときはエクスプローラー (`IShellDispatch2::ShellExecute`) を通して通常の権限で開き、通せないときは MultiMouse の権限では開かずにフォルダーの場所を知らせます。
 - 変更は即時に反映し、800ms 後に自動で保存します。
 - 単一インスタンスです。2 回目に起動すると、起動中のほうの設定画面を前面に出します。
 
@@ -290,7 +290,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - **セーフモード** (`--safe` または起動時に Shift): エンジンと UI Access での起動を止め、設定画面だけを開きます。
 
 ### 6.2 セットアップ (`MultiMouse-Setup.exe`)
-- 本体・`lang\en.txt`・README・ユーザーヘルプ (`help\`)・クリーンアップツールをリソースとして含みます (インターネット接続は不要)。
+- 本体・`lang\en.txt`・README (`dist/README-setup.md`)・クリーンアップツールをリソースとして含みます (インターネット接続は不要)。ヘルプは本体に入っています。
 - ページ: インストールの種類とフォルダー → 機能とコンポーネント (チェック付きツリー) → 進行状況 → 完了 (MultiMouse を起動するかどうか)。
 - インストールの種類:
 
@@ -299,7 +299,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | すべてのユーザー | `%ProgramFiles%\MultiMouse` | HKLM | 共通のスタートメニュー・デスクトップ | 必要 (1 回) |
 | 自分だけ | `%LOCALAPPDATA%\Programs\MultiMouse` | HKCU | 自分のスタートメニュー・デスクトップ | 補助サービスを選んだときだけ |
 
-- コンポーネント: `service` (補助サービス)、`english` (英語の表示)、`cleanup` (クリーンアップツール)、`startmenu` (MultiMouse と「MultiMouse Help」。ヘルプはセットアップの表示言語のページを指します)、`desktop`、`autostart` (実行したユーザーの自動起動)。ユーザーヘルプ (`help\`) は常にインストールします。
+- コンポーネント: `service` (補助サービス)、`english` (英語の表示)、`cleanup` (クリーンアップツール)、`startmenu` (MultiMouse と「MultiMouse Help」。ヘルプは `MultiMouse.exe --help-window` で開きます)、`desktop`、`autostart` (実行したユーザーの自動起動)。0.5.0 の `help\` フォルダーは更新のときに削除します。
 - インストール済みなら、同じ場所への上書き (更新) になります。前回の選択を引き継ぎ、種類と場所は変えられません。`--update` は選択の画面を出しません。前回の `install.json` の `offered` (そのとき選択肢にあった機能) にない新しい機能のうち、既定でオンのものを加えます。
 - 「インストールされているアプリ」の「変更」(`--modify`) で選択をやり直し、「アンインストール」(`--uninstall`) で削除します。
 - 起動中の MultiMouse は、終了のメッセージを送って終わるのを待ちます (UI Access で動いているものを含む)。終わらない場合は、同じユーザー・同じセッションのものに限り強制終了し、カーソルを戻します。
@@ -315,7 +315,26 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
   - すべてのユーザー向けのインストール先が `Program Files` の外の場合、新しく作ったフォルダーと、名前が `MultiMouse` のフォルダーには、SYSTEM・Administrators がフル コントロール、Users が読み取りと実行だけのアクセス許可を設定します (継承しない)。
   - すべてのユーザー向けのアンインストールでは、昇格した手順を、インストール先にあるセットアップ (管理者だけが書き込める) で行います。
 - 本体・セットアップとも、最初に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` を呼びます (0.4.3)。
-- コマンドラインと終了コードは README を参照してください。
+- コマンドライン:
+
+  ```bat
+  MultiMouse-Setup.exe --quiet --scope=machine --features=default --components=service,english,startmenu,autostart
+  ```
+
+  | 引数 | 動作 |
+  |---|---|
+  | `--quiet` (`/S`) | 画面を出さずに実行 (結果は終了コード) |
+  | `--scope=machine\|user` (`--machine` / `--user`) | すべてのユーザー / 自分だけ |
+  | `--dir=<フォルダー>` | インストール先 |
+  | `--features=default\|all\|none\|<名前>,...` | インストールする機能 (6.1 の英字のキー) |
+  | `--components=<名前>,...` | `service`, `english`, `cleanup`, `startmenu`, `desktop`, `autostart` |
+  | `--modify` / `--update` | 変更 / 更新 |
+  | `--uninstall [--keep-settings]` | アンインストール。`--keep-settings` のときだけ設定とログを残す |
+  | `--launch` | 終了後に MultiMouse を起動 (`--quiet` のとき) |
+  | `--lang=ja\|en` | 表示言語 (既定は Windows の表示言語) |
+
+- 終了コード: 0 成功 / 1 キャンセル / 10 コピーの失敗 / 11 登録の失敗 / 12 補助サービスの設定の失敗 / 13 引数の誤り / 15 管理者の確認の拒否 / 16 MultiMouse を終了できない / 17 未インストール。
+- ログ: `%TEMP%\MultiMouse-Setup.log` (昇格した部分は `MultiMouse-Setup-admin.log`)。
 
 ### 6.5 自動操作: オートクリッカーとマクロ (0.5.0)
 マウスごとの「自動操作」ページで設定します (ペン・タッチ・デバイスのない入力にはありません)。設定は `pointers.<キー>.macro` に保存します。
@@ -371,6 +390,8 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - 見つかったバージョンは `updateLatestVersion` に保存し、次の起動時はネットワークを使わずにすぐ表示します (更新して今のバージョン以下になれば消えます)。
 - トークン (`updateToken`): DPAPI (`CryptProtectData`、現在のユーザー) で暗号化した 16 進文字列。復号できない (別のユーザー・PC) ときは未設定と同じ。診断情報の zip の `config.json` からは除きます。
 - 0.4.0/0.4.1 の `updateCheckAtStartup` は読みません (自動確認は既定でオン)。
+- ポータブル版 (0.5.1。インストール先に `install.json` がない本体): 確認先は `MM_UPDATE_PORTABLE_BRANCH` (既定 `claude/win64-portable`)。`version.json` の `url` は `MultiMouse.exe` を指し、`files` (`path`・`url`・`sha256` の配列) のうち `lang/en.txt` だけを一緒にダウンロードします。すべての SHA-256 を確かめてから、実行中の exe を `.old` に退避して置き換え、`lang\en.txt` を上書きして再起動します。セットアップは使いません。
+  - `files` の `path` は英数字と `. - _ /` だけの相対パス (`..`・`//`・先頭と末尾の `/` は不可、120 文字以内)、`url` は https、`sha256` は 64 桁の 16 進数でなければ、`version.json` 全体を無効とします。
 
 ## 7. 動作方式
 1. Raw Input でデバイスごとの入力を受け取ります。
@@ -419,6 +440,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | `--uninstall [--remove-settings] [--quiet] [--keep-service]` | アンインストール: 実行中のコピーの終了、自動起動・補助サービス (UAC)・Program Files のコピー・`HKCU\Software\MultiMouse` の削除、マウス設定の復元。`--remove-settings` で設定とログも削除、`--quiet` で確認なし、`--keep-service` で補助サービスを残す |
 | `--safe` | セーフモード |
 | `--no-ui-access` | 補助サービスがあっても UI Access で起動し直さない |
+| `--help-window [トピック]` | ヘルプのウィンドウだけを開く (スタートメニューの「MultiMouse Help」。トピックは `start`・`macro`・`trouble` など) |
 | `--secure-install <設定>` | (管理者) 補助サービスをオン (exe のコピーを含む) |
 | `--secure-apply <設定>` | (管理者) ロック画面用の設定を反映 |
 | `--secure-uninstall` | (管理者) 補助サービスをオフ |
@@ -434,7 +456,8 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | 補助サービス | `C:\Program Files\MultiMouse\` (`MultiMouse.exe`, `secure-desktop.json`, `images\`, `logs\`)。セットアップでインストールしたものではない場合だけ、`installed-by-multimouse.txt` を置き、オフにするときに exe も削除します |
 | インストール情報 | `<インストール先>\install.json` (`version`, `scope`, `features`, `components`, `offered`) |
 | 英語の表示 | `<exe のフォルダー>\lang\en.txt` |
-| ユーザーヘルプ (0.5.0) | `<exe のフォルダー>\help\MultiMouse-Help.html` / `MultiMouse-Help-en.html`、スタートメニューの `MultiMouse Help.lnk` |
+| ユーザーヘルプ | 本体に内蔵 (0.5.1。原稿は `help/help-ja.txt` / `help-en.txt`)。スタートメニューの `MultiMouse Help.lnk` |
+| 更新のダウンロード | `%LOCALAPPDATA%\MultiMouse\Updates` (`MultiMouse-Setup-<版>.exe`、ポータブル版は `MultiMouse-<版>.exe` と `MultiMouse-<版>-lang-en.txt`) |
 | バックアップ | `%APPDATA%\MultiMouse\backups\` |
 | 後片付けツール | `tools\MultiMouse-Cleanup.bat` / `.ps1`: exe がなくても、`--uninstall` と同じ後片付けをします |
 
@@ -451,16 +474,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 - カーソルを隠したかどうかの判定は、反映まで最大約 0.15 秒遅れます (0.05 秒ごとに調べ、3 回続けて同じ結果で反映)。
 
 ## 12. 実機での確認事項
-- 液晶タブレット (XP-Pen Artist 16 など) が一覧で 1 台になり、ペンのポインタが表示されること。
-- 補助サービスから UI Access で起動できること。タスクバー・タスクマネージャー・ロック画面の上でポインタが表示され、操作できること。
-- 補助サービスがないとき、タスクマネージャーの上で通常のマウスに戻り、離れると元に戻ること。
-- 状態ごとの表示 (I ビーム・リンク・サイズ変更・待ち状態・ドラッグ中) が Windows と同じ見た目で切り替わること。
-- フックで入力を止めても Raw Input が届くこと。
-- Winlogon デスクトップ上の SYSTEM プロセスで、入力の受け取り・フック・描画ができること。
-- 合成タッチによる同時ドラッグと、タブの切り替えが、対象のアプリで期待どおり動くこと。
-- セットアップのインストール (両方の種類)・変更・更新・アンインストールが最後まで終わり、補助サービスがインストール先の exe を使うこと。
-- MSVC でビルドした exe (0.4.3) が起動し、コモン コントロール v6 の見た目のままであること。最新の定義の Windows Defender で検出されないこと。
-- 0.5.0: 1 つの USB ハブにつないだ 2 台のマウスが別々のポインタになり、マクロキー付きのマウスが 1 つになること。オートクリッカー・マクロ・記録がそのマウスのポインタの位置で動き、管理者のウィンドウには送られないこと。設定画面の 3 つのテーマ・150 %・高 DPI で表示が崩れないこと。アンインストール後に何も残らないこと。
+[VERIFY.md](VERIFY.md) を参照してください。
 
 ## 13. 今後の候補
 - 同じレシーバにつないだ複数マウスの識別

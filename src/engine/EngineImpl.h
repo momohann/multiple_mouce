@@ -90,6 +90,10 @@ struct Pointer {
     // State shown by the pointer (text, link, resize ...), see sampleCursorShape.
     CursorRole role = CursorRole::Normal;
     HWND roleWnd = nullptr;     // window the role was seen over
+    PointD rolePos;             // where the role was last seen
+    PointD shapeSamplePos;      // position at the previous look at the real cursor
+    CursorRole pendingRole = CursorRole::Normal;  // a change not yet steady (still pointer)
+    uint64_t pendingRoleTick = 0;                 // since when; 0 = none
     PointD pressPos;            // where the primary button went down
     bool dragging = false;      // primary button held and moved beyond the drag distance
 
@@ -449,6 +453,8 @@ public:
     uint32_t buttonOwner_ = 0;
     uint32_t hoverOwner_ = 0;
     uint64_t hoverOwnerTick_ = 0;
+    uint32_t shapeHolder_ = 0;       // the pointer the real cursor's shape was last read for
+    uint64_t shapeHolderTick_ = 0;   // since when
     struct LastClick {
         uint32_t pointer = 0;
         MouseButton button = MouseButton::Left;
@@ -463,6 +469,7 @@ public:
     uint64_t ownDesktopSince_ = 0;
     uint64_t lastElevatedNotify_ = 0;
     bool lockCovered_ = false;      // the lock screen was found above our pointers
+    uint64_t lockCoveredSince_ = 0; // first check that found it above (0 = not covered)
 
     // Administrator windows (UIPI) when we have neither UI Access nor elevation.
     bool canDriveElevated_ = false;

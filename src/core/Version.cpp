@@ -43,6 +43,33 @@ bool isNewerVersion(std::string_view candidate, std::string_view current) {
     return compareVersions(a, b) > 0;
 }
 
+namespace {
+
+bool httpsUrl(const std::string& url) { return url.rfind("https://", 0) == 0 && url.size() >= 12; }
+
+bool sha256Hex(std::string& h) {
+    if (h.size() != 64) return false;
+    for (char& c : h) {
+        if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (!hex) return false;
+    }
+    return true;
+}
+
+bool safeRelativePath(const std::string& p) {
+    if (p.empty() || p.size() > 120 || p.front() == '/' || p.back() == '/') return false;
+    if (p.find("..") != std::string::npos || p.find("//") != std::string::npos) return false;
+    for (char c : p) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+                  c == '_' || c == '/';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 bool parseUpdateManifest(std::string_view text, UpdateManifest& out) {
     json::ParseResult r = json::parse(text);
     if (!r.ok || !r.value.isObject()) return false;
@@ -53,12 +80,14 @@ bool parseUpdateManifest(std::string_view text, UpdateManifest& out) {
     m.notes = r.value["notes"].asString();
     Version v;
     if (!parseVersion(m.version, v)) return false;
-    if (m.url.rfind("https://", 0) != 0 || m.url.size() < 12) return false;
-    if (m.sha256.size() != 64) return false;
-    for (char& c : m.sha256) {
-        if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
-        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-        if (!hex) return false;
+    if (!httpsUrl(m.url) || !sha256Hex(m.sha256)) return false;
+    const json::Value& files = r.value["files"];
+    if (files.isArray()) {
+        for (const json::Value& f : files.asArray()) {
+            UpdateFile u{f["path"].asString(), f["url"].asString(), f["sha256"].asString()};
+            if (!safeRelativePath(u.path) || !httpsUrl(u.url) || !sha256Hex(u.sha256)) return false;
+            m.files.push_back(std::move(u));
+        }
     }
     out = std::move(m);
     return true;

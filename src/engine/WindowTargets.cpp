@@ -116,6 +116,17 @@ bool Engine::Impl::maybeSwitchTab(Pointer& p) {
     // Already asked for this state (tab not found, or the app does not show it in
     // its title): never swallow clicks over and over.
     if (!p.tabSettledTitle.empty() && p.tabSettledTitle == info.title) return false;
+    // Another pointer is pressing or dragging in this window: switching the tab now
+    // would move its drag (or swipe) to a tab neither of them is on. This click only
+    // marks the pointer; it goes nowhere, since the shown tab is not this pointer's.
+    for (const auto& [id, q] : pointers_) {
+        if (q->id == p.id || (q->logicalDown == 0 && q->touchContact < 0 && !q->digitizerTip)) continue;
+        if (q->usingWnd == w || app_windows::appWindowAt(roundi(q->pos.x), roundi(q->pos.y)) == w) {
+            logf("pointer %u: tab \"%s\" not shown while pointer %u holds a button there", p.id, t.tabContains.c_str(), q->id);
+            markPointer(p, 2);
+            return true;
+        }
+    }
     uint64_t now = nowMs();
     if (now - p.lastTabSwitch < 1500 || tabWorker_.pending() > 4) return false;
     p.lastTabSwitch = now;

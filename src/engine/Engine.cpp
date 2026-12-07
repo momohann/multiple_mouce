@@ -304,10 +304,16 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_WTSSESSION_CHANGE:
             if (wp == WTS_SESSION_LOCK) sessionLocked_ = true;
             else if (wp == WTS_SESSION_UNLOCK) sessionLocked_ = false;
-            if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) lockCovered_ = false;
+            if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) {
+                lockCovered_ = false;
+                lockCoveredSince_ = 0;
+            }
             logf("session %s", wp == WTS_SESSION_LOCK ? "locked" : wp == WTS_SESSION_UNLOCK ? "unlocked" : "changed");
             updateActive();
             if (wp == WTS_SESSION_LOCK) {
+                // The lock screen opens above everything: put the pointers back on top
+                // right away (again by the slow timer while it settles).
+                if (active_) raiseAll(true);
                 lockLogPending_ = true;
                 SetTimer(hwnd_, kTimerLockLog, 1500, nullptr);
             }
@@ -343,9 +349,22 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     expireContacts();
                     // On the lock screen (user app with UI Access): give up when the
                     // lock screen turns out to be above our pointers.
-                    if (active_ && sessionLocked_ && !opts_.secureDesktop && lockScreenCovers()) {
-                        lockCovered_ = true;
-                        logf("lock screen is above the pointers - pausing until unlocked");
+                    // It opens above the pointers for a moment: they are raised again, and
+                    // only when it stays above them for 2 seconds does the engine pause
+                    // (giving the real cursor back), instead of leaving no pointer at all.
+                    if (active_ && sessionLocked_ && !opts_.secureDesktop) {
+                        if (!lockScreenCovers()) {
+                            lockCoveredSince_ = 0;
+                        } else {
+                            uint64_t now = nowMs();
+                            if (lockCoveredSince_ == 0) lockCoveredSince_ = now;
+                            if (now - lockCoveredSince_ >= 2000) {
+                                lockCovered_ = true;
+                                logf("lock screen stays above the pointers - pausing until unlocked");
+                            } else {
+                                raiseAll(true);
+                            }
+                        }
                     }
                     updateActive();
                     checkRawInputHealth();
