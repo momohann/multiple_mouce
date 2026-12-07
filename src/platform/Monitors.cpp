@@ -1,4 +1,5 @@
 #include "platform/Monitors.h"
+#include "platform/Tr.h"
 
 #include <shellscalingapi.h>
 
@@ -146,7 +147,7 @@ std::wstring describeMonitor(const MonitorInfo& m) {
     std::wstring s = std::to_wstring(m.number) + L": ";
     s += m.friendlyName.empty() ? m.gdiName : widen(m.friendlyName);
     s += L"  " + std::to_wstring(m.rect.width()) + L"x" + std::to_wstring(m.rect.height());
-    if (m.primary) s += L" (メイン)";
+    if (m.primary) s += tr(L" (メイン)");
     return s;
 }
 

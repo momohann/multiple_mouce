@@ -81,7 +81,18 @@ void remove(const wchar_t* name) {
     }
 }
 
-void recoverFromPreviousRun() {
+void recoverFromPreviousRun(HKEY root) {
+    auto getDword = [root](const wchar_t* name, DWORD& value) {
+        DWORD size = sizeof(value);
+        return RegGetValueW(root, kRestoreKey, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS;
+    };
+    auto remove = [root](const wchar_t* name) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(root, kRestoreKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+            RegDeleteValueW(key, name);
+            RegCloseKey(key);
+        }
+    };
     DWORD v = 0;
     bool any = false;
     if (getDword(L"CursorsHidden", v)) {
@@ -114,6 +125,11 @@ void recoverFromPreviousRun() {
         remove(L"Sonar");
         any = true;
     }
+    if (getDword(L"Vanish", v)) {
+        SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, reinterpret_cast<PVOID>(static_cast<UINT_PTR>(v)), 0);
+        remove(L"Vanish");
+        any = true;
+    }
     if (any) logf("restored system mouse settings left over from a previous run");
 }
 
@@ -139,6 +155,14 @@ void SystemMouseGuard::begin() {
         restore_record::setDword(L"Sonar", 1);
         SystemParametersInfoW(SPI_SETMOUSESONAR, 0, reinterpret_cast<PVOID>(FALSE), 0);
     }
+    // Windows' own "hide pointer while typing" hides the one real cursor (and with it
+    // whichever pointer currently drives it) on any key, Enter included, and only a
+    // physical move brings it back - which our blocked mice never produce. The engine
+    // emulates the option per pointer instead.
+    if (original_.hideWhileTyping) {
+        restore_record::setDword(L"Vanish", 1);
+        SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, reinterpret_cast<PVOID>(FALSE), 0);
+    }
     logf("system mouse guard active (clicklock=%d trails=%d sonar=%d dbl=%d lines=%d)", original_.clickLock,
          original_.trails, original_.showLocationOnCtrl, original_.doubleClickTime, original_.wheelScrollLines);
 }
@@ -156,6 +180,10 @@ void SystemMouseGuard::end() {
     if (original_.showLocationOnCtrl) {
         SystemParametersInfoW(SPI_SETMOUSESONAR, 0, reinterpret_cast<PVOID>(TRUE), 0);
         restore_record::remove(L"Sonar");
+    }
+    if (original_.hideWhileTyping) {
+        SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, reinterpret_cast<PVOID>(TRUE), 0);
+        restore_record::remove(L"Vanish");
     }
     applyDoubleClickTime(original_.doubleClickTime);
     applyWheelScrollLines(original_.wheelScrollLines);
@@ -176,7 +204,6 @@ void SystemMouseGuard::refresh() {
     original_.pointerSpeed = cur.pointerSpeed;
     original_.enhancePrecision = cur.enhancePrecision;
     original_.wheelScrollChars = cur.wheelScrollChars;
-    original_.hideWhileTyping = cur.hideWhileTyping;
     // Fields we override: a value different from ours means the user changed it.
     if (cur.doubleClickTime != appliedDoubleClick_) {
         original_.doubleClickTime = cur.doubleClickTime;
@@ -200,6 +227,11 @@ void SystemMouseGuard::refresh() {
         original_.showLocationOnCtrl = true;
         restore_record::setDword(L"Sonar", 1);
         SystemParametersInfoW(SPI_SETMOUSESONAR, 0, reinterpret_cast<PVOID>(FALSE), 0);
+    }
+    if (cur.hideWhileTyping) {
+        original_.hideWhileTyping = true;
+        restore_record::setDword(L"Vanish", 1);
+        SystemParametersInfoW(SPI_SETMOUSEVANISH, 0, reinterpret_cast<PVOID>(FALSE), 0);
     }
 }
 

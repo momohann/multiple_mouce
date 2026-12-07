@@ -8,6 +8,12 @@
 // active only while that desktop receives input; the user's own MultiMouse handles
 // the normal desktop.
 //
+// The same service also starts the user's own MultiMouse with "UI Access" (the right
+// Windows gives screen readers and on-screen keyboards): only then may it draw above
+// the taskbar / Start / the lock screen and work on administrator windows such as
+// Task Manager. It only ever starts the copy in %ProgramFiles%\MultiMouse, as the
+// signed-in user (never elevated), when MultiMouse asks for it through a named pipe.
+//
 // Security: the service binary, its settings and the cursor images it draws are
 // kept in %ProgramFiles%\MultiMouse, which only administrators can change. The
 // settings are copied there by an elevated "--secure-install / --secure-apply"
@@ -51,6 +57,15 @@ DWORD uninstall();
 // Starts "MultiMouse.exe <args>" elevated (UAC prompt) and waits for it.
 // Returns false when the user cancelled; exitCode receives the command's result.
 bool runElevated(HWND owner, const std::wstring& args, DWORD& exitCode);
+
+// ---- UI Access ("--ui-access-child" is the copy the service started)
+// True when the installed copy is this very program (same path or same bytes), so
+// starting it instead of ourselves changes nothing but the rights.
+bool installedCopyMatches();
+// Asks the service to start the installed copy with UI Access in our session.
+// `mode` is "show", "autostart" or "" (passed on to the new process). Returns true
+// when it was started; the caller then exits.
+bool requestUiAccessLaunch(const std::wstring& mode);
 
 // ---- service process ("--service")
 int runService();

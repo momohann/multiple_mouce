@@ -18,11 +18,13 @@ namespace restore_record {
 void setDword(const wchar_t* name, DWORD value);
 bool getDword(const wchar_t* name, DWORD& value);
 void remove(const wchar_t* name);
-// Applies and clears whatever an earlier (crashed) run left behind.
-void recoverFromPreviousRun();
+// Applies and clears whatever an earlier (crashed) run left behind. `root`: the user
+// hive holding the record (another user's hive, e.g. SYSTEM's for the sign-in screen
+// helper, when an administrator cleans up).
+void recoverFromPreviousRun(HKEY root = HKEY_CURRENT_USER);
 }  // namespace restore_record
 
-// While active, ClickLock / pointer trails / Ctrl "show location" are disabled
+// While active, ClickLock / pointer trails / Ctrl "show location" / hide-while-typing are disabled
 // system-wide because the engine emulates them per pointer, and the double-click
 // time / wheel lines are switched to the values of the pointer that is acting.
 class SystemMouseGuard {

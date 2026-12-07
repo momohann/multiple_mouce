@@ -9,6 +9,7 @@
 //  * MovementMode::Hardware - counts are used 1:1 so the speed is purely decided by
 //    the DPI stored in the mouse (onboard memory) / its vendor driver.
 //  * MovementMode::Custom   - linear sensitivity with optional linear acceleration.
+//  * MovementMode::Curve    - a gain curve drawn by the user (X / Y separately).
 #pragma once
 
 #include <array>
@@ -50,6 +51,10 @@ struct MotionParams {
     bool enhancePrecision = true;
     WindowsCurve curve = WindowsCurve::defaults();
 };
+
+// Gain of a user curve (MovementMode::Curve) at a speed: piecewise linear between
+// the points, flat before the first and after the last point.
+double evaluateSpeedCurve(const std::vector<SpeedPoint>& pts, double in);
 
 // Converts raw relative device counts into a pixel delta (fractional).
 PointD computeMotion(int dx, int dy, const MotionParams& p);

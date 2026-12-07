@@ -15,6 +15,7 @@
 #include "engine/EngineImpl.h"
 #include "platform/AppWindows.h"
 #include "platform/Log.h"
+#include "platform/SystemCursor.h"
 
 #ifndef CURSOR_SUPPRESSED
 #define CURSOR_SUPPRESSED 0x00000002
@@ -142,23 +143,63 @@ void Engine::Impl::onTabResult(TabResult* r) {
     delete r;
 }
 
-void Engine::Impl::sampleHiddenCursor() {
+// Called every 50 ms while active. Games hide the cursor (ShowCursor, SetCursor(NULL)
+// or an empty cursor of their own) while it is over their window. The sample is taken
+// even while the pointer moves: games are played moving, and waiting for the mouse to
+// rest (as before) meant a game was rarely seen hiding the cursor at all.
+bool Engine::Impl::sampleHiddenCursor() {
     uint64_t now = nowMs();
+    bool changed = false;
     for (auto it = hidingWindows_.begin(); it != hidingWindows_.end();) {
-        if (!app_windows::isShown(it->first)) it = hidingWindows_.erase(it);
-        else ++it;
+        // A record stays until the window goes away or the real cursor sees it show
+        // the cursor again: moving a hidden pointer brings the real cursor back to the
+        // window, so a record cannot hide a pointer for good. (Dropping records after a
+        // few seconds made the game's pointer reappear while another mouse was used.)
+        if (!app_windows::isShown(it->first)) {
+            it = hidingWindows_.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
     }
-    // Right after we moved the real cursor the window under it may not have set
-    // its cursor yet; wait for a stable sample.
-    if (now - injector_.lastMoveTick() < 150) return;
     CURSORINFO ci{};
     ci.cbSize = sizeof(ci);
-    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SUPPRESSED)) return;
-    bool hidden = !(ci.flags & CURSOR_SHOWING) || ci.hCursor == nullptr;
+    // While the pen is used Windows hides the cursor for the pen: that says nothing
+    // about the app.
+    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SUPPRESSED)) {
+        hiddenSample_ = {};
+        return changed;
+    }
     HWND w = cursorWindowAt(ci.ptScreenPos.x, ci.ptScreenPos.y);
-    if (!w || app_windows::isOwnWindow(w)) return;
-    if (hidden) hidingWindows_[w] = now;
-    else hidingWindows_.erase(w);
+    if (!w || app_windows::isOwnWindow(w)) {
+        hiddenSample_ = {};
+        return changed;
+    }
+    bool hidden = system_cursor::classify((ci.flags & CURSOR_SHOWING) != 0, ci.hCursor) == system_cursor::Shown::Hidden;
+    // Right after the real cursor entered a window that window may not have set its
+    // cursor yet: a state counts once three samples in a row (~100 ms) agree.
+    if (w != hiddenSample_.wnd || hidden != hiddenSample_.hidden) {
+        hiddenSample_ = {w, hidden, 1};
+        return changed;
+    }
+    if (hiddenSample_.count < 3) ++hiddenSample_.count;
+    if (hiddenSample_.count < 3) return changed;
+    if (hidden) {
+        // Text editors hide the cursor while you type and show it again on the next
+        // mouse move; that is not an app that wants no pointer at all. Only keys typed
+        // into a text field count: the keys of a game must not stop the detection.
+        if (now - lastTypingTick_ < 1500) return changed;
+        if (now - lastPenTick_ < 3000) return changed;
+        auto [it, added] = hidingWindows_.try_emplace(w, now);
+        it->second = now;
+        if (added) {
+            logf("cursor hidden by the window under it");
+            changed = true;
+        }
+    } else if (hidingWindows_.erase(w) != 0) {
+        changed = true;
+    }
+    return changed;
 }
 
 void Engine::Impl::refreshHiddenByApp() {

@@ -1,13 +1,31 @@
 // Unit tests for the platform independent core. No external framework so the tests
 // build anywhere (MSVC, MinGW, Linux GCC/Clang).
+#include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "core/Acceleration.h"
+#include "core/ClickRouting.h"
 #include "core/DeviceId.h"
+#include "core/Dwell.h"
+#include "core/Edges.h"
+#include "core/Features.h"
+#include "core/Gesture.h"
+#include "core/Lang.h"
+#include "core/Macro.h"
+#include "core/Profiles.h"
+#include "core/Sha256.h"
+#include "core/Version.h"
+#include "core/Wav.h"
+#include "core/Zip.h"
 #include "core/Geometry.h"
 #include "core/Json.h"
 #include "core/Settings.h"
@@ -186,19 +204,66 @@ TEST(slot_keys) {
     CHECK(!splitSlotKey("a@b", dev, slot));
 }
 
+TEST(physical_groups) {
+    // USB composite pen display: collections of two interfaces share the container.
+    std::vector<std::string> pen = {"HID\\VID_28BD&PID_094A&MI_01&COL02\\8&1&0&0001",
+                                    "USB\\VID_28BD&PID_094A&MI_01\\7&2&0&0001", "USB\\VID_28BD&PID_094A\\SN1",
+                                    "USB\\ROOT_HUB30\\4&3&0&0"};
+    std::vector<std::string> mouse = {"HID\\VID_28BD&PID_094A&MI_00\\8&4&0&0000",
+                                      "USB\\VID_28BD&PID_094A&MI_00\\7&2&0&0000", "USB\\VID_28BD&PID_094A\\SN1"};
+    PhysicalGroup a = physicalGroup("{5A0B3C1D-0000-1111-2222-333344445555}", pen);
+    PhysicalGroup b = physicalGroup("5a0b3c1d-0000-1111-2222-333344445555", mouse);
+    CHECK(!a.key.empty() && a.key == b.key);
+    CHECK(a.node == 2 && b.node == 2);
+    // USB: the device node groups them, whatever the container.
+    PhysicalGroup c = physicalGroup("{00000000-0000-0000-FFFF-FFFFFFFFFFFF}", pen);
+    PhysicalGroup d = physicalGroup("", mouse);
+    CHECK(c.key == d.key && c.key == a.key);
+    CHECK(c.key == "usb#usb\\vid_28bd&pid_094a\\sn1");
+    // Two mice behind one hub (that Windows put in one container) stay two devices.
+    PhysicalGroup m1 = physicalGroup("{11111111-2222-3333-4444-555555555555}",
+                                     {"HID\\VID_046D&PID_C077\\8&1", "USB\\VID_046D&PID_C077\\7&1&0&1",
+                                      "USB\\VID_05E3&PID_0610\\6&1"});
+    PhysicalGroup m2 = physicalGroup("{11111111-2222-3333-4444-555555555555}",
+                                     {"HID\\VID_046D&PID_C077\\8&2", "USB\\VID_046D&PID_C077\\7&1&0&2",
+                                      "USB\\VID_05E3&PID_0610\\6&1"});
+    CHECK(m1.key != m2.key);
+    // A gaming mouse's macro interface (keyboard / second mouse collection) is the mouse.
+    PhysicalGroup g0 = physicalGroup("", {"HID\\VID_1532&PID_0084&MI_00\\8&1", "USB\\VID_1532&PID_0084&MI_00\\7&1",
+                                          "USB\\VID_1532&PID_0084\\SN9"});
+    PhysicalGroup g1 = physicalGroup("", {"HID\\VID_1532&PID_0084&MI_01&COL02\\8&2",
+                                          "USB\\VID_1532&PID_0084&MI_01\\7&2", "USB\\VID_1532&PID_0084\\SN9"});
+    CHECK(g0.key == g1.key && !g0.software);
+    // A vendor's virtual mouse is marked as software.
+    CHECK(physicalGroup("", {"HID\\VID_1532&PID_0F1F\\2&1", "ROOT\\RZVIRTUAL\\0000"}).software);
+    // Internal devices (local machine container) stay apart.
+    PhysicalGroup tp = physicalGroup("{00000000-0000-0000-ffff-ffffffffffff}",
+                                     {"HID\\VEN_ELAN&DEV_0001&COL01\\5&1", "ACPI\\ELAN0001\\4&1"});
+    PhysicalGroup ts = physicalGroup("{00000000-0000-0000-ffff-ffffffffffff}",
+                                     {"HID\\VEN_WACF&DEV_2200&COL01\\5&2", "ACPI\\WACF2200\\4&2"});
+    CHECK(tp.key != ts.key);
+    // Bluetooth LE: services belong to the device node.
+    PhysicalGroup le = physicalGroup("", {"HID\\{00001812-0000}_DEV_VID&02046D_PID&B023&COL01\\9&1",
+                                          "BTHLEDEVICE\\{00001812-0000}_DEV_VID&02046D\\8&1", "BTHLE\\DEV_AABBCC\\7&1"});
+    CHECK(le.key == "node#bthle\\dev_aabbcc\\7&1");
+    CHECK(physicalGroup("", {}).key.empty());
+}
+
 // ------------------------------------------------------------------ settings
 
 TEST(settings_roundtrip) {
     AppConfig c;
     c.global.interaction = InteractionMode::MouseOnly;
     c.global.hoverStickyMs = 250;
+    c.global.hideForAppCursor = false;
     PointerSettings p = makeDefaultPointer(1, DeviceKind::Mouse, "Test Mouse");
     p.tags = {"左手", "player2"};
     p.movement.mode = MovementMode::Custom;
     p.movement.sensitivity = 1.75;
     p.display.monitors = {"\\\\?\\DISPLAY#DEL1234#1"};
-    p.appearance.shape = CursorShape::Image;
-    p.appearance.imagePath = "C:\\cursors\\a.png";
+    p.appearance.shape = CursorShape::Dot;
+    p.appearance.images[static_cast<int>(CursorRole::Text)] = {"C:\\cursors\\beam.png", 4, 9};
+    p.appearance.images[static_cast<int>(CursorRole::Drag)] = {"C:\\cursors\\drag.cur", 0, 0};
     p.highlight.always = true;
     p.windows.swapButtons = true;
     p.windows.wheelScrollLines = -1;
@@ -210,6 +275,7 @@ TEST(settings_roundtrip) {
     AppConfig d = configFromJson(r.value);
     CHECK(d.global.interaction == InteractionMode::MouseOnly);
     CHECK(d.global.hoverStickyMs == 250);
+    CHECK(!d.global.hideForAppCursor);
     CHECK(d.pointers.size() == 1);
     const PointerSettings& q = d.pointers.begin()->second;
     CHECK(q.name == p.name);
@@ -217,8 +283,10 @@ TEST(settings_roundtrip) {
     CHECK(q.movement.mode == MovementMode::Custom);
     CHECK_NEAR(q.movement.sensitivity, 1.75, 1e-12);
     CHECK(q.display.monitors == p.display.monitors);
-    CHECK(q.appearance.shape == CursorShape::Image);
-    CHECK(q.appearance.imagePath == p.appearance.imagePath);
+    CHECK(q.appearance.shape == CursorShape::Dot);
+    for (int i = 0; i < kCursorRoleCount; ++i) CHECK(q.appearance.images[i] == p.appearance.images[i]);
+    CHECK(q.appearance.images[static_cast<int>(CursorRole::Text)].hotspotY == 9);
+    CHECK(q.appearance.images[static_cast<int>(CursorRole::Normal)].empty());
     CHECK(q.appearance.fill == p.appearance.fill);
     CHECK(q.highlight.always);
     CHECK(q.windows.swapButtons && *q.windows.swapButtons);
@@ -226,6 +294,55 @@ TEST(settings_roundtrip) {
     CHECK(!q.windows.doubleClickTime);
     // Same output again (stable serialization).
     CHECK(json::serialize(toJson(d)) == text);
+}
+
+TEST(settings_defaults_like_windows) {
+    // Only the colour differs from Windows: Windows pointer shapes, no name, no ripple.
+    PointerSettings p = makeDefaultPointer(0, DeviceKind::Mouse, "m");
+    CHECK(p.appearance.shape == CursorShape::Windows);
+    CHECK(!p.appearance.showLabel);
+    CHECK(!p.highlight.onClick);
+    CHECK(!p.highlight.always);
+    CHECK(!p.highlight.onMoveAfterIdle);
+    CHECK(p.movement.mode == MovementMode::Windows);
+    CHECK(!p.windows.trails && !p.windows.pointerSpeed && !p.windows.swapButtons);
+    AppConfig c;
+    CHECK(!c.global.alwaysShowNames);
+    CHECK(c.global.hideForAppCursor);  // never two cursors (the game's and ours) by default
+    CHECK(c.global.updateAutoCheck);   // a new version on the GitHub branch is announced
+    CHECK(c.global.updateUrl.empty());  // = the GitHub branch the program came from
+    CHECK(c.version == kConfigVersion);
+    for (int i = 0; i < kCursorRoleCount; ++i) {
+        CursorRole back;
+        CHECK(cursorRoleFromString(toString(static_cast<CursorRole>(i)), back));
+        CHECK(static_cast<int>(back) == i);
+    }
+    CHECK(std::string(registryName(CursorRole::Text)) == "IBeam");
+    CHECK(std::string(registryName(CursorRole::Drag)).empty());
+}
+
+TEST(settings_migrate_v1) {
+    auto r = json::parse(R"({"version":1,"pointers":{
+        "a":{"appearance":{"shape":"arrow","showLabel":true},"highlight":{"onClick":true}},
+        "b":{"appearance":{"shape":"image","imagePath":"C:\\x.png","imageHotspotX":3,"imageHotspotY":5}},
+        "c":{"appearance":{"shape":"circle"}}}})");
+    CHECK(r.ok);
+    AppConfig c = configFromJson(r.value);
+    CHECK(c.version == kConfigVersion);
+    CHECK(c.pointers["a"].appearance.shape == CursorShape::Windows);
+    CHECK(!c.pointers["a"].appearance.showLabel);
+    CHECK(!c.pointers["a"].highlight.onClick);
+    const CursorImage& img = c.pointers["b"].appearance.images[static_cast<int>(CursorRole::Normal)];
+    CHECK(c.pointers["b"].appearance.shape == CursorShape::Windows);
+    CHECK(img.path == "C:\\x.png" && img.hotspotX == 3 && img.hotspotY == 5);
+    CHECK(c.pointers["c"].appearance.shape == CursorShape::Circle);
+    // A current file keeps explicit choices.
+    auto r2 = json::parse(R"({"version":2,"pointers":{"a":{"appearance":{"shape":"arrow","showLabel":true},
+        "highlight":{"onClick":true}}}})");
+    AppConfig c2 = configFromJson(r2.value);
+    CHECK(c2.pointers["a"].appearance.shape == CursorShape::Arrow);
+    CHECK(c2.pointers["a"].appearance.showLabel);
+    CHECK(c2.pointers["a"].highlight.onClick);
 }
 
 TEST(settings_tolerant) {
@@ -236,6 +353,12 @@ TEST(settings_tolerant) {
     CHECK(c.pointers["k"].movement.mode == MovementMode::Windows);
     CHECK(c.pointers["k"].movement.sensitivity <= 50.0);
     CHECK(c.global.enabled);
+    CHECK(c.global.hideForAppCursor);
+    // 0.4.0/0.4.1 settings (updateCheckAtStartup written as false): automatic checks
+    // of the GitHub branch are on.
+    auto old = json::parse(R"({"global":{"updateUrl":"","updateCheckAtStartup":false}})");
+    CHECK(old.ok);
+    CHECK(configFromJson(old.value).global.updateAutoCheck);
 }
 
 TEST(settings_resolve) {
@@ -407,6 +530,922 @@ TEST(window_rules_hidden_cursor) {
     CHECK(mm::visibleWhileCursorHidden(HiddenCursorRule::Never, f));
 }
 
+
+// ------------------------------------------------------------------ 0.4 settings
+
+TEST(settings_roundtrip_v3) {
+    AppConfig c;
+    c.global.disabledFeatures = {"gestures", "annotation"};
+    c.global.language = "en";
+    c.global.gatherHotkey = "Ctrl+Alt+G";
+    c.global.spotlightRadius = 222;
+    c.global.penDimsMice = true;
+    c.global.gamepadEnabled = true;
+    c.global.gamepadSpeed = 2.5;
+    c.global.updateUrl = "https://example.com/mm.json";
+    c.global.updateLastCheck = 1764000000;
+    c.global.updateToken = "01000000d08c9ddf";
+    c.global.updateAutoCheck = false;
+    c.global.updateLatestVersion = "0.4.3";
+    c.global.backupKeep = 3;
+    PointerSettings p = makeDefaultPointer(0, DeviceKind::Mouse, "M");
+    p.movement.mode = MovementMode::Curve;
+    p.movement.curveX = {{0, 1}, {10, 2}, {40, 4}};
+    p.movement.curveSeparateY = true;
+    p.display.edges.mode = EdgeMode::Wrap;
+    p.display.edges.stickyDistance = 77;
+    p.appearance.hideInCapture = true;
+    p.buttons.map[1] = {ButtonAction::Gesture, ""};
+    p.buttons.map[2] = {ButtonAction::Autoscroll, ""};
+    p.buttons.map[3] = {ButtonAction::Keys, "Ctrl+C"};
+    p.buttons.invertWheel = true;
+    p.gestures.bindings = {{"L", "Alt+Left"}, {"DR", "!close"}};
+    p.assist.viewOnly = true;
+    p.assist.priority = true;
+    p.assist.autoHideMs = 5000;
+    p.assist.dwellClick = true;
+    p.assist.sound = ClickSound::Pop;
+    p.assist.pairedKeyboard = "hid#vid_1234&pid_5678#0";
+    p.pen.pressureSize = true;
+    p.pen.pressureMax = 2.5;
+    c.pointers["dev"] = p;
+    c.profiles.push_back({"授業", captureProfile(c)});
+    c.appRules.push_back({"POWERPNT.EXE", "", "授業"});
+    c.global.activeProfile = "授業";
+
+    std::string text = json::serialize(toJson(c));
+    auto r = json::parse(text);
+    CHECK(r.ok);
+    AppConfig d = configFromJson(r.value);
+    CHECK(d.global.disabledFeatures == c.global.disabledFeatures);
+    CHECK(d.global.language == "en");
+    CHECK(d.global.gatherHotkey == "Ctrl+Alt+G");
+    CHECK(d.global.spotlightRadius == 222);
+    CHECK(d.global.penDimsMice);
+    CHECK(d.global.gamepadEnabled);
+    CHECK_NEAR(d.global.gamepadSpeed, 2.5, 1e-12);
+    CHECK(d.global.updateUrl == c.global.updateUrl);
+    CHECK(d.global.updateLastCheck == 1764000000);
+    CHECK(d.global.updateToken == "01000000d08c9ddf");
+    CHECK(!d.global.updateAutoCheck);
+    CHECK(d.global.updateLatestVersion == "0.4.3");
+    CHECK(d.global.backupKeep == 3);
+    CHECK(d.global.activeProfile == "授業");
+    const PointerSettings& q = d.pointers["dev"];
+    CHECK(q.movement.mode == MovementMode::Curve);
+    CHECK(q.movement.curveX == p.movement.curveX);
+    CHECK(q.movement.curveSeparateY);
+    CHECK(q.display.edges.mode == EdgeMode::Wrap);
+    CHECK(q.display.edges.stickyDistance == 77);
+    CHECK(q.appearance.hideInCapture);
+    for (int i = 0; i < kMouseButtonCount; ++i) CHECK(q.buttons.map[i] == p.buttons.map[i]);
+    CHECK(q.buttons.invertWheel && !q.buttons.invertHWheel);
+    CHECK(q.gestures.bindings == p.gestures.bindings);
+    CHECK(q.gestures.actionFor("DR") == "!close");
+    CHECK(q.gestures.actionFor("U").empty());
+    CHECK(q.assist.viewOnly && q.assist.priority && q.assist.dwellClick);
+    CHECK(q.assist.autoHideMs == 5000);
+    CHECK(q.assist.sound == ClickSound::Pop);
+    CHECK(q.assist.pairedKeyboard == p.assist.pairedKeyboard);
+    CHECK(q.pen.pressureSize);
+    CHECK_NEAR(q.pen.pressureMax, 2.5, 1e-12);
+    CHECK(d.profiles.size() == 1 && d.profiles[0].name == "授業");
+    CHECK(d.appRules.size() == 1 && d.appRules[0] == c.appRules[0]);
+    CHECK(json::serialize(toJson(d)) == text);
+}
+
+TEST(settings_v2_upgrade) {
+    auto r = json::parse(R"({"version":2,"global":{"enabled":true,"activeProfile":"gone"},
+        "pointers":{"a":{"name":"x","movement":{"mode":"custom"},"buttons":{"map":[{"action":"keys"}]}}}})");
+    CHECK(r.ok);
+    AppConfig c = configFromJson(r.value);
+    CHECK(c.version == kConfigVersion);
+    CHECK(c.global.activeProfile.empty());  // no such profile
+    CHECK(c.global.gatherHotkey == "Ctrl+Alt+Shift+G");
+    const PointerSettings& p = c.pointers["a"];
+    CHECK(p.movement.mode == MovementMode::Custom);
+    CHECK(p.movement.curveX == defaultSpeedCurve());
+    CHECK(p.buttons.map[0].action == ButtonAction::Default);  // keys without a key
+    CHECK(p.gestures.bindings == defaultGestureBindings());
+    CHECK(p.display.edges.mode == EdgeMode::Normal);
+    CHECK(!p.assist.viewOnly);
+}
+
+TEST(speed_curve) {
+    std::vector<SpeedPoint> pts = normalizeSpeedCurve({{20, 3}, {0, 1}, {10, 2}, {10.001, 2.5}, {-1, 2}});
+    CHECK(pts.size() == 3);
+    CHECK(pts[0].in == 0 && pts[1].in > 9.9 && pts[2].in == 20);
+    CHECK_NEAR(evaluateSpeedCurve(pts, 0), 1.0, 1e-9);
+    CHECK_NEAR(evaluateSpeedCurve(pts, 5), 1.0 + 0.5 * (pts[1].out - 1.0), 1e-3);
+    CHECK_NEAR(evaluateSpeedCurve(pts, 100), 3.0, 1e-9);
+    CHECK(normalizeSpeedCurve({{1, 1}}) == defaultSpeedCurve());
+
+    MotionParams mp;
+    mp.movement.mode = MovementMode::Curve;
+    mp.movement.curveX = {{0, 1}, {10, 3}};
+    mp.movement.curveY = {{0, 2}, {10, 2}};
+    PointD d = computeMotion(3, 4, mp);  // speed 5 -> gain 2 on both axes
+    CHECK_NEAR(d.x, 6.0, 1e-9);
+    CHECK_NEAR(d.y, 8.0, 1e-9);
+    mp.movement.curveSeparateY = true;
+    d = computeMotion(3, 4, mp);
+    CHECK_NEAR(d.x, 6.0, 1e-9);
+    CHECK_NEAR(d.y, 8.0, 1e-9);
+    d = computeMotion(0, 20, mp);  // speed 20: X gain 3 (flat), Y gain 2
+    CHECK_NEAR(d.y, 40.0, 1e-9);
+}
+
+TEST(gestures) {
+    GestureTracker g;
+    g.begin({100, 100});
+    for (int i = 1; i <= 10; ++i) g.add({100.0, 100.0 + i * 5}, 20);  // down 50
+    for (int i = 1; i <= 10; ++i) g.add({100.0 + i * 5, 150.0}, 20);  // right 50
+    CHECK(g.strokes() == "DR");
+    CHECK(g.travelled() > 99.0 && g.travelled() < 101.0);
+    g.begin({0, 0});
+    g.add({5, 3}, 20);
+    CHECK(g.strokes().empty());  // too short
+    g.add({-30, 2}, 20);
+    CHECK(g.strokes() == "L");
+    g.add({-60, 5}, 20);
+    CHECK(g.strokes() == "L");  // same direction again
+    g.add({-62, -40}, 20);
+    CHECK(g.strokes() == "LU");
+    CHECK(gestureArrows("DR") == "\xE2\x86\x93\xE2\x86\x92");
+}
+
+TEST(edges) {
+    std::vector<RectI> two = {{0, 0, 1920, 1080}, {1920, 0, 3840, 1080}};
+    EdgeSettings e;
+    EdgeState st;
+    // Normal: like confinePoint.
+    PointD p = moveWithEdges({10, 10}, {-50, 10}, two, e, 1.0, st, 0);
+    CHECK(p.x == 0 && p.y == 10);
+    // Wrap: left edge -> right side of the layout.
+    e.mode = EdgeMode::Wrap;
+    p = moveWithEdges({5, 500}, {-20, 500}, two, e, 1.0, st, 0);
+    CHECK_NEAR(p.x, 3820, 1e-9);
+    CHECK_NEAR(p.y, 500, 1e-9);
+    p = moveWithEdges({100, 1070}, {100, 1100}, two, e, 1.0, st, 0);
+    CHECK_NEAR(p.y, 20, 1e-9);
+    // Sticky: crossing needs 40 px of push.
+    e.mode = EdgeMode::Sticky;
+    e.stickyDistance = 40;
+    st = {};
+    p = moveWithEdges({1915, 300}, {1935, 300}, two, e, 1.0, st, 1000);
+    CHECK(p.x == 1919);
+    p = moveWithEdges({1919, 300}, {1930, 300}, two, e, 1.0, st, 1100);
+    CHECK(p.x == 1919);
+    p = moveWithEdges({1919, 300}, {1940, 300}, two, e, 1.0, st, 1200);
+    CHECK(p.x == 1940);  // 16 + 11 + 21 >= 40
+    // The push decays after a pause.
+    st = {};
+    moveWithEdges({1915, 300}, {1950, 300}, two, e, 1.0, st, 1000);
+    p = moveWithEdges({1919, 300}, {1930, 300}, two, e, 1.0, st, 2000);
+    CHECK(p.x == 1919);
+    // Within one display nothing changes.
+    p = moveWithEdges({100, 100}, {200, 120}, two, e, 1.0, st, 3000);
+    CHECK(p.x == 200 && p.y == 120);
+}
+
+TEST(dwell) {
+    DwellDetector d;
+    CHECK(!d.update({0, 0}, 0, 1000, 8));
+    CHECK(!d.update({0, 0}, 5000, 1000, 8));  // never moved: no click
+    CHECK(!d.update({50, 0}, 5100, 1000, 8)); // moved: armed
+    CHECK(!d.update({53, 2}, 5600, 1000, 8)); // wobble inside the radius
+    CHECK(d.progress(5600, 1000) > 0.45 && d.progress(5600, 1000) < 0.55);
+    CHECK(d.update({52, 1}, 6150, 1000, 8));  // rested 1 s
+    CHECK(!d.update({52, 1}, 9000, 1000, 8)); // only once
+    CHECK(d.progress(9000, 1000) < 0);
+}
+
+TEST(zip_and_crc) {
+    const char* digits = "123456789";
+    CHECK(crc32(digits, 9) == 0xCBF43926u);
+    ZipWriter z;
+    z.add("log/multimouse.log", "hello\nworld\n");
+    z.add("設定.json", "{}");
+    z.add("empty.txt", "");
+    std::string zip = z.finish();
+    CHECK(zip.size() > 100);
+    CHECK(zip.compare(0, 4, "PK\x03\x04") == 0);
+    std::vector<ZipEntry> entries;
+    CHECK(readStoredZip(zip, entries));
+    CHECK(entries.size() == 3);
+    CHECK(entries[0].name == "log/multimouse.log" && entries[0].data == "hello\nworld\n");
+    CHECK(entries[1].name == "設定.json" && entries[1].data == "{}");
+    CHECK(entries[2].data.empty());
+    zip[50] ^= 1;  // corrupt the first entry's data (header 30 + name 18)
+    CHECK(!readStoredZip(zip, entries));
+}
+
+TEST(sha256) {
+    CHECK(sha256Hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    std::string million(1000000, 'a');
+    CHECK(sha256Hex(million) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    Sha256 h;
+    h.update("ab", 2);
+    h.update("c", 1);
+    CHECK(h.hexDigest() == sha256Hex("abc"));
+}
+
+TEST(versions_and_manifest) {
+    Version v;
+    CHECK(parseVersion("0.4.0", v) && v.major == 0 && v.minor == 4 && v.patch == 0);
+    CHECK(parseVersion("v1.2", v) && v.major == 1 && v.minor == 2 && v.patch == 0);
+    CHECK(parseVersion("0.4.1-beta", v) && v.patch == 1);
+    CHECK(!parseVersion("abc", v));
+    CHECK(isNewerVersion("0.4.1", "0.4.0"));
+    CHECK(isNewerVersion("0.10.0", "0.9.9"));
+    CHECK(!isNewerVersion("0.4.0", "0.4.0"));
+    CHECK(!isNewerVersion("0.3.9", "0.4.0"));
+    CHECK(!isNewerVersion("junk", "0.4.0"));
+    UpdateManifest m;
+    std::string ok = R"({"version":"0.4.1","url":"https://example.com/MultiMouse-Setup.exe","sha256":")" +
+                     std::string(64, 'A') + R"(","notes":"fix"})";
+    CHECK(parseUpdateManifest(ok, m));
+    CHECK(m.version == "0.4.1" && m.sha256 == std::string(64, 'a') && m.notes == "fix");
+    CHECK(!parseUpdateManifest(R"({"version":"0.4.1","url":"http://example.com/x.exe","sha256":")" +
+                                   std::string(64, 'a') + "\"}", m));
+    CHECK(!parseUpdateManifest(R"({"version":"0.4.1","url":"https://example.com/x.exe","sha256":"xyz"})", m));
+    CHECK(!parseUpdateManifest("not json", m));
+}
+
+TEST(github_branch_urls) {
+    GitHubBranch b{"momohann/multiple_mouce", "claude/win64-exe"};
+    CHECK(validGitHubBranch(b));
+    CHECK(gitHubContentsUrl(b, "version.json") ==
+          "https://api.github.com/repos/momohann/multiple_mouce/contents/version.json?ref=claude/win64-exe");
+    CHECK(gitHubRawUrl(b, "MultiMouse-Setup.exe") ==
+          "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe");
+    CHECK(gitHubContentsUrl(b, "a b.json").find("contents/a%20b.json?") != std::string::npos);
+    // The manifest's download URL points into the same branch: read it through the API.
+    CHECK(gitHubPathInBranch(
+              "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe", b) ==
+          "MultiMouse-Setup.exe");
+    CHECK(gitHubPathInBranch(
+              "https://raw.githubusercontent.com/Momohann/Multiple_Mouce/refs/heads/claude/win64-exe/dir/x.exe", b) ==
+          "dir/x.exe");
+    CHECK(gitHubPathInBranch("https://github.com/momohann/multiple_mouce/raw/claude/win64-exe/x.exe", b) == "x.exe");
+    // Anything else gets no token.
+    CHECK(gitHubPathInBranch("https://example.com/momohann/multiple_mouce/claude/win64-exe/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/other/repo/claude/win64-exe/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/main/x.exe", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe2/x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/../x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/x?y=1", b).empty());
+    CHECK(gitHubPathInBranch("http://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/x", b).empty());
+    CHECK(gitHubPathInBranch("https://raw.githubusercontent.com.evil.example/momohann/multiple_mouce/claude/win64-exe/x",
+                             b)
+              .empty());
+    CHECK(!validGitHubBranch({"momohann", "main"}));
+    CHECK(!validGitHubBranch({"a/b/c", "main"}));
+    CHECK(!validGitHubBranch({"a b/c", "main"}));
+    CHECK(!validGitHubBranch({"a/b", ""}));
+    CHECK(!validGitHubBranch({"a/b", "x..y"}));
+    CHECK(!validGitHubBranch({"a/b", "x y"}));
+}
+
+TEST(profiles) {
+    AppConfig c;
+    c.pointers["a"] = makeDefaultPointer(0, DeviceKind::Mouse, "A");
+    c.pointers["a"].assist.viewOnly = false;
+    c.global.alwaysShowNames = false;
+    c.global.toggleHotkey = "Ctrl+F12";
+    CHECK(saveProfileAs(c, "個人"));
+    CHECK(c.global.activeProfile == "個人");
+    // A second profile with different settings.
+    CHECK(saveProfileAs(c, "授業"));
+    c.pointers["a"].assist.viewOnly = true;
+    c.global.alwaysShowNames = true;
+    c.global.toggleHotkey = "Ctrl+F11";  // application level: shared by all profiles
+    CHECK(switchProfile(c, "個人"));
+    CHECK(c.global.activeProfile == "個人");
+    CHECK(!c.pointers["a"].assist.viewOnly);
+    CHECK(!c.global.alwaysShowNames);
+    CHECK(c.global.toggleHotkey == "Ctrl+F11");
+    CHECK(switchProfile(c, "授業"));  // the edits were kept in 授業
+    CHECK(c.pointers["a"].assist.viewOnly);
+    CHECK(c.global.alwaysShowNames);
+    CHECK(!switchProfile(c, "none"));
+    // Device information is never taken from a profile.
+    c.pointers["a"].product = "New name";
+    CHECK(switchProfile(c, "個人"));
+    CHECK(c.pointers["a"].product == "New name");
+    // Rules.
+    c.appRules = {{"powerpnt.exe", "", "授業"}, {"", "Zoom", "個人"}, {"x.exe", "", "missing"}};
+    const AppRule* r = matchAppRule(c, "POWERPNT.EXE", "Slide 1");
+    CHECK(r && r->profile == "授業");
+    r = matchAppRule(c, "zoom.exe", "Zoom Meeting");
+    CHECK(r && r->profile == "個人");
+    CHECK(matchAppRule(c, "x.exe", "anything") == nullptr);
+    CHECK(matchAppRule(c, "notepad", "Untitled") == nullptr);
+    CHECK(renameProfile(c, "授業", "講義"));
+    CHECK(c.appRules[0].profile == "講義");
+    CHECK(!renameProfile(c, "講義", "個人"));  // exists
+    CHECK(deleteProfile(c, "講義"));
+    CHECK(c.appRules.size() == 2);
+    CHECK(findProfile(c, "講義") == nullptr);
+}
+
+TEST(features) {
+    for (int i = 0; i < kFeatureCount; ++i) {
+        const FeatureInfo& f = featureInfo(static_cast<Feature>(i));
+        CHECK(static_cast<int>(f.id) == i);
+        const FeatureInfo* byKey = featureByKey(f.key);
+        CHECK(byKey && byKey->id == f.id);
+    }
+    GlobalSettings g;
+    setAllFeaturesInstalled();
+    CHECK(allFeaturesInstalled());
+    CHECK(featureOn(g, Feature::Gestures));
+    setFeatureDisabled(g, Feature::Gestures, true);
+    CHECK(!featureOn(g, Feature::Gestures));
+    setFeatureDisabled(g, Feature::Gestures, false);
+    CHECK(featureOn(g, Feature::Gestures));
+    setInstalledFeatures({Feature::Annotation, Feature::Profiles});
+    CHECK(!allFeaturesInstalled());
+    CHECK(!featureOn(g, Feature::Gestures));
+    CHECK(featureOn(g, Feature::Annotation));
+
+    std::vector<Feature> list = parseFeatureList("gestures, annotation,unknown,gestures");
+    CHECK(list.size() == 2 && list[0] == Feature::Gestures && list[1] == Feature::Annotation);
+    CHECK(parseFeatureList("all").size() == static_cast<size_t>(kFeatureCount));
+    CHECK(joinFeatureList(list) == "gestures,annotation");
+    std::vector<Feature> defaults = defaultFeatureSelection();
+    CHECK(std::find(defaults.begin(), defaults.end(), Feature::KeyboardPairing) == defaults.end());
+
+    InstallManifest m;
+    m.version = "0.4.0";
+    m.scope = "machine";
+    m.features = list;
+    m.components = {"english", "service"};
+    InstallManifest n;
+    CHECK(parseInstallManifest(serializeInstallManifest(m), n));
+    CHECK(n.version == "0.4.0" && n.scope == "machine" && n.features == list);
+    CHECK(n.hasComponent("service") && !n.hasComponent("desktop"));
+    CHECK(n.offered.empty());
+    CHECK(!parseInstallManifest("[", n));
+
+    // Updating: features unknown to the old setup that are on by default get added.
+    CHECK(featuresAfterUpdate(m) == list);  // written before the list existed
+    m.offered = allFeatureKeys();
+    CHECK(static_cast<int>(m.offered.size()) == kFeatureCount);
+    m.offered.erase(std::find(m.offered.begin(), m.offered.end(), std::string(featureInfo(Feature::Gather).key)));
+    m.offered.erase(
+        std::find(m.offered.begin(), m.offered.end(), std::string(featureInfo(Feature::KeyboardPairing).key)));
+    CHECK(parseInstallManifest(serializeInstallManifest(m), n) && n.offered == m.offered);
+    std::vector<Feature> updated = featuresAfterUpdate(n);
+    bool gatherDefault = featureInfo(Feature::Gather).defaultOn;
+    CHECK((std::find(updated.begin(), updated.end(), Feature::Gather) != updated.end()) == gatherDefault);
+    CHECK(std::find(updated.begin(), updated.end(), Feature::KeyboardPairing) == updated.end());
+    CHECK(updated.size() == list.size() + (gatherDefault ? 1u : 0u));
+    setAllFeaturesInstalled();
+}
+
+TEST(language_table) {
+    std::vector<int> errors;
+    auto t = lang::parseTable("\xEF\xBB\xBF# comment\n日本語\tJapanese\n\n改行\\nあり\tLine\\nbreak\r\nbad line\n"
+                              "日本語\tJapanese 2\n\tno key\n",
+                              &errors);
+    CHECK(t.size() == 2);
+    CHECK(t[0].first == "日本語" && t[0].second == "Japanese 2");
+    CHECK(t[1].first == "改行\nあり" && t[1].second == "Line\nbreak");
+    CHECK(errors.size() == 2 && errors[0] == 5 && errors[1] == 7);
+    CHECK(lang::unescape("a\\\"b\\\\c\\t") == "a\"b\\c\t");
+    lang::setLanguage(lang::Language::English);
+    CHECK(makeDefaultPointer(0, DeviceKind::Pen, "").name == "Pen 1");
+    lang::setLanguage(lang::Language::Japanese);
+    CHECK(makeDefaultPointer(1, DeviceKind::Mouse, "").name == "マウス 2");
+}
+
+TEST(click_wav) {
+    std::string w = makeClickWav(ClickSound::Tick, 50, 2);
+    CHECK(w.size() > 44);
+    CHECK(w.compare(0, 4, "RIFF") == 0 && w.compare(8, 8, "WAVEfmt ") == 0);
+    CHECK(w.size() % 2 == 0);
+    CHECK(makeClickWav(ClickSound::Off, 50, 0).empty());
+    CHECK(makeClickWav(ClickSound::Bell, 100, 0).size() > makeClickWav(ClickSound::Click, 100, 0).size());
+}
+
+TEST(hotkeys_more) {
+    Hotkey h = parseHotkey("Ctrl+Shift+T");
+    CHECK(h.ctrl && h.shift && h.vk == 'T');
+    CHECK(parseHotkey("Alt+Left").vk == 0x25);
+    CHECK(parseHotkey("Esc").vk == 0x1B && parseHotkey("Escape").vk == 0x1B);
+    CHECK(formatHotkey(parseHotkey("Escape")) == "Esc");
+    CHECK(parseHotkey("VolumeUp").vk == 0xAF);
+    CHECK(formatHotkey(parseHotkey("ctrl+enter")) == "Ctrl+Enter");
+}
+
+
+TEST(macro_parse) {
+    using namespace mm;
+    auto r = parseMacro("# comment\nclick\nclick right 2\ndouble\nクリック 右\ndown left\nup left\nmove 100 -20\n"
+                        "moveby 5 5\ncenter\nreturn\nwheel -3\nhwheel 2\nkeys Ctrl+C\ntext Hello # world\n"
+                        "wait 100\nwait 1.5s\nwait 200-100\n繰り返し 3\n  待つ 50\n終わり\n");
+    CHECK(r.ok);
+    CHECK(r.steps.size() == 20);
+    if (r.steps.size() == 20) {
+        CHECK(r.steps[0].op == MacroOp::Click && r.steps[0].button == 0 && r.steps[0].a == 1);
+        CHECK(r.steps[1].button == 1 && r.steps[1].a == 2);
+        CHECK(r.steps[2].op == MacroOp::Click && r.steps[2].a == 2);
+        CHECK(r.steps[3].button == 1);
+        CHECK(r.steps[6].op == MacroOp::Move && r.steps[6].a == 100 && r.steps[6].b == -20);
+        CHECK(r.steps[10].op == MacroOp::Wheel && r.steps[10].a == -3);
+        CHECK(r.steps[12].text == "Ctrl+C");
+        CHECK(r.steps[13].op == MacroOp::Text && r.steps[13].text == "Hello # world");
+        CHECK(r.steps[15].a == 1500 && r.steps[15].b == 1500);
+        CHECK(r.steps[16].a == 100 && r.steps[16].b == 200);
+        CHECK(r.steps[17].op == MacroOp::Repeat && r.steps[17].a == 3);
+        CHECK(r.steps[19].op == MacroOp::End);
+        CHECK(r.steps[1].line == 3);
+    }
+    auto bad = [](const char* s, MacroError e, int line) {
+        auto x = parseMacro(s);
+        return !x.ok && x.error == e && x.errorLine == line && x.steps.empty();
+    };
+    CHECK(bad("click\njump 3", MacroError::UnknownStep, 2));
+    CHECK(bad("click sideways", MacroError::BadButton, 1));
+    CHECK(bad("move 10", MacroError::MissingValue, 1));
+    CHECK(bad("move 10 abc", MacroError::BadNumber, 1));
+    CHECK(bad("wheel 0", MacroError::BadNumber, 1));
+    CHECK(bad("wait -5\nclick", MacroError::BadNumber, 1));
+    CHECK(bad("wait 0x10\nclick", MacroError::BadNumber, 1));
+    CHECK(bad("keys Ctrl+NoSuchKey", MacroError::BadKeys, 1));
+    CHECK(bad("repeat 2\nclick", MacroError::RepeatNotClosed, 1));
+    CHECK(bad("click\nend", MacroError::EndWithoutRepeat, 2));
+    CHECK(bad("repeat 0\nend\nclick", MacroError::EmptyRepeat, 2));
+    CHECK(bad("wait 100\n# nothing", MacroError::NoAction, 0));
+    CHECK(bad("", MacroError::NoAction, 0));
+    CHECK(bad("repeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nrepeat 1\nclick\n",
+              MacroError::TooDeep, 9));
+    // Formatting gives a script that reads back the same.
+    auto again = parseMacro([&] {
+        std::string s;
+        for (const auto& st : r.steps) s += formatMacroStep(st) + "\n";
+        return s;
+    }());
+    CHECK(again.ok && again.steps.size() == r.steps.size());
+    for (size_t i = 0; i < again.steps.size() && i < r.steps.size(); ++i) CHECK(again.steps[i] == r.steps[i]);
+}
+
+TEST(macro_player) {
+    using namespace mm;
+    auto run = [](const char* script, int repeat, int speed, uint64_t until) {
+        std::vector<std::pair<uint64_t, MacroAction>> out;
+        MacroPlayer p;
+        p.start(parseMacro(script).steps, repeat, speed, 1000, 7);
+        for (uint64_t t = 1000; t <= until && p.running(); ++t) {
+            MacroAction a;
+            while (p.next(t, a)) out.push_back({t, a});
+        }
+        return out;
+    };
+    // Steps without waits are kStepGapMs apart; a wait replaces the gap.
+    auto a = run("click\nclick right\nwait 100\nclick middle", 1, 100, 5000);
+    CHECK(a.size() == 3);
+    if (a.size() == 3) {
+        CHECK(a[0].first == 1000 && a[0].second.button == 0);
+        CHECK(a[1].first == 1000 + MacroPlayer::kStepGapMs && a[1].second.button == 1);
+        CHECK(a[2].first == 1110 && a[2].second.button == 2);
+    }
+    // Twice as fast: waits halved.
+    auto f = run("click\nwait 100\nclick", 1, 200, 5000);
+    CHECK(f.size() == 2 && f[1].first == 1050);
+    // Nested repeats.
+    auto n = run("repeat 3\nrepeat 2\nclick\nend\nwheel 1\nend", 1, 100, 10000);
+    int clicks = 0, wheels = 0;
+    for (const auto& e : n) (e.second.op == MacroOp::Click ? clicks : wheels)++;
+    CHECK(clicks == 6 && wheels == 3);
+    // The whole script repeated; 0 = until stopped.
+    CHECK(run("click\nwait 10", 4, 100, 100000).size() == 4);
+    MacroPlayer forever;
+    forever.start(parseMacro("click\nwait 10").steps, 0, 100, 0, 1);
+    MacroAction act;
+    int count = 0;
+    for (uint64_t t = 0; t < 1000; ++t) {
+        while (forever.next(t, act)) ++count;
+    }
+    CHECK(forever.running() && count == 100);
+    forever.stop();
+    CHECK(!forever.running() && !forever.next(2000, act));
+    // A stall does not turn into a burst of clicks.
+    MacroPlayer stall;
+    stall.start(parseMacro("click\nwait 10").steps, 0, 100, 0, 1);
+    count = 0;
+    while (stall.next(0, act)) ++count;
+    while (stall.next(60000, act)) ++count;
+    CHECK(count == 2);
+    // Random waits stay in their range.
+    auto r = run("repeat 50\nclick\nwait 20-40\nend", 1, 100, 100000);
+    bool inRange = r.size() == 50;
+    for (size_t i = 1; i < r.size(); ++i) {
+        uint64_t d = r[i].first - r[i - 1].first;
+        inRange = inRange && d >= 20 && d <= 40;
+    }
+    CHECK(inRange);
+    // Zero-length waits in an endless loop end the call instead of spinning.
+    MacroPlayer zero;
+    zero.start(parseMacro("click\nrepeat 0\nwait 0\nend").steps, 1, 100, 0, 1);
+    count = 0;
+    while (zero.next(0, act)) ++count;
+    CHECK(count == 1 && zero.running());
+}
+
+TEST(macro_auto_click) {
+    using namespace mm;
+    AutoClickSettings s;
+    s.intervalMs = 100;
+    s.holdMs = 20;
+    MacroPlayer p;
+    p.start(autoClickSteps(s), 5, 100, 0, 3);
+    std::vector<std::pair<uint64_t, MacroAction>> out;
+    MacroAction a;
+    for (uint64_t t = 0; t < 2000 && p.running(); ++t) {
+        while (p.next(t, a)) out.push_back({t, a});
+    }
+    CHECK(out.size() == 10);  // 5 x (down, up)
+    if (out.size() == 10) {
+        CHECK(out[0].second.op == MacroOp::Down && out[1].second.op == MacroOp::Up);
+        CHECK(out[1].first - out[0].first == 20);
+        CHECK(out[2].first - out[0].first == 100);
+        CHECK(out[8].first == 400);
+    }
+    s.clicks = 2;
+    s.button = 1;
+    s.fixedPosition = true;
+    s.x = 300;
+    s.y = 400;
+    s.randomPercent = 20;
+    auto steps = autoClickSteps(s);
+    CHECK(steps.front().op == MacroOp::Move && steps.front().a == 300 && steps.front().b == 400);
+    int downs = 0;
+    for (const auto& st : steps) {
+        if (st.op == MacroOp::Down) {
+            ++downs;
+            CHECK(st.button == 1);
+        }
+    }
+    CHECK(downs == 2);
+    CHECK(steps.back().op == MacroOp::Wait && steps.back().a < steps.back().b);
+    CHECK(autoClickRounds(s) == 0);
+    s.count = 7;
+    CHECK(autoClickRounds(s) == 7);
+}
+
+TEST(macro_recorder) {
+    using namespace mm;
+    MacroRecorder r;
+    r.start(1000, 10, 10);
+    for (int i = 1; i <= 30; ++i) r.move(10 + i, 10, 1000 + static_cast<uint64_t>(i));  // 30 moves in 30 ms
+    r.button(0, true, 40, 10, 1100);
+    r.button(0, false, 40, 10, 1150);
+    r.wheel(120, false, 40, 10, 1300);
+    r.wheel(120, false, 40, 10, 1310);
+    r.wheel(-60, false, 40, 10, 1400);
+    r.button(1, true, 40, 10, 1500);
+    r.button(1, false, 40, 10, 2000);
+    std::string script = r.finish(2100);
+    CHECK(!r.active());
+    auto parsed = parseMacro(script);
+    CHECK(parsed.ok);
+    int moves = 0, clicks = 0, downs = 0, ups = 0, wheel = 0;
+    for (const auto& s : parsed.steps) {
+        if (s.op == MacroOp::Move) ++moves;
+        if (s.op == MacroOp::Click) ++clicks;
+        if (s.op == MacroOp::Down) ++downs;
+        if (s.op == MacroOp::Up) ++ups;
+        if (s.op == MacroOp::Wheel) wheel += s.a;
+    }
+    CHECK(moves >= 2 && moves <= 5);  // throttled, but the start and the last position are kept
+    CHECK(clicks == 1);               // quick press + release
+    CHECK(downs == 1 && ups == 1);    // the long right press stays a press and a release
+    CHECK(wheel == 2);                // two notches merged, the half notch dropped
+    CHECK(script.find("move 40 10") != std::string::npos);
+    // Played back, the timing is the recorded one.
+    MacroPlayer p;
+    p.start(parsed.steps, 1, 100, 0, 1);
+    MacroAction a;
+    uint64_t lastUp = 0;
+    for (uint64_t t = 0; t < 3000 && p.running(); ++t) {
+        while (p.next(t, a)) {
+            if (a.op == MacroOp::Up) lastUp = t;
+        }
+    }
+    CHECK(lastUp >= 990 && lastUp <= 1010);
+    MacroRecorder idle;
+    CHECK(idle.finish(5).empty());
+}
+
+TEST(macro_settings_json) {
+    using namespace mm;
+    PointerSettings p;
+    p.macro.autoClick.intervalMs = 250;
+    p.macro.autoClick.button = 2;
+    p.macro.autoClick.hotkey = "Ctrl+Alt+F1";
+    p.macro.stopOnButton = false;
+    p.macro.precisionPercent = 40;
+    p.macro.macros.push_back({"Login", "click\nwait 100\ntext hi", 3, 150, "Ctrl+Alt+F2"});
+    p.buttons.map[3] = {ButtonAction::Macro, "Login"};
+    p.buttons.map[4] = {ButtonAction::AutoClickHold, ""};
+    PointerSettings q = pointerFromJson(toJson(p));
+    CHECK(q.macro.autoClick == p.macro.autoClick);
+    CHECK(q.macro.macros.size() == 1 && q.macro.macros[0] == p.macro.macros[0]);
+    CHECK(!q.macro.stopOnButton && q.macro.precisionPercent == 40);
+    CHECK(q.buttons.map[3].action == ButtonAction::Macro && q.buttons.map[3].keys == "Login");
+    CHECK(q.buttons.map[4].action == ButtonAction::AutoClickHold);
+    // Out of range values are clamped.
+    json::Value v = toJson(p);
+    v.set("macro", json::parse(R"({"autoClick":{"intervalMs":1,"button":9,"clicks":7},"precisionPercent":0})").value);
+    PointerSettings c = pointerFromJson(v);
+    CHECK(c.macro.autoClick.intervalMs == 10 && c.macro.autoClick.button == 4 && c.macro.autoClick.clicks == 3);
+    CHECK(c.macro.precisionPercent == 5 && c.macro.macros.empty());
+    CHECK(findMacro(q.macro, " login ") == 0 && findMacro(q.macro, "other") == -1);
+    AppConfig cfg;
+    cfg.pointers["a"] = q;
+    cfg.pointers["b"] = PointerSettings{};
+    auto hk = macroHotkeys(cfg);
+    CHECK(hk.size() == 2 && hk[0].macro == -1 && hk[1].macro == 0 && hk[1].pointerKey == "a");
+    CHECK(featureByKey("macros") && featureByKey("macros")->id == Feature::Macros);
+}
+
+TEST(ui_look_settings_json) {
+    using namespace mm;
+    GlobalSettings g;
+    CHECK(g.uiTheme == "light" && g.uiScale == 100 && g.uiSpacing == 120 && g.uiSliderSize == 1);
+    g.uiTheme = "dark";
+    g.uiScale = 125;
+    g.uiSpacing = 140;
+    g.uiSliderSize = 2;
+    GlobalSettings r = globalFromJson(toJson(g));
+    CHECK(r.uiTheme == "dark" && r.uiScale == 125 && r.uiSpacing == 140 && r.uiSliderSize == 2);
+    // Unknown and out of range values fall back to something usable.
+    auto bad = json::parse(R"({"uiTheme":"neon","uiScale":400,"uiSpacing":10,"uiSliderSize":-3})").value;
+    GlobalSettings b = globalFromJson(bad);
+    CHECK(b.uiTheme == "light" && b.uiScale == 150 && b.uiSpacing == 100 && b.uiSliderSize == 0);
+    // The look of the window belongs to this computer, not to a profile.
+    for (const auto& k : profileGlobalKeys()) CHECK(k.rfind("ui", 0) != 0);
+}
+
+#ifdef MM_SOURCE_DIR
+// ------------------------------------------------------------------ English UI table
+// Every string the program passes to tr() / trf() needs an entry in lang/en.txt with
+// the same placeholders: a missing entry shows Japanese in the English UI, and a
+// wrong printf format would break the text it is used for.
+bool readText(const std::filesystem::path& p, std::string& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+// Skips a "..." or '...' literal starting at s[i] (the quote); returns the index after it.
+size_t skipLiteral(const std::string& s, size_t i) {
+    char q = s[i++];
+    while (i < s.size() && s[i] != q) i += s[i] == '\\' ? 2 : 1;
+    return i + 1;
+}
+
+std::string stripComments(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] == '"' || s[i] == '\'') {
+            size_t end = std::min(skipLiteral(s, i), s.size());
+            out.append(s, i, end - i);
+            i = end;
+        } else if (s.compare(i, 2, "//") == 0) {
+            i = s.find('\n', i);
+            if (i == std::string::npos) break;
+        } else if (s.compare(i, 2, "/*") == 0) {
+            size_t end = s.find("*/", i + 2);
+            out.push_back(' ');
+            i = end == std::string::npos ? s.size() : end + 2;
+        } else {
+            out.push_back(s[i++]);
+        }
+    }
+    return out;
+}
+
+// Keys of tr(L"...") and trf(L"...") calls, adjacent literals joined and unescaped.
+void collectTrKeys(const std::string& src, std::vector<std::string>& keys, int& nonLiteral) {
+    auto isIdent = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    auto skipSpace = [&](size_t i) {
+        while (i < src.size() && std::isspace(static_cast<unsigned char>(src[i]))) ++i;
+        return i;
+    };
+    for (size_t i = 0; i + 3 < src.size(); ++i) {
+        size_t open;
+        if (src.compare(i, 3, "tr(") == 0) open = i + 3;
+        else if (src.compare(i, 4, "trf(") == 0) open = i + 4;
+        else continue;
+        if (i > 0 && isIdent(src[i - 1])) continue;
+        size_t p = skipSpace(open);
+        if (src.compare(p, 2, "L\"") != 0) {
+            // Declarations (const wchar_t* ja) are fine; anything else cannot be checked.
+            if (src.compare(p, 5, "const") != 0 && src.compare(p, 2, "ja") != 0) ++nonLiteral;
+            continue;
+        }
+        std::string raw;
+        while (src.compare(p, 2, "L\"") == 0) {
+            size_t end = skipLiteral(src, p + 1);
+            raw.append(src, p + 2, end - p - 3);
+            p = skipSpace(end);
+        }
+        keys.push_back(lang::unescape(raw));
+        i = p;
+    }
+}
+
+// "%1".."%9" sorted, then printf conversions ("%.0f", "%%") in order.
+std::string formatSignature(const std::string& s) {
+    std::vector<std::string> numbered, conversions;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '%' || i + 1 >= s.size()) continue;
+        if (s[i + 1] >= '1' && s[i + 1] <= '9') {
+            numbered.push_back(s.substr(i, 2));
+            ++i;
+            continue;
+        }
+        size_t j = i + 1;
+        while (j < s.size() && std::strchr("-+ #0123456789.l", s[j])) ++j;
+        conversions.push_back(s.substr(i, j - i + 1));
+        i = j;
+    }
+    std::sort(numbered.begin(), numbered.end());
+    std::string sig;
+    for (auto& n : numbered) sig += n + " ";
+    sig += "|";
+    for (auto& c : conversions) sig += " " + c;
+    return sig;
+}
+
+// ---------------------------------------------------------------- click routing
+
+TEST(click_routing_hook_lost) {
+    using namespace mm::click_routing;
+    HookHealth h;
+    CHECK(!hookLost(h, 0, 0));          // first sample only starts
+    CHECK(!hookLost(h, 100, 100));      // the hook sees what Raw Input sees
+    CHECK(!hookLost(h, 300, 290));      // more is fine (moves split from buttons)
+    CHECK(!hookLost(h, 300, 340));      // first bad sample: wait
+    CHECK(hookLost(h, 300, 380));       // second in a row: gone
+    CHECK(h.lastHook == 0 && h.lastRaw == 40);
+    CHECK(!hookLost(h, 300, 420));      // counting starts over after a verdict
+    CHECK(!hookLost(h, 340, 460));      // healthy sample resets the strikes
+    CHECK(!hookLost(h, 340, 500));
+    CHECK(!hookLost(h, 380, 540));
+    // Too little input says nothing.
+    HookHealth quiet;
+    CHECK(!hookLost(quiet, 0, 0));
+    for (int i = 1; i <= 10; ++i) CHECK(!hookLost(quiet, 0, static_cast<uint64_t>(i) * 5));
+    // A slow hook that still sees most events is alive.
+    HookHealth slow;
+    CHECK(!hookLost(slow, 0, 0));
+    CHECK(!hookLost(slow, 60, 100));
+    CHECK(!hookLost(slow, 120, 200));
+    // Counters going back (restart) start over.
+    CHECK(!hookLost(slow, 5, 5));
+}
+
+TEST(click_routing_foreign) {
+    using namespace mm::click_routing;
+    ForeignInput in;
+    in.now = 100000;
+    in.lastPhysical = 99000;
+    in.cursorAtOurs = true;
+    CHECK(redirectForeign(in));                     // mouse software re-sending a button
+    in.lastForeignMove = 99900;
+    CHECK(!redirectForeign(in));                    // a program that moved and clicks
+    in.lastForeignMove = 90000;
+    CHECK(redirectForeign(in));
+    in.lastPhysical = 80000;
+    CHECK(!redirectForeign(in));                    // no mouse in use: nothing it belongs to
+    in.lastPhysical = 0;
+    CHECK(!redirectForeign(in));
+    in.lastPhysical = 99000;
+    in.cursorAtOurs = false;
+    CHECK(!redirectForeign(in));                    // a program put the cursor there
+    in.lastPenOrTouch = 98500;
+    CHECK(redirectForeign(in));                     // ... no: the pen did
+    in.lastPenOrTouch = 90000;
+    CHECK(!redirectForeign(in));
+
+    std::vector<Candidate> mice{{1, 95000}, {2, 99000}, {3, 0}};
+    CHECK(foreignTarget(mice, 0, 100000) == 2);     // the mouse used last
+    CHECK(foreignTarget(mice, 98000, 100000) == 2); // the pen before it
+    CHECK(foreignTarget(mice, 99500, 100000) == 0); // the pen after it: the pen's
+    CHECK(foreignTarget(mice, 0, 120000) == 0);     // nobody used a mouse lately
+    CHECK(foreignTarget(mice, 0, 120000, UINT64_MAX) == 2);
+    CHECK(foreignTarget({}, 0, 100000) == 0);
+    CHECK(foreignTarget({{0, 99000}}, 0, 100000) == 0);
+}
+
+TEST(click_routing_buttons) {
+    using namespace mm::click_routing;
+    ButtonState s;
+    CHECK(!staleSystemButton(s));
+    s.systemDown = true;
+    CHECK(staleSystemButton(s));                    // held by nobody: let it go first
+    s.pointerHolds = true;
+    CHECK(!staleSystemButton(s));
+    s.pointerHolds = false;
+    s.othersHold = true;
+    CHECK(!staleSystemButton(s));                   // the pen / a finger / a program holds it
+
+    PressTracker t;
+    CHECK(t.press(0, true));
+    CHECK(t.held(0));
+    CHECK(t.release(0, false));                     // its press went through: so does the release
+    CHECK(!t.held(0));
+    CHECK(!t.press(1, false));
+    CHECK(!t.release(1, false));                    // swallowed press, swallowed release
+    CHECK(t.release(1, true));                      // a release on its own goes as decided
+    CHECK(t.press(4, true) && t.heldMask() == 0x10u);
+    CHECK(!t.press(4, false));                      // pressed again but swallowed: not held
+    CHECK(t.heldMask() == 0);
+    CHECK(!t.held(7) && t.press(7, true) && t.heldMask() == 0);
+}
+
+TEST(click_routing_reveal) {
+    using namespace mm::click_routing;
+    using mm::PointD;
+    using mm::RectI;
+    std::vector<RectI> screen{{0, 0, 1920, 1080}};
+    PointD at = revealPosition({500, 500}, {}, screen, 1.0);
+    CHECK(at.x != 500 || at.y != 500);              // never on the real cursor (another pointer is there)
+    CHECK(std::hypot(at.x - 500, at.y - 500) >= 40);
+    // Not on another pointer either.
+    std::vector<PointD> others{{500, 500}, {548, 548}};
+    at = revealPosition({500, 500}, others, screen, 1.0);
+    for (const auto& o : others) CHECK(std::hypot(at.x - o.x, at.y - o.y) >= 32);
+    // Stays on the screen in a corner.
+    at = revealPosition({1915, 1075}, {}, screen, 1.0);
+    CHECK(at.x >= 0 && at.x < 1920 && at.y >= 0 && at.y < 1080);
+    CHECK(std::hypot(at.x - 1915, at.y - 1075) >= 40);
+    // Scaled with the display.
+    at = revealPosition({500, 500}, {}, screen, 2.0);
+    CHECK(std::hypot(at.x - 500, at.y - 500) >= 80);
+}
+
+TEST(english_table_covers_sources) {
+    namespace fs = std::filesystem;
+    const fs::path root = MM_SOURCE_DIR;
+    std::string text;
+    CHECK(readText(root / "lang" / "en.txt", text));
+    std::vector<int> errors;
+    auto table = lang::parseTable(text, &errors);
+    CHECK(errors.empty());
+    for (int e : errors) std::printf("  lang/en.txt:%d is malformed\n", e);
+    CHECK(table.size() > 400);
+
+    std::vector<std::string> keys;
+    int nonLiteral = 0;
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::recursive_directory_iterator(root / "src")) {
+        auto ext = entry.path().extension();
+        if (entry.is_regular_file() && (ext == ".cpp" || ext == ".h")) files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    CHECK(files.size() > 40);
+    for (const auto& f : files) {
+        std::string src;
+        CHECK(readText(f, src));
+        collectTrKeys(stripComments(src), keys, nonLiteral);
+    }
+    CHECK(nonLiteral == 0);
+    CHECK(keys.size() > 400);
+
+    int missing = 0, mismatched = 0;
+    std::vector<bool> used(table.size(), false);
+    for (const auto& k : keys) {
+        auto it = std::find_if(table.begin(), table.end(), [&](const auto& kv) { return kv.first == k; });
+        if (it == table.end()) {
+            if (++missing <= 20) std::printf("  no English for: %s\n", k.c_str());
+            continue;
+        }
+        used[static_cast<size_t>(it - table.begin())] = true;
+        if (formatSignature(it->first) != formatSignature(it->second)) {
+            ++mismatched;
+            std::printf("  placeholders differ: %s\n", k.c_str());
+        }
+    }
+    CHECK(missing == 0);
+    CHECK(mismatched == 0);
+    int unused = 0;
+    for (size_t i = 0; i < table.size(); ++i) {
+        if (!used[i] && ++unused <= 20) std::printf("  unused entry in lang/en.txt: %s\n", table[i].first.c_str());
+    }
+    CHECK(unused == 0);
+}
+#endif
 }  // namespace
 
 int main() {

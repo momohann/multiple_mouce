@@ -19,12 +19,17 @@ struct DigitizerContact {
     bool eraser = false;
     double x = 0.0;        // normalized 0..1 over the logical range
     double y = 0.0;
+    double pressure = -1.0;  // tip pressure 0..1, < 0 when the device reports none
 };
 
 class HidDigitizerParser {
 public:
     bool init(HANDLE device);
     bool valid() const { return !collections_.empty(); }
+    // Pen displays often report themselves as "touch screen" (usage 0x0D/0x04) to be
+    // accepted by Windows without a driver. Stylus collections or pen buttons (barrel,
+    // eraser, invert) reveal a pen; it then hovers (In Range) like one.
+    bool looksLikePen() const { return (stylus_ || penButtons_) && !finger_; }
 
     // Parses one HID input report. Appends the contacts present in the report.
     // Keeps state between calls to follow "hybrid mode" frames that are split over
@@ -41,6 +46,7 @@ private:
     struct Collection {
         USHORT link = 0;
         Axis x, y;
+        Axis pressure;
         bool hasContactId = false;
         bool hasTip = false;
         bool hasInRange = false;
@@ -48,6 +54,9 @@ private:
 
     std::vector<BYTE> preparsed_;
     std::vector<Collection> collections_;
+    bool stylus_ = false;
+    bool finger_ = false;
+    bool penButtons_ = false;
     bool hasContactCount_ = false;
     USHORT contactCountLink_ = 0;
     ULONG remainingInFrame_ = 0;
