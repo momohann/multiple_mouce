@@ -803,3 +803,4 @@ Windows の設定に合わせる	Follow Windows
 ヘルプを開けませんでした。ブラウザで次のファイルを開いてください。\n%1	The help could not be opened. Open this file in your browser:\n%1
 MultiMouse の使い方（ユーザーヘルプ）を開きます。	Opens the MultiMouse user guide.
 このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。他の人から受け取ったファイルなら、読み込んだ後に「自動操作」ページで手順を確認してください。	This file contains %1 macros; %2 of them send key presses or type text. If you received the file from someone else, check their steps on the Automation page after loading it.
+フォルダを開けませんでした。エクスプローラーで次のフォルダを開いてください。\n%1	Could not open the folder. Open this folder in File Explorer:\n%1

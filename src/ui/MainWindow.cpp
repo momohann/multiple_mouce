@@ -407,6 +407,16 @@ void MainWindow::openHelp() {
     }
 }
 
+void MainWindow::openFolder(const std::wstring& dir) {
+    if (dir.empty()) return;
+    CreateDirectoryW(dir.c_str(), nullptr);  // the logs folder may not exist yet
+    if (!shellOpen(hwnd_, dir)) {
+        logf("folder: cannot open %s (%lu)", narrow(dir).c_str(), GetLastError());
+        MessageBoxW(hwnd_, trf(L"フォルダを開けませんでした。エクスプローラーで次のフォルダを開いてください。\n%1", {dir}).c_str(),
+                    L"MultiMouse", MB_ICONWARNING);
+    }
+}
+
 void MainWindow::selectTab(int delta) {
     const Row* row = currentRow();
     HWND tab = row && row->global ? globalTab_ : tab_;

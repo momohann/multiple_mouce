@@ -34,7 +34,7 @@ src/platform/  Win32ラッパー
   Maintenance    バックアップ、診断レポート、https の取得 (WinHTTP、リダイレクトは自前で追う)、
                  トークンの暗号化 (DPAPI)、install.json の読み込み
   Tr             tr() / trf(): 日本語の文字列 → 表示言語の文字列
-  ShellOpen      文書・フォルダーを開く (管理者・UI Access のときはエクスプローラー経由で通常の権限)
+  ShellOpen      文書・フォルダーを開く (管理者・UI Access のときはエクスプローラー経由で通常の権限。通せなければ開かない)
   FileRemoval    削除・使用中のファイルの退避、閉じたときに消える一時コピー (アンインストール)
 src/engine/    入力→ポインタの中核 (エンジンスレッド)
   Engine         スレッド・デバイス・有効/無効の切り替え

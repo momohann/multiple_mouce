@@ -173,6 +173,7 @@ private:
     void resizeSliders();
     void selectTab(int delta);     // Ctrl+Tab / Ctrl+Shift+Tab
     void openHelp();               // help\MultiMouse-Help.html next to the program (F1)
+    void openFolder(const std::wstring& dir);  // in Explorer; tells the path when that fails
     void refreshList();
     void fillTagCombo();
     void onSelectionChanged();

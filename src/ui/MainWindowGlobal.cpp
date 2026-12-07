@@ -622,9 +622,9 @@ void MainWindow::buildMaintenancePage(HWND p) {
     };
     y += 36;
     HWND open = button(p, tr(L"設定フォルダを開く"), 16, y, 180);
-    actions_[open] = [this] { shellOpen(hwnd_, appDataDir()); };
+    actions_[open] = [this] { openFolder(appDataDir()); };
     HWND logs = button(p, tr(L"ログフォルダを開く"), 204, y, 180);
-    actions_[logs] = [this] { shellOpen(hwnd_, localDataDir()); };
+    actions_[logs] = [this] { openFolder(localDataDir()); };
 }
 
 }  // namespace mm::ui

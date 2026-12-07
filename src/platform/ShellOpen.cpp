@@ -94,8 +94,11 @@ bool shellExecuteAsUser(const std::wstring& file, const std::wstring& args, cons
 bool shellOpen(HWND owner, const std::wstring& file, const std::wstring& args) {
     if (file.empty()) return false;
     if (isProcessElevated() || hasUiAccess()) {
+        // Never opened directly from here: the browser or the program would get these rights.
+        // The caller shows the path instead.
         if (shellExecuteAsUser(file, args, std::wstring())) return true;
-        logf("shell: could not open through Explorer, opening directly");
+        logf("shell: could not open through Explorer; not opening it with this program's rights");
+        return false;
     }
     HINSTANCE r = ShellExecuteW(owner, L"open", file.c_str(), args.empty() ? nullptr : args.c_str(), nullptr,
                                 SW_SHOWNORMAL);
