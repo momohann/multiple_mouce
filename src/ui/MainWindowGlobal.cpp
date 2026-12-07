@@ -110,6 +110,61 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     label(p, about.c_str(), 420, 12, 136);
 }
 
+// ---------------------------------------------------------------- 設定画面（見た目）
+
+void MainWindow::buildViewPage(HWND p) {
+    auto& G = globalBindings_;
+    int y = 12;
+    // A setting: its name left of the list created just before, an explanation below.
+    auto row = [&](const wchar_t* text, const wchar_t* help) {
+        label(p, text, 16, y, 150);
+        y += 30;
+        note(p, help, 36, y, 516, 40);
+        y += 50;
+    };
+    header(p, tr(L"この設定画面の見た目"), 16, y, 536);
+    y += 30;
+    HWND theme = combo(p, 168, y, 300, {tr(L"明るい（標準）"), tr(L"暗い（ダークモード）"), tr(L"Windows の設定に合わせる")});
+    bindCombo(G, theme, [](auto& g) -> auto& { return g.uiTheme; }, std::vector<std::string>{"light", "dark", "system"});
+    row(tr(L"テーマ"),
+        tr(L"設定画面の色を選びます。「Windows の設定に合わせる」は、Windows の個人用設定にある"
+           L"アプリのモード（ライト / ダーク）に従います。ハイコントラストのときは Windows の配色を使います。"));
+    HWND size = combo(p, 168, y, 300, {L"90 %", tr(L"100 % (標準)"), L"110 %", L"125 %", L"150 %"});
+    bindCombo(G, size, [](auto& g) -> auto& { return g.uiScale; }, std::vector<int>{90, 100, 110, 125, 150});
+    row(tr(L"文字と画面の大きさ"),
+        tr(L"文字と、ボタン・入力欄・一覧をまとめて大きく（小さく）します。文字だけがはみ出すことはありません。"
+           L"ページが画面に入りきらないときは、ホイールやスクロールバーで動かせます。"));
+    HWND spacing = combo(p, 168, y, 300,
+                         {tr(L"狭い"), tr(L"標準"), tr(L"広い"), tr(L"とても広い")});
+    bindCombo(G, spacing, [](auto& g) -> auto& { return g.uiSpacing; }, std::vector<int>{100, 120, 140, 160});
+    row(tr(L"行の間隔（余白）"),
+        tr(L"設定の行と行のあいだの余白です。広くすると見やすくなり、狭くすると 1 ページに多くの設定が入ります。"));
+    HWND sliders = combo(p, 168, y, 300, {tr(L"小さい"), tr(L"標準"), tr(L"大きい（つまみやすい）")});
+    bindCombo(G, sliders, [](auto& g) -> auto& { return g.uiSliderSize; }, std::vector<int>{0, 1, 2});
+    row(tr(L"スライダーの大きさ"),
+        tr(L"速さや大きさを決めるスライダーのつまみの大きさです。タッチ操作やペンで使うときは「大きい」が便利です。"));
+    label(p, tr(L"見本"), 16, y, 150);
+    HWND sample = slider(p, 168, y, 300, 0, 100);
+    sliderSet(sample, 60);
+    y += 40;
+    HWND reset = button(p, tr(L"見た目を標準に戻す"), 16, y, 200);
+    actions_[reset] = [this] {
+        editGlobal([](GlobalSettings& g) {
+            const GlobalSettings d;
+            g.uiTheme = d.uiTheme;
+            g.uiScale = d.uiScale;
+            g.uiSpacing = d.uiSpacing;
+            g.uiSliderSize = d.uiSliderSize;
+        });
+        applyLook(false);
+        loadCurrent();
+    };
+    y += 40;
+    note(p,
+         tr(L"変更はすぐに反映されます。ウィンドウの端をドラッグすると大きさを変えられ、Ctrl+Tab でページを切り替えられます。"),
+         16, y, 536, 40);
+}
+
 // ---------------------------------------------------------------- 機能
 
 void MainWindow::buildFeaturesPage(HWND p) {
@@ -120,8 +175,8 @@ void MainWindow::buildFeaturesPage(HWND p) {
                                              L"「未インストール」の機能はセットアップで追加できます。"));
     note(p, sub.c_str(), 16, 34, 540, 36);
     featureList_ = layout_.add(p, WC_LISTVIEWW, L"",
-                               WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-                               WS_EX_CLIENTEDGE, 16, 72, 536, 330, nextId_++);
+                               WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                               0, 16, 72, 536, 330, nextId_++);
     ListView_SetExtendedListViewStyle(featureList_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     themeList(featureList_);
     LVCOLUMNW c{};
@@ -148,7 +203,7 @@ void MainWindow::buildFeaturesPage(HWND p) {
         ListView_SetItemText(featureList_, i, 1, group.data());
     }
     globalBindings_.items.push_back({featureList_, [this](const GlobalSettings&) { fillFeatureList(); }, nullptr, nullptr});
-    featureDesc_ = layout_.add(p, WC_EDITW, L"", WS_VISIBLE | ES_MULTILINE | ES_READONLY | WS_VSCROLL, WS_EX_CLIENTEDGE,
+    featureDesc_ = layout_.add(p, WC_EDITW, L"", WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL, 0,
                                16, 410, 536, 64);
     std::wstring setup = maintenance::installedSetupPath();
     HWND modify = button(p, tr(L"セットアップで機能を追加・削除..."), 16, 484, 260);
@@ -360,8 +415,8 @@ void MainWindow::buildProfilesPage(HWND p) {
         header(p, tr(L"プロファイル"), 16, 12, 300);
         profileStatus_ = label(p, L"", 16, 36, 540);
         profileList_ = scoped(layout_.add(p, WC_LISTBOXW, L"",
-                                          WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                          WS_EX_CLIENTEDGE, 16, 60, 250, 150, nextId_++));
+                                          WS_VISIBLE | WS_BORDER | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                                          0, 16, 60, 250, 150, nextId_++));
         label(p, tr(L"名前"), 280, 60, 60);
         profileName_ = edit(p, 330, 60, 222);
         HWND sw = button(p, tr(L"選んだプロファイルに切り替える"), 280, 92, 272);
@@ -386,9 +441,9 @@ void MainWindow::buildProfilesPage(HWND p) {
         bindCheck(G, check(p, tr(L"前面のアプリに合わせて切り替える"), 300, 288, 252),
                   [](auto& g) -> auto& { return g.appRulesEnabled; });
         ruleList_ = scoped(layout_.add(p, WC_LISTVIEWW, L"",
-                                       WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                                       WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                                            LVS_NOSORTHEADER,
-                                       WS_EX_CLIENTEDGE, 16, 316, 536, 96, nextId_++));
+                                       0, 16, 316, 536, 96, nextId_++));
         ListView_SetExtendedListViewStyle(ruleList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         themeList(ruleList_);
         LVCOLUMNW c{};

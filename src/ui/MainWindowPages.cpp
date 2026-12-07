@@ -54,8 +54,9 @@ void MainWindow::markHeader(HWND page, HWND h) {
     headers_.insert(h);
     RECT r{};
     if (!layout_.designRect(h, r)) return;
-    // A thin rule under the heading text groups the settings below it.
-    scoped(layout_.add(page, L"STATIC", L"", WS_VISIBLE | SS_ETCHEDHORZ, 0, r.left, r.top + 18, r.right - r.left, 2));
+    // A thin (1 px) rule under the heading text groups the settings below it.
+    HWND line = scoped(layout_.add(page, L"STATIC", L"", WS_VISIBLE, 0, r.left, r.top + 21, r.right - r.left, 1));
+    rules_.insert(line);
 }
 
 HWND MainWindow::note(HWND page, const wchar_t* text, int x, int y, int w, int h) {
@@ -70,8 +71,8 @@ void MainWindow::themeList(HWND list) {
 }
 
 HWND MainWindow::edit(HWND page, int x, int y, int w, int h, DWORD extra) {
-    return scoped(layout_.add(page, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | extra, WS_EX_CLIENTEDGE,
-                              x, y, w, h, nextId_++));
+    return scoped(layout_.add(page, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER | extra, 0, x, y,
+                              w, h, nextId_++));
 }
 
 HWND MainWindow::check(HWND page, const wchar_t* text, int x, int y, int w, bool tri) {
@@ -94,9 +95,11 @@ HWND MainWindow::combo(HWND page, int x, int y, int w, std::initializer_list<con
 }
 
 HWND MainWindow::slider(HWND page, int x, int y, int w, int minV, int maxV) {
-    HWND s = scoped(layout_.add(page, TRACKBAR_CLASSW, L"", WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, x, y,
-                                w, 26, nextId_++));
+    HWND s = scoped(layout_.add(page, TRACKBAR_CLASSW, L"",
+                                WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS | TBS_FIXEDLENGTH, 0, x, y, w, 26,
+                                nextId_++));
     sliderSetup(s, minV, maxV);
+    sliders_.push_back({s, x, y, w});  // sized by the "slider size" setting (resizeSliders)
     return s;
 }
 
@@ -105,7 +108,7 @@ HWND MainWindow::button(HWND page, const wchar_t* text, int x, int y, int w, int
 }
 
 HWND MainWindow::swatch(HWND page, int x, int y, std::function<Color()> color) {
-    HWND s = scoped(layout_.add(page, L"STATIC", L"", WS_VISIBLE | SS_SUNKEN, 0, x, y, 40, 24));
+    HWND s = scoped(layout_.add(page, L"STATIC", L"", WS_VISIBLE | WS_BORDER, 0, x, y, 40, 24));
     swatches_[s] = std::move(color);
     return s;
 }
@@ -113,14 +116,15 @@ HWND MainWindow::swatch(HWND page, int x, int y, std::function<Color()> color) {
 // ====================================================================== pages
 
 void MainWindow::buildPages() {
+    // The pages scroll when they do not fit; layoutFrame() places them in the tabs.
     for (int i = 0; i < PageCount; ++i) {
         pages_[i] = createPanel(hwnd_);
-        layout_.track(pages_[i], hwnd_, kPageX, kPageY, kPageW, kPageH);
+        layout_.makeScrollable(pages_[i]);
         SetWindowPos(pages_[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     }
     for (int i = 0; i < GPageCount; ++i) {
         gpages_[i] = createPanel(hwnd_);
-        layout_.track(gpages_[i], hwnd_, kPageX, kPageY, kPageW, kPageH);
+        layout_.makeScrollable(gpages_[i]);
         SetWindowPos(gpages_[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     }
 
@@ -136,6 +140,7 @@ void MainWindow::buildPages() {
     buildWindowsPage(pages_[PageWindows]);
 
     buildGlobalBasicPage(gpages_[GPageBasic]);
+    buildViewPage(gpages_[GPageView]);
     buildFeaturesPage(gpages_[GPageFeatures]);
     buildCollabPage(gpages_[GPageCollab]);
     buildDevicesPage(gpages_[GPageDevices]);
@@ -393,9 +398,9 @@ void MainWindow::buildButtonsPage(HWND p) {
                   [](auto& s) -> auto& { return s.gestures.showTrail; });
         y += 24;
         gestureList_ = scoped(layout_.add(p, WC_LISTVIEWW, L"",
-                                          WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                                          WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                                               LVS_NOSORTHEADER,
-                                          WS_EX_CLIENTEDGE, 12, y, 290, 552 - y - 8, nextId_++));
+                                          0, 12, y, 290, 552 - y - 8, nextId_++));
         ListView_SetExtendedListViewStyle(gestureList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         themeList(gestureList_);
         LVCOLUMNW c{};
@@ -725,8 +730,8 @@ void MainWindow::buildTargetPage(HWND p) {
     HWND refresh = button(p, tr(L"一覧を更新"), 450, 84, 100);
     actions_[refresh] = [this] { refreshTargetList(); };
     targetList_ = layout_.add(p, WC_LISTVIEWW, L"",
-                              WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                              WS_EX_CLIENTEDGE, 30, 112, 520, 130, nextId_++);
+                              WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                              0, 30, 112, 520, 130, nextId_++);
     ListView_SetExtendedListViewStyle(targetList_, LVS_EX_FULLROWSELECT);
     themeList(targetList_);
     LVCOLUMNW c{};
@@ -909,8 +914,8 @@ void MainWindow::buildDisplayPage(HWND p) {
     HWND all = radio(p, tr(L"すべてのディスプレイを移動できる（Windows標準の動作）"), 12, 38, 540, true);
     HWND some = radio(p, tr(L"チェックしたディスプレイの中だけを移動する"), 12, 64, 540, false);
     monitorList_ = layout_.add(p, WC_LISTVIEWW, L"",
-                               WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
-                               WS_EX_CLIENTEDGE, 30, 92, 520, 150, nextId_++);
+                               WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
+                               0, 30, 92, 520, 150, nextId_++);
     ListView_SetExtendedListViewStyle(monitorList_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
     themeList(monitorList_);
     LVCOLUMNW c{};
@@ -1092,8 +1097,8 @@ void MainWindow::buildAppearancePage(HWND p) {
     HWND hdr = label(p, tr(L"状態ごとの画像"), 12, 200, 200);
     markHeader(p, hdr);
     roleList_ = layout_.add(p, WC_LISTVIEWW, L"",
-                            WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-                            WS_EX_CLIENTEDGE, 12, 224, 540, 196, nextId_++);
+                            WS_VISIBLE | WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                            0, 12, 224, 540, 196, nextId_++);
     ListView_SetExtendedListViewStyle(roleList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     themeList(roleList_);
     {

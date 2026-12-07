@@ -923,6 +923,11 @@ json::Value toJson(const GlobalSettings& g) {
     gv.set("updateSkipVersion", g.updateSkipVersion);
     gv.set("backupKeep", g.backupKeep);
 
+    gv.set("uiTheme", g.uiTheme);
+    gv.set("uiScale", g.uiScale);
+    gv.set("uiSpacing", g.uiSpacing);
+    gv.set("uiSliderSize", g.uiSliderSize);
+
     gv.set("activeProfile", g.activeProfile);
     gv.set("appRulesEnabled", g.appRulesEnabled);
     gv.set("ruleFallbackProfile", g.ruleFallbackProfile);
@@ -992,6 +997,12 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     g.updateLatestVersion = gv["updateLatestVersion"].asString();
     g.updateSkipVersion = gv["updateSkipVersion"].asString();
     g.backupKeep = std::clamp(inum(gv, "backupKeep", 10), 0, 100);
+
+    std::string theme = gv["uiTheme"].asString("light");
+    g.uiTheme = (theme == "dark" || theme == "system") ? theme : "light";
+    g.uiScale = std::clamp(inum(gv, "uiScale", 100), 90, 150);
+    g.uiSpacing = std::clamp(inum(gv, "uiSpacing", 120), 100, 160);
+    g.uiSliderSize = std::clamp(inum(gv, "uiSliderSize", 1), 0, 2);
 
     g.activeProfile = gv["activeProfile"].asString();
     g.appRulesEnabled = boolean(gv, "appRulesEnabled", true);

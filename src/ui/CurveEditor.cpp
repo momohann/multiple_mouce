@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "platform/Tr.h"
+#include "ui/Theme.h"
 
 namespace mm::ui {
 
@@ -35,7 +36,7 @@ int scale(HWND h, int v) {
 
 HWND CurveEditor::create(HWND parent, Layout& layout, int x, int y, int w, int h, int id) {
     registerClass();
-    hwnd_ = layout.add(parent, kClass, L"", WS_VISIBLE | WS_TABSTOP, WS_EX_CLIENTEDGE, x, y, w, h, id);
+    hwnd_ = layout.add(parent, kClass, L"", WS_VISIBLE | WS_BORDER | WS_TABSTOP, 0, x, y, w, h, id);
     if (hwnd_) {
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         SetWindowLongPtrW(hwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&CurveEditor::proc));
@@ -113,16 +114,17 @@ void CurveEditor::paint(HDC dc) {
     RECT client;
     GetClientRect(hwnd_, &client);
     bool enabled = IsWindowEnabled(hwnd_) != FALSE;
-    FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+    const theme::Palette& pal = theme::colors();
+    FillRect(dc, &client, theme::brush(pal.surface));
     RECT r = plotRect();
     HFONT font = reinterpret_cast<HFONT>(SendMessageW(GetParent(hwnd_), WM_GETFONT, 0, 0));
     HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+    SetTextColor(dc, pal.note);
 
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(225, 225, 225));
-    HPEN unity = CreatePen(PS_DOT, 1, RGB(150, 150, 150));
-    HPEN axis = CreatePen(PS_SOLID, 1, RGB(120, 120, 120));
+    HPEN grid = CreatePen(PS_SOLID, 1, pal.rule);
+    HPEN unity = CreatePen(PS_DOT, 1, pal.faint);
+    HPEN axis = CreatePen(PS_SOLID, 1, pal.note);
     HGDIOBJ oldPen = SelectObject(dc, grid);
     wchar_t buf[32];
     for (int i = 0; i <= 6; ++i) {  // gain lines
@@ -149,7 +151,7 @@ void CurveEditor::paint(HDC dc) {
     LineTo(dc, r.right, r.bottom);
 
     // Curve: flat before the first and after the last point, like the engine.
-    COLORREF lineColor = enabled ? color_ : RGB(170, 170, 170);
+    COLORREF lineColor = enabled ? color_ : pal.disabled;
     HPEN curve = CreatePen(PS_SOLID, scale(hwnd_, 2), lineColor);
     SelectObject(dc, curve);
     if (!pts_.empty()) {
@@ -173,7 +175,7 @@ void CurveEditor::paint(HDC dc) {
         Ellipse(dc, s.x - rad, s.y - rad, s.x + rad + 1, s.y + rad + 1);
     }
     int shown = drag_ >= 0 ? drag_ : hover_;
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    SetTextColor(dc, pal.text);
     if (shown >= 0 && shown < static_cast<int>(pts_.size()) && enabled) {
         wchar_t in[16], out[16];
         swprintf(in, 16, L"%.1f", pts_[shown].in);

@@ -159,8 +159,8 @@ void MainWindow::buildMacroPage(HWND p) {
     y += 26;
     const int listTop = y;
     macroList_ = scoped(layout_.add(p, WC_LISTBOXW, L"",
-                                    WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                    WS_EX_CLIENTEDGE, 12, y, 170, 150, nextId_++));
+                                    WS_VISIBLE | WS_BORDER | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                                    0, 12, y, 170, 150, nextId_++));
     B.items.push_back({macroList_, [this](const PointerSettings&) { fillMacroList(); }, nullptr, nullptr});
     auto selected = [this](const PointerSettings& s) -> const MacroDef* {
         if (selectedMacro_ < 0 || selectedMacro_ >= static_cast<int>(s.macro.macros.size())) return nullptr;
@@ -260,9 +260,9 @@ void MainWindow::buildMacroPage(HWND p) {
     notes_.insert(macroError_);
     y += 24;
     macroScript_ = scoped(layout_.add(p, WC_EDITW, L"",
-                                      WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_WANTRETURN |
+                                      WS_VISIBLE | WS_BORDER | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_WANTRETURN |
                                           ES_AUTOVSCROLL | ES_AUTOHSCROLL,
-                                      WS_EX_CLIENTEDGE, 12, y, 540, 150, nextId_++));
+                                      0, 12, y, 540, 150, nextId_++));
     SendMessageW(macroScript_, EM_SETLIMITTEXT, 400000, 0);
     applyMonoFont();
     B.items.push_back({macroScript_,

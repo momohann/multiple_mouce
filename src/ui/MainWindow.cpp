@@ -5,6 +5,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -16,12 +17,16 @@
 #include "platform/SecureDesktop.h"
 #include "platform/Tr.h"
 #include "platform/Win.h"
+#include "ui/Theme.h"
 
 namespace mm::ui {
 
 namespace {
-constexpr int kClientW = 940;
-constexpr int kClientH = 640;
+constexpr int kClientW = 960;  // default size (design units); the window can be resized
+constexpr int kClientH = 700;
+constexpr int kMinClientW = 720;
+constexpr int kMinClientH = 460;
+constexpr DWORD kWindowStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 constexpr UINT_PTR kSaveTimer = 1;
 MainWindow* g_window = nullptr;  // for the foreground WinEvent callback
 
@@ -31,6 +36,39 @@ std::wstring lower(std::wstring s) {
 }
 
 COLORREF toColorRef(const Color& c) { return RGB(c.r, c.g, c.b); }
+
+// The default size of the window, inside the work area of its monitor.
+void fitWindow(HWND hwnd, const Layout& layout) {
+    RECT rc{0, 0, layout.px(kClientW), layout.px(kClientH)};
+    AdjustWindowRectExForDpi(&rc, kWindowStyle, FALSE, WS_EX_CONTROLPARENT, layout.dpi());
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    const RECT wa = mi.rcWork;
+    const int w = std::min<int>(rc.right - rc.left, wa.right - wa.left);
+    const int h = std::min<int>(rc.bottom - rc.top, wa.bottom - wa.top);
+    RECT cur;
+    GetWindowRect(hwnd, &cur);
+    const int x = std::clamp<int>(cur.left, wa.left, wa.right - w);
+    const int y = std::clamp<int>(cur.top, wa.top, wa.bottom - h);
+    SetWindowPos(hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// Column widths of every list follow a change of the window's size setting or DPI.
+void scaleColumns(const Layout& layout, double ratio) {
+    if (ratio <= 0.0 || std::abs(ratio - 1.0) < 0.001) return;
+    layout.forEach([&](HWND h) {
+        wchar_t cls[32] = {};
+        GetClassNameW(h, cls, 32);
+        if (lstrcmpiW(cls, WC_LISTVIEWW) != 0) return;
+        HWND header = ListView_GetHeader(h);
+        int n = header ? Header_GetItemCount(header) : 0;
+        for (int i = 0; i < n; ++i) {
+            int w = ListView_GetColumnWidth(h, i);
+            ListView_SetColumnWidth(h, i, static_cast<int>(w * ratio + 0.5));
+        }
+    });
+}
 
 // A settings entry of a connected device that its physical device's pointer does not
 // use (an entry of another collection of the same device is used instead).
@@ -75,7 +113,7 @@ bool MainWindow::create() {
     wc.lpfnWndProc = wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    wc.hbrBackground = nullptr;  // the theme's background (WM_ERASEBKGND)
     wc.lpszClassName = kClassName;
     wc.hIcon = makeAppIcon(true, GetSystemMetrics(SM_CXICON));
     wc.hIconSm = makeAppIcon(true, GetSystemMetrics(SM_CXSMICON));
@@ -83,26 +121,32 @@ bool MainWindow::create() {
 
     std::wstring title = safeMode_ ? std::wstring(tr(L"MultiMouse - ポインタ設定（セーフモード）"))
                                    : std::wstring(tr(L"MultiMouse - ポインタ設定"));
-    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClassName, title.c_str(),
-                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                            CW_USEDEFAULT, 200, 200, nullptr, nullptr, wc.hInstance, this);
+    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClassName, title.c_str(), kWindowStyle, CW_USEDEFAULT, CW_USEDEFAULT,
+                            200, 200, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) return false;
     // A copy started by the helper service has UI Access, and Windows then drops these
     // messages from ordinary processes (the setup closing it, a second instance) unless
     // they are allowed.
     ChangeWindowMessageFilterEx(hwnd_, WM_MM_EXIT_FOR_UNINSTALL, MSGFLT_ALLOW, nullptr);
     ChangeWindowMessageFilterEx(hwnd_, WM_MM_SHOW_SETTINGS, MSGFLT_ALLOW, nullptr);
+    // The look chosen on the "設定画面" page (theme, size, spacing, sliders).
+    {
+        const GlobalSettings& g = store_.snapshot().global;
+        theme::set(g.uiTheme);
+        setPanelBackground(theme::colors().bg);
+        layout_.setScale(g.uiScale);
+        layout_.setSpacing(g.uiSpacing / 100.0);
+        sliderSize_ = g.uiSliderSize;
+    }
     layout_.init(hwnd_);
-    RECT rc{0, 0, layout_.px(kClientW), layout_.px(kClientH)};
-    AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, WS_EX_CONTROLPARENT,
-                             layout_.dpi());
-    SetWindowPos(hwnd_, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER);
+    fitWindow(hwnd_, layout_);
 
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     store_.addListener(hwnd_, WM_MM_CONFIG_CHANGED);
     snapshot_ = store_.snapshot();
     buildFrame();
     buildPages();
+    applyLook(true);
     applyFeatureVisibility();
     featureState_ = engine_.featureState();
     worker_.start();
@@ -158,7 +202,19 @@ void MainWindow::showWindow() {
 bool MainWindow::preTranslate(MSG* msg) {
     if (deviceTest_ && deviceTest_->preTranslate(msg)) return true;
     if (!hwnd_ || !IsWindowVisible(hwnd_)) return false;
-    return IsDialogMessageW(hwnd_, msg) != FALSE;
+    if (msg->message == WM_KEYDOWN && msg->wParam == VK_TAB && GetKeyState(VK_CONTROL) < 0 &&
+        (msg->hwnd == hwnd_ || IsChild(hwnd_, msg->hwnd))) {
+        selectTab(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);  // Ctrl+Tab: the next page
+        return true;
+    }
+    bool handled = IsDialogMessageW(hwnd_, msg) != FALSE;
+    // The keyboard moved to a control further down a long page: scroll it into view.
+    if (handled && msg->message == WM_KEYDOWN &&
+        (msg->wParam == VK_TAB || msg->wParam == VK_UP || msg->wParam == VK_DOWN || msg->wParam == VK_LEFT ||
+         msg->wParam == VK_RIGHT)) {
+        layout_.ensureVisible(GetFocus());
+    }
+    return handled;
 }
 
 // ====================================================================== frame
@@ -166,13 +222,14 @@ bool MainWindow::preTranslate(MSG* msg) {
 void MainWindow::buildFrame() {
     HWND title = layout_.add(hwnd_, L"STATIC", tr(L"ポインタ / デバイス"), WS_VISIBLE, 0, 12, 10, 316, 20);
     layout_.setBold(title);
-    filter_ = layout_.add(hwnd_, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 12, 34, 316,
-                          24, nextId_++);
+    filter_ = layout_.add(hwnd_, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER, 0, 12, 34, 316, 24,
+                          nextId_++);
     SendMessageW(filter_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tr(L"名前・タグ・デバイス名で絞り込み")));
 
     list_ = layout_.add(hwnd_, WC_LISTVIEWW, L"",
-                        WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-                        WS_EX_CLIENTEDGE, 12, 64, 316, 444, nextId_++);
+                        WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER |
+                            WS_BORDER,
+                        0, 12, 64, 316, 444, nextId_++);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     themeList(list_);
     struct Col {
@@ -200,9 +257,9 @@ void MainWindow::buildFrame() {
 
     tagCombo_ = layout_.add(hwnd_, WC_COMBOBOXW, L"", WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 12,
                             542, 200, 240, nextId_++);
-    HWND tagBtn = layout_.add(hwnd_, WC_BUTTONW, tr(L"タグでハイライト"), WS_VISIBLE | WS_TABSTOP, 0, 218, 541, 110, 26,
-                              nextId_++);
-    actions_[tagBtn] = [this] { highlightTag(); };
+    tagButton_ = layout_.add(hwnd_, WC_BUTTONW, tr(L"タグでハイライト"), WS_VISIBLE | WS_TABSTOP, 0, 218, 541, 110, 26,
+                             nextId_++);
+    actions_[tagButton_] = [this] { highlightTag(); };
     HWND ident = layout_.add(hwnd_, WC_BUTTONW, tr(L"識別"), WS_VISIBLE | WS_TABSTOP, 0, 12, 574, 72, 28, nextId_++);
     actions_[ident] = [this] { engine_.identify(); };
     HWND hl = layout_.add(hwnd_, WC_BUTTONW, tr(L"ハイライト"), WS_VISIBLE | WS_TABSTOP, 0, 88, 574, 76, 28, nextId_++);
@@ -211,9 +268,14 @@ void MainWindow::buildFrame() {
     actions_[del] = [this] { deleteSelected(); };
     HWND hide = layout_.add(hwnd_, WC_BUTTONW, tr(L"閉じる"), WS_VISIBLE | WS_TABSTOP, 0, 250, 574, 78, 28, nextId_++);
     actions_[hide] = [this] { ShowWindow(hwnd_, SW_HIDE); };
+    frameButtons_[0] = ident;
+    frameButtons_[1] = hl;
+    frameButtons_[2] = del;
+    frameButtons_[3] = hide;
 
-    tab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592,
-                       nextId_++);
+    // Flat tabs in as many rows as they need (no scroll arrows), painted by ui/Theme.
+    const DWORD tabStyle = WS_TABSTOP | WS_CLIPSIBLINGS | TCS_MULTILINE | TCS_BUTTONS | TCS_FLATBUTTONS;
+    tab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_VISIBLE | tabStyle, 0, 340, 10, 588, 592, nextId_++);
     const wchar_t* tabs[] = {tr(L"一般"),   tr(L"移動"),       tr(L"ボタン"),   tr(L"ウィンドウ・タブ"), tr(L"ディスプレイ"),
                              tr(L"外観"),   tr(L"ハイライト"), tr(L"補助"),     tr(L"自動操作"), tr(L"Windows設定")};
     static_assert(sizeof(tabs) / sizeof(tabs[0]) == PageCount, "one tab per page");
@@ -223,9 +285,9 @@ void MainWindow::buildFrame() {
         t.pszText = const_cast<wchar_t*>(tabs[i]);
         TabCtrl_InsertItem(tab_, i, &t);
     }
-    globalTab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, 0, 340, 10, 588, 592, nextId_++);
-    const wchar_t* gtabs[] = {tr(L"基本"),       tr(L"機能"),         tr(L"発表・共同作業"),
-                              tr(L"デバイス"),   tr(L"プロファイル"), tr(L"メンテナンス")};
+    globalTab_ = layout_.add(hwnd_, WC_TABCONTROLW, L"", tabStyle, 0, 340, 10, 588, 592, nextId_++);
+    const wchar_t* gtabs[] = {tr(L"基本"),     tr(L"設定画面"),     tr(L"機能"),       tr(L"発表・共同作業"),
+                              tr(L"デバイス"), tr(L"プロファイル"), tr(L"メンテナンス")};
     static_assert(sizeof(gtabs) / sizeof(gtabs[0]) == GPageCount, "one tab per global page");
     for (int i = 0; i < GPageCount; ++i) {
         TCITEMW t{};
@@ -234,6 +296,90 @@ void MainWindow::buildFrame() {
         TabCtrl_InsertItem(globalTab_, i, &t);
     }
     status_ = layout_.add(hwnd_, L"STATIC", L"", WS_VISIBLE | SS_ENDELLIPSIS, 0, 12, 612, 916, 20);
+}
+
+void MainWindow::layoutFrame() {
+    if (!hwnd_ || !tab_ || IsIconic(hwnd_)) return;
+    RECT cr;
+    GetClientRect(hwnd_, &cr);
+    if (cr.right <= 0 || cr.bottom <= 0) return;
+    const double unit = layout_.px(1000) / 1000.0;
+    const int cw = std::max(kMinClientW, static_cast<int>(cr.right / unit));
+    const int ch = std::max(kMinClientH, static_cast<int>(cr.bottom / unit));
+    layout_.move(list_, 12, 64, 316, ch - 196);
+    layout_.move(showUnused_, 12, ch - 128, 316, 24);
+    layout_.move(tagCombo_, 12, ch - 98, 200, 240);
+    layout_.move(tagButton_, 218, ch - 99, 110, 26);
+    const int bx[4] = {12, 88, 168, 250}, bw[4] = {72, 76, 78, 78};
+    for (int i = 0; i < 4; ++i) layout_.move(frameButtons_[i], bx[i], ch - 66, bw[i], 28);
+    layout_.move(tab_, 340, 10, cw - 352, ch - 48);
+    layout_.move(globalTab_, 340, 10, cw - 352, ch - 48);
+    layout_.move(status_, 12, ch - 28, cw - 24, 20);
+    // The pages fill the tabs' display area, under the line below the tab rows.
+    auto place = [&](HWND tab, HWND* pages, int count) {
+        RECT d;
+        GetClientRect(tab, &d);
+        TabCtrl_AdjustRect(tab, FALSE, &d);
+        MapWindowPoints(tab, hwnd_, reinterpret_cast<POINT*>(&d), 2);
+        d.top += layout_.px(6);
+        for (int i = 0; i < count; ++i) {
+            SetWindowPos(pages[i], nullptr, d.left, d.top, std::max<int>(1, d.right - d.left),
+                         std::max<int>(1, d.bottom - d.top), SWP_NOZORDER | SWP_NOACTIVATE);
+            layout_.updateScroll(pages[i]);
+        }
+    };
+    place(tab_, pages_, PageCount);
+    place(globalTab_, gpages_, GPageCount);
+}
+
+void MainWindow::resizeSliders() {
+    static const int kHeight[3] = {22, 26, 34}, kThumb[3] = {16, 20, 28};
+    const int i = std::clamp(sliderSize_, 0, 2);
+    for (const auto& s : sliders_) {
+        layout_.move(s.hwnd, s.x, s.y - (kHeight[i] - 26) / 2, s.w, kHeight[i]);
+        SendMessageW(s.hwnd, TBM_SETTHUMBLENGTH, static_cast<WPARAM>(layout_.px(kThumb[i])), 0);
+    }
+}
+
+void MainWindow::applyLook(bool initial) {
+    const GlobalSettings& g = snapshot_.global;
+    theme::set(g.uiTheme);
+    setPanelBackground(theme::colors().bg);
+    const bool resized = layout_.scale() != g.uiScale;
+    const double before = layout_.px(1000);
+    layout_.setScale(g.uiScale);
+    layout_.setSpacing(g.uiSpacing / 100.0);
+    sliderSize_ = g.uiSliderSize;
+    if (!initial) {
+        layout_.relayout();
+        scaleColumns(layout_, layout_.px(1000) / before);
+    }
+    resizeSliders();
+    applyMonoFont();
+    for (HWND t : {tab_, globalTab_}) {
+        TabCtrl_SetPadding(t, layout_.px(10), layout_.px(5));
+        SendMessageW(t, WM_SETFONT, reinterpret_cast<WPARAM>(layout_.font()), TRUE);  // sizes the tabs again
+    }
+    theme::titleBar(hwnd_);
+    layout_.forEach([](HWND h) { theme::control(h); });
+    for (HWND p : pages_) theme::control(p);
+    for (HWND p : gpages_) theme::control(p);
+    if (!initial && resized && !IsZoomed(hwnd_)) fitWindow(hwnd_, layout_);
+    layoutFrame();
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+void MainWindow::selectTab(int delta) {
+    const Row* row = currentRow();
+    HWND tab = row && row->global ? globalTab_ : tab_;
+    const int n = TabCtrl_GetItemCount(tab);
+    if (n <= 0) return;
+    TabCtrl_SetCurSel(tab, (TabCtrl_GetCurSel(tab) + delta + n) % n);
+    NMHDR nm{};
+    nm.hwndFrom = tab;
+    nm.idFrom = static_cast<UINT_PTR>(GetDlgCtrlID(tab));
+    nm.code = TCN_SELCHANGE;
+    SendMessageW(hwnd_, WM_NOTIFY, nm.idFrom, reinterpret_cast<LPARAM>(&nm));
 }
 
 // ====================================================================== list
@@ -423,6 +569,7 @@ void MainWindow::applyFeatureVisibility() {
         for (Feature f : c.features) any = any || featureOn(g, f);
         ShowWindow(c.hwnd, any != c.inverse ? SW_SHOWNA : SW_HIDE);
     }
+    layout_.updateAllScroll();  // pages got shorter or longer
 }
 
 void MainWindow::loadCurrent() {
@@ -561,6 +708,10 @@ void MainWindow::commitGlobal() {
         refreshControls();
     }
     if (before.enabled != g.enabled) tray_.setState(g.enabled, !safeMode_ && engine_.active());
+    if (before.uiTheme != g.uiTheme || before.uiScale != g.uiScale || before.uiSpacing != g.uiSpacing ||
+        before.uiSliderSize != g.uiSliderSize) {
+        applyLook(false);
+    }
     scheduleSave();
 }
 
@@ -1038,23 +1189,20 @@ LRESULT MainWindow::onCtlColor(HDC dc, HWND ctrl) {
         SetBkColor(dc, c);
         return reinterpret_cast<LRESULT>(brush);
     }
-    HWND parent = GetParent(ctrl);
-    if (parent != hwnd_) {
-        // Controls on the white tab pages.
-        SetBkMode(dc, TRANSPARENT);
-        COLORREF text = GetSysColor(COLOR_WINDOWTEXT);
-        bool highContrast = false;
-        HIGHCONTRASTW hc{};
-        hc.cbSize = sizeof(hc);
-        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)) highContrast = (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
-        if (!highContrast) {
-            if (headers_.count(ctrl)) text = RGB(0x1A, 0x4D, 0x8F);       // section heading
-            else if (notes_.count(ctrl)) text = RGB(0x5F, 0x63, 0x68);    // explanation
-        }
-        SetTextColor(dc, text);
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-    }
-    return DefWindowProcW(hwnd_, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(ctrl));
+    const theme::Palette& c = theme::colors();
+    if (rules_.count(ctrl)) return reinterpret_cast<LRESULT>(theme::brush(c.rule));
+    wchar_t cls[16] = {};
+    GetClassNameW(ctrl, cls, 16);
+    const bool edit = lstrcmpiW(cls, WC_EDITW) == 0;  // read-only or disabled edit box
+    const COLORREF bg = edit ? c.surface : c.bg;
+    COLORREF text = c.text;
+    if (headers_.count(ctrl)) text = c.header;       // section heading
+    else if (notes_.count(ctrl)) text = c.note;      // explanation
+    if (!IsWindowEnabled(ctrl)) text = c.disabled;
+    SetTextColor(dc, text);
+    SetBkColor(dc, bg);
+    SetBkMode(dc, edit ? OPAQUE : TRANSPARENT);
+    return reinterpret_cast<LRESULT>(theme::brush(bg));
 }
 
 LRESULT MainWindow::onListCustomDraw(LPARAM lp) {
@@ -1077,11 +1225,12 @@ LRESULT MainWindow::onListCustomDraw(LPARAM lp) {
         }
         case CDDS_ITEMPREPAINT | CDDS_SUBITEM: {
             const Row* r = rowOf();
-            COLORREF c = GetSysColor(COLOR_WINDOWTEXT);
+            const theme::Palette& pal = theme::colors();
+            COLORREF c = pal.text;
             if (r && (r->unused || !r->connected)) {
-                c = RGB(0x80, 0x80, 0x80);  // not connected / no pointer of its own
+                c = pal.faint;  // not connected / no pointer of its own
             } else if (r && cd->iSubItem == 2 && r->activePointers > 0) {
-                c = RGB(0x10, 0x7C, 0x10);  // "in use"
+                c = pal.good;  // "in use"
             }
             cd->clrText = c;
             return CDRF_NEWFONT;
@@ -1145,6 +1294,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_NOTIFY: {
             auto* nm = reinterpret_cast<NMHDR*>(lp);
+            if (LRESULT r = 0; theme::customDrawButton(nm, r)) return r;  // check boxes in the dark theme
             if (nm->hwndFrom == list_ && nm->code == NM_CUSTOMDRAW) return onListCustomDraw(lp);
             if (nm->hwndFrom == list_ && nm->code == LVN_ITEMCHANGED) {
                 auto* lv = reinterpret_cast<NMLISTVIEW*>(lp);
@@ -1203,7 +1353,40 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
             return onCtlColor(reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            const theme::Palette& c = theme::colors();
+            HDC dc = reinterpret_cast<HDC>(wp);
+            SetTextColor(dc, c.text);
+            SetBkColor(dc, c.surface);
+            return reinterpret_cast<LRESULT>(theme::brush(c.surface));
+        }
+        case WM_ERASEBKGND: {
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            FillRect(reinterpret_cast<HDC>(wp), &rc, theme::brush(theme::colors().bg));
+            return 1;
+        }
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+            RECT rc{0, 0, layout_.px(kMinClientW), layout_.px(kMinClientH)};
+            AdjustWindowRectExForDpi(&rc, kWindowStyle, FALSE, WS_EX_CONTROLPARENT, layout_.dpi());
+            mmi->ptMinTrackSize = {rc.right - rc.left, rc.bottom - rc.top};
+            return 0;
+        }
+        case WM_SETTINGCHANGE:
+            // Windows' light / dark app mode changed.
+            if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0 &&
+                snapshot_.global.uiTheme == "system") {
+                applyLook(false);
+            }
+            break;
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+            applyLook(false);  // high contrast on / off
+            break;
         case WM_MM_TRAY:
             switch (LOWORD(lp)) {
                 case WM_CONTEXTMENU:
@@ -1304,12 +1487,18 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DPICHANGED: {
             auto* r = reinterpret_cast<RECT*>(lp);
+            const double before = layout_.px(1000);
             layout_.onDpiChanged(HIWORD(wp));
+            scaleColumns(layout_, layout_.px(1000) / before);
             applyMonoFont();
+            resizeSliders();
+            for (HWND t : {tab_, globalTab_}) {
+                TabCtrl_SetPadding(t, layout_.px(10), layout_.px(5));
+                SendMessageW(t, WM_SETFONT, reinterpret_cast<WPARAM>(layout_.font()), TRUE);
+            }
             SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
-            int widths[] = {120, 62, 56, 70};
-            for (int i = 0; i < 4; ++i) ListView_SetColumnWidth(list_, i, layout_.px(widths[i]));
+            layoutFrame();
             return 0;
         }
         case WM_SHOWWINDOW:
@@ -1320,6 +1509,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SIZE:
             if (wp == SIZE_MINIMIZED) engine_.setSettingsOpen(false);
             else if (IsWindowVisible(hwnd_)) engine_.setSettingsOpen(true);
+            if (wp != SIZE_MINIMIZED) layoutFrame();
             break;
         case WM_CLOSE:
             ShowWindow(hwnd_, SW_HIDE);

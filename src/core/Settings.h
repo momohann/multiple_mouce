@@ -468,6 +468,12 @@ struct GlobalSettings {
     std::string updateSkipVersion;      // no notification for this version
     int backupKeep = 10;                // automatic backups kept (0 = none)
 
+    // ---- the look of the settings window
+    std::string uiTheme = "light";      // "light" | "dark" | "system" (Windows' app mode)
+    int uiScale = 100;                  // percent: text and controls together (90..150)
+    int uiSpacing = 120;                // percent: room between the rows of a page (100..160)
+    int uiSliderSize = 1;               // 0 small, 1 standard, 2 large
+
     // ---- profiles
     std::string activeProfile;          // "" = none
     bool appRulesEnabled = true;

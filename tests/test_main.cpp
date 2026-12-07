@@ -1172,6 +1172,24 @@ TEST(macro_settings_json) {
     CHECK(featureByKey("macros") && featureByKey("macros")->id == Feature::Macros);
 }
 
+TEST(ui_look_settings_json) {
+    using namespace mm;
+    GlobalSettings g;
+    CHECK(g.uiTheme == "light" && g.uiScale == 100 && g.uiSpacing == 120 && g.uiSliderSize == 1);
+    g.uiTheme = "dark";
+    g.uiScale = 125;
+    g.uiSpacing = 140;
+    g.uiSliderSize = 2;
+    GlobalSettings r = globalFromJson(toJson(g));
+    CHECK(r.uiTheme == "dark" && r.uiScale == 125 && r.uiSpacing == 140 && r.uiSliderSize == 2);
+    // Unknown and out of range values fall back to something usable.
+    auto bad = json::parse(R"({"uiTheme":"neon","uiScale":400,"uiSpacing":10,"uiSliderSize":-3})").value;
+    GlobalSettings b = globalFromJson(bad);
+    CHECK(b.uiTheme == "light" && b.uiScale == 150 && b.uiSpacing == 100 && b.uiSliderSize == 0);
+    // The look of the window belongs to this computer, not to a profile.
+    for (const auto& k : profileGlobalKeys()) CHECK(k.rfind("ui", 0) != 0);
+}
+
 #ifdef MM_SOURCE_DIR
 // ------------------------------------------------------------------ English UI table
 // Every string the program passes to tr() / trf() needs an entry in lang/en.txt with

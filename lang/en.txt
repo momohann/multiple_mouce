@@ -775,3 +775,25 @@ repeat と end の間に手順がありません。	There are no steps between r
 マクロの名前	Macro name
 「%1」という名前のマクロがありません。「自動操作」ページで作れます。	There is no macro called "%1". You can create it on the Automation page.
 オートクリック・マクロをすべて止める(&X)	Stop all auto clickers and macros(&X)
+設定画面	Window
+この設定画面の見た目	Look of this settings window
+明るい（標準）	Light (standard)
+暗い（ダークモード）	Dark (dark mode)
+Windows の設定に合わせる	Follow Windows
+テーマ	Theme
+設定画面の色を選びます。「Windows の設定に合わせる」は、Windows の個人用設定にあるアプリのモード（ライト / ダーク）に従います。ハイコントラストのときは Windows の配色を使います。	Chooses the colours of the settings window. "Follow Windows" uses the app mode (light / dark) in Windows' personalisation settings. With high contrast on, Windows' colours are used.
+文字と画面の大きさ	Text and control size
+文字と、ボタン・入力欄・一覧をまとめて大きく（小さく）します。文字だけがはみ出すことはありません。ページが画面に入りきらないときは、ホイールやスクロールバーで動かせます。	Makes the text, buttons, boxes and lists larger (or smaller) together, so text never overflows its box. When a page does not fit, scroll it with the wheel or the scroll bar.
+行の間隔（余白）	Row spacing
+設定の行と行のあいだの余白です。広くすると見やすくなり、狭くすると 1 ページに多くの設定が入ります。	The room between the rows of settings. More room is easier to read; less fits more settings on a page.
+小さい	Small
+大きい（つまみやすい）	Large (easier to grab)
+スライダーの大きさ	Slider size
+速さや大きさを決めるスライダーのつまみの大きさです。タッチ操作やペンで使うときは「大きい」が便利です。	The size of the handle of the sliders that set speeds and sizes. "Large" is handy with touch or a pen.
+見本	Sample
+見た目を標準に戻す	Reset the look
+変更はすぐに反映されます。ウィンドウの端をドラッグすると大きさを変えられ、Ctrl+Tab でページを切り替えられます。	Changes apply at once. Drag the edge of the window to resize it; Ctrl+Tab switches pages.
+狭い	Compact
+広い	Roomy
+とても広い	Very roomy
+100 % (標準)	100 % (standard)

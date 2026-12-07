@@ -123,7 +123,16 @@ private:
         PageWindows,
         PageCount
     };
-    enum GlobalPage { GPageBasic, GPageFeatures, GPageCollab, GPageDevices, GPageProfiles, GPageMaintenance, GPageCount };
+    enum GlobalPage {
+        GPageBasic,
+        GPageView,  // the look of this window ("設定画面")
+        GPageFeatures,
+        GPageCollab,
+        GPageDevices,
+        GPageProfiles,
+        GPageMaintenance,
+        GPageCount
+    };
 
     struct Row {
         std::string key;
@@ -159,6 +168,10 @@ private:
 
     // MainWindow.cpp
     void buildFrame();
+    void layoutFrame();            // positions for the window's size (it can be resized)
+    void applyLook(bool initial);  // theme, size, spacing and sliders from the global settings
+    void resizeSliders();
+    void selectTab(int delta);     // Ctrl+Tab / Ctrl+Shift+Tab
     void refreshList();
     void fillTagCombo();
     void onSelectionChanged();
@@ -228,6 +241,7 @@ private:
 
     // MainWindowGlobal.cpp (global pages)
     void buildGlobalBasicPage(HWND page);
+    void buildViewPage(HWND page);
     void buildFeaturesPage(HWND page);
     void buildCollabPage(HWND page);
     void buildDevicesPage(HWND page);
@@ -300,6 +314,8 @@ private:
 
     HWND list_ = nullptr;
     HWND filter_ = nullptr;
+    HWND tagButton_ = nullptr;
+    HWND frameButtons_[4] = {};  // identify, highlight, delete, close (under the list)
     HWND tab_ = nullptr;
     HWND globalTab_ = nullptr;
     HWND tagCombo_ = nullptr;
@@ -389,6 +405,13 @@ private:
     std::map<COLORREF, HBRUSH> brushes_;
     std::set<HWND> headers_;  // section headings (accent colour)
     std::set<HWND> notes_;    // explanations (grey)
+    std::set<HWND> rules_;    // thin lines under headings
+    struct SliderItem {
+        HWND hwnd;
+        int x, y, w;  // design units of the row it was created for
+    };
+    std::vector<SliderItem> sliders_;
+    int sliderSize_ = 1;      // GlobalSettings::uiSliderSize the sliders have
     std::vector<std::string> monitorIds_;  // rows of monitorList_ / absMonitorCombo_ (index 0 = Windows)
     std::vector<TargetRow> targetRows_;    // rows of targetList_
     uint64_t targetGeneration_ = 0;

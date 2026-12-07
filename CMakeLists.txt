@@ -90,6 +90,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/engine/Features.cpp
         src/engine/Macros.cpp
         src/ui/UiKit.cpp
+        src/ui/Theme.cpp
         src/ui/MainWindow.cpp
         src/ui/MainWindowPages.cpp
         src/ui/MainWindowMacros.cpp
