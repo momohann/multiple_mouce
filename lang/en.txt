@@ -1,0 +1,807 @@
+# MultiMouse English user interface.
+# One "Japanese<TAB>English" pair per line (UTF-8). \n is a line break, \t a tab,
+# \\ a backslash. %1..%9 are filled in by the program; keep them (any order).
+# printf formats such as %.0f must stay as they are. Lines starting with # are comments.
+# tests/test_main.cpp checks that every string the program translates is listed here.
+
+# ui/CurveEditor.cpp
+速さ %1 → 倍率 %2	Speed %1 → gain %2
+縦: 倍率　横: 速さ（カウント/回）	Vertical: gain   Horizontal: speed (counts per report)
+
+# ui/DeviceTestWindow.cpp
+左	Left
+右	Right
+中	Middle
+戻る	Back
+進む	Forward
+MultiMouse - デバイステスト	MultiMouse - Device test
+デバイスを動かしたり、ボタン・キーを押したりすると、その行が更新されます。ペン・タッチは位置（0〜1）と筆圧を表示します。	Move a device or press its buttons or keys to update its row. Pens and touch show the position (0 to 1) and the pressure.
+デバイス	Device
+種類	Type
+回/秒	Reports/s
+移動	Movement
+移動の合計	Total movement
+押下中	Held
+押したボタン	Buttons pressed
+ホイール	Wheel
+ペン・タッチ	Pen / touch
+キー	Keys
+リセット	Reset
+閉じる	Close
+キーボード	Keyboard
+ 接触	 contact
+ 近接	 in range
+ 消しゴム	 eraser
+ サイド	 barrel
+デバイス: %1　入力中: %2	Devices: %1   Active: %2
+
+# ui/MainWindow.cpp
+MultiMouse - ポインタ設定（セーフモード）	MultiMouse - Pointer settings (safe mode)
+MultiMouse - ポインタ設定	MultiMouse - Pointer settings
+ポインタ / デバイス	Pointers / devices
+名前・タグ・デバイス名で絞り込み	Filter by name, tag or device
+名前	Name
+状態	Status
+タグ	Tags
+ポインタを持たないデバイスも表示する	Also show devices without a pointer
+タグでハイライト	Highlight by tag
+識別	Identify
+ハイライト	Highlight
+設定を削除	Delete settings
+一般	General
+ボタン	Buttons
+ウィンドウ・タブ	Windows & tabs
+ディスプレイ	Displays
+外観	Appearance
+補助	Assist
+Windows設定	Windows settings
+基本	Basics
+機能	Features
+発表・共同作業	Presenting
+プロファイル	Profiles
+メンテナンス	Maintenance
+⚙ 全体設定	⚙ Global settings
+(未使用) 	(unused) 
+(接触待ち) 	(waiting for contact) 
+使用中	In use
+接続	Connected
+未接続	Not connected
+デバイス: %1	Device: %1
+種類: %1	Type: %1
+設定キー: %1	Settings key: %1
+ペン・タッチは接触(ペン先)が検出されると、接触ごとにポインタと設定が作られます。	For pens and touch, a pointer and its settings are created for each contact when it is first detected.
+※ ペン・タッチの操作自体はWindowsが直接処理します。ここでは表示と割り当て先を設定します。	* Windows handles pen and touch input itself. Here you set how it is shown and which display it maps to.
+マルチポインタを有効にしました	Multiple pointers enabled
+マルチポインタを無効にしました（通常のマウスに戻りました）	Multiple pointers disabled (back to the normal mouse)
+「%1」の設定を削除しますか？\n接続中のデバイスは次に使ったときに初期設定で作り直されます。	Delete the settings of "%1"?\nA connected device gets new default settings the next time it is used.
+カーソル・画像 (*.cur;*.ani;*.ico;*.png;*.bmp;*.gif)	Cursors and images (*.cur;*.ani;*.ico;*.png;*.bmp;*.gif)
+すべてのファイル	All files
+タブ「%1」	Tab "%1"
+「%1」	"%1"
+すべてのポインタがどのウィンドウ・ディスプレイにも移動できるようにしました。もう一度選ぶと元の制限に戻ります。	All pointers can now move to any window and display. Choose this again to restore the limits.
+ウィンドウ・ディスプレイの制限を元に戻しました。	Window and display limits restored.
+補助サービスが使っているプログラムが古いままです（ロック画面・管理者のウィンドウでの表示に使われます）。今すぐ更新しますか？（管理者の確認が必要です）	The helper service still uses an older copy of the program (it shows the pointers on the lock screen and over administrator windows). Update it now? (Administrator approval is required.)
+ロック画面、タスクマネージャーなどの管理者のウィンドウ、タスクバーの上でもポインタを正しく表示・操作するには、MultiMouse の補助サービスが必要です（管理者の確認が必要です）。\n\n今すぐ有効にしますか？（後から「全体設定」の「メンテナンス」でも変更できます）	To show and use the pointers on the lock screen, over administrator windows such as Task Manager, and over the taskbar, MultiMouse needs its helper service (administrator approval is required).\n\nTurn it on now? (You can change this later under Global settings > Maintenance.)
+セーフモード（ポインタの機能は停止中）	Safe mode (pointer features stopped)
+無効	Disabled
+動作中	Running
+一時停止中（ロック画面・UACの画面）	Paused (lock screen or UAC prompt)
+管理者	Administrator
+UI Access	UI Access
+標準	Standard
+状態: %1    デバイス: %2    表示中のポインタ: %3    権限: %4	Status: %1    Devices: %2    Pointers shown: %3    Rights: %4
+プロファイル: %1	Profile: %1
+名前を表示: %1    メニュー: %2	Show names: %1    Menu: %2
+状態: %1	Status: %1
+（プログラムの更新が必要）	 (program update needed)
+（再起動で有効）	 (takes effect after a restart)
+オンにする	Turn on
+更新する	Update
+設定を反映	Apply
+ロック画面・サインイン画面でのポインタ表示をオフにしますか？	Stop showing the pointers on the lock and sign-in screens?
+ロック画面（Windows キー + L）・サインイン画面・管理者のウィンドウ・タスクバーの上でも、マウスごとのポインタが表示されます。\n画像カーソルは Program Files 内にコピーしたものを使います。	Each mouse's pointer is also shown on the lock screen (Windows key + L), the sign-in screen, administrator windows and the taskbar.\nImage cursors are copied into Program Files and used from there.
+MultiMouse を再起動して有効にします。	Restart MultiMouse to apply this.
+管理者権限のウィンドウ	Administrator window
+管理者として実行中のウィンドウはクリックできません。「全体設定」の「メンテナンス」で補助サービスをオンにしてください。	Windows running as administrator cannot be clicked. Turn on the helper service under Global settings > Maintenance.
+管理者のウィンドウ	Administrator window
+タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。「メンテナンス」の補助サービスを更新して MultiMouse を再起動すると、そのまま使えます。	Over administrator windows such as Task Manager the normal mouse is used for now. Update the helper service under Maintenance and restart MultiMouse to keep using the pointers there.
+タスクマネージャーなど管理者のウィンドウの上では、一時的に通常のマウスに戻しています。「メンテナンス」で補助サービスをオンにすると、そのまま使えます。	Over administrator windows such as Task Manager the normal mouse is used for now. Turn on the helper service under Maintenance to keep using the pointers there.
+マウスフックを登録できませんでした。ポインタは表示されますが、実カーソルも同時に動きます。	The mouse hook could not be installed. The pointers are shown, but the real cursor moves as well.
+応答が遅れたため一時的に通常のマウスに戻しました。	Switched back to the normal mouse for a moment because input was delayed.
+Windows がマウスフックを何度も外したため、クリックが別のポインタやペンの位置に届かないよう、通常のマウスに戻しました。\n「全体設定」で有効にし直すと再試行します。	Windows kept removing the mouse hook, so the normal mouse was restored to keep clicks from landing at another pointer or the pen.\nTurn multiple pointers on again in Global settings to retry.
+このPCでは、実カーソルを止めた状態でデバイスごとの入力(Raw Input)を受け取れませんでした。\n安全のため通常のマウスに戻しました。「メンテナンス」の「診断情報を保存」で作ったファイルを添えて報告してください。\n「全体設定」で有効にし直すと再試行します。	On this PC, per-device input (Raw Input) did not arrive while the real cursor was held.\nThe normal mouse was restored to be safe. Please report this with the file made by "Save diagnostics" under Maintenance.\nTurn multiple pointers on again in Global settings to retry.
+書き込みモード	Drawing mode
+左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終了します。	Left button draws, right button erases, middle button clears everything. Press Esc or the hotkey to finish.
+
+# ui/MainWindowGlobal.cpp
+マルチポインタを有効にする	Enable multiple pointers
+Windowsの実カーソルを隠す（推奨）	Hide the real Windows cursor (recommended)
+アプリ独自のカーソルが出ているときは、そこにあるポインタを隠す（ゲームなど）	Hide the pointer where an app shows its own cursor (games etc.)
+すべてのポインタの名前を常に表示する（オフ: 「識別」ボタン・キーで数秒表示）	Always show the names of all pointers (off: shown for a few seconds by Identify)
+同時操作	Simultaneous use
+ハイブリッド: 同時押しはタッチ操作として送る	Hybrid: simultaneous presses are sent as touch input
+マウスのみ: 同時押しは無視する	Mouse only: simultaneous presses are ignored
+ホバーの保持時間	Hover hold time
+同時に動かしたとき、直前に動かしたポインタがこの時間だけホバーを保持します。	When pointers move at the same time, the one moved last keeps the hover for this long.
+別のポインタ同士の素早いクリックをダブルクリックにしない	Don't turn quick clicks by different pointers into a double-click
+デバイスのない入力（タッチパッド・リモート操作・他ソフト）を専用ポインタにする	Give input without a device (touchpad, remote control, other software) its own pointer
+ペン・タッチの接触ごとにポインタを表示する	Show a pointer for each pen or touch contact
+Windowsの起動時に開始する	Start with Windows
+起動時は設定画面を開かずにトレイに常駐する	Start in the tray without opening the settings window
+ホットキー	Hotkeys
+有効/無効の切替	Enable / disable
+全ポインタをハイライト	Highlight all pointers
+名前を表示 (識別)	Show names (identify)
+メニューを開く	Open the menu
+書き込み・スポットライトなどのホットキーは「発表・共同作業」ページにあります。空欄にすると使いません。	Hotkeys for drawing, the spotlight and so on are on the Presenting page. Leave a box empty to not use it.
+表示言語	Language
+自動（Windowsの表示言語）	Automatic (Windows display language)
+再起動して反映	Restart to apply
+言語の変更は MultiMouse の再起動後に反映されます。	A language change takes effect after MultiMouse restarts.
+英語の表示ファイル（lang\\en.txt）がありません。セットアップで「英語の表示」を追加すると English を選べます。	The English text file (lang\\en.txt) is not installed. Add "English UI" in the setup to choose English.
+使う機能	Features in use
+チェックを外した機能は、設定画面に表示されず動作もしません。	Unchecked features are hidden from the settings and do not run.
+チェックを外した機能は、設定画面に表示されず動作もしません。「未インストール」の機能はセットアップで追加できます。	Unchecked features are hidden from the settings and do not run. Features that are "Not installed" can be added with the setup.
+分類	Group
+セットアップで機能を追加・削除...	Add or remove features with the setup...
+すべてオン	Turn all on
+ポータブル版: すべての機能が入っています。	Portable edition: all features are included.
+一部の機能だけがインストールされています。	Only some features are installed.
+インストール版: 機能の追加・削除はセットアップで行います。	Installed edition: add or remove features with the setup.
+未インストール	Not installed
+オン	On
+オフ	Off
+（試験的）	 (experimental)
+この機能はインストールされていません。「セットアップで機能を追加・削除」から追加してください。	This feature is not installed. Add it with "Add or remove features with the setup".
+ポインタを集める	Gather pointers
+今すぐ集める	Gather now
+すべてのマウスのポインタを、実カーソルのある画面の周りに集めます。	Brings the pointers of all mice together around the real cursor.
+書き込みモードの開始/終了	Start / stop drawing
+線の太さ	Line width
+書き込みモードを終えても絵を残す	Keep the drawing after drawing mode ends
+絵をすべて消す	Clear the drawing
+スポットライト	Spotlight
+スポットライトの表示/非表示	Show / hide the spotlight
+明るい範囲の半径	Spotlight radius
+周りの暗さ	Dimming
+拡大鏡	Magnifier
+拡大鏡の表示/非表示	Show / hide the magnifier
+倍率	Zoom
+大きさ	Size
+優先ポインタ以外を止める	Lock other pointers
+ほかのポインタのクリックを禁止/解除	Block / allow clicks of the other pointers
+優先ポインタの保持時間	Priority hold time
+実カーソルを持っているポインタと、タッチに変換・無視されたクリックを表示する	Show which pointer has the real cursor, and clicks that were converted to touch or ignored
+キーボードをポインタと組にする（試験的）	Pair keyboards with pointers (experimental)
+組にするキーボードは各ポインタの「補助」タブで選びます。組にしたキーボードの入力は、そのポインタが使っているウィンドウに送られます。	Choose the keyboard for each pointer on its Assist tab. Input from a paired keyboard goes to the window that pointer is using.
+ペン優先	Pen priority
+ペンを使っている間はマウスのポインタを薄くする	Fade mouse pointers while the pen is in use
+薄くしたときの不透明度	Faded opacity
+ペンを使っている間はマウスのクリックを無視する	Ignore mouse clicks while the pen is in use
+タッチ	Touch
+指ごとにポインタを表示する（オフ: 最初の指だけ）	Show a pointer for each finger (off: first finger only)
+ペンを使っている間はタッチを無視する（手のひらの誤操作防止）	Ignore touch while the pen is in use (palm rejection)
+ゲームパッド	Gamepad
+Xbox 互換のゲームパッドをポインタとして使う	Use Xbox-compatible gamepads as pointers
+速さ	Speed
+スティックの遊び	Stick dead zone
+左スティック: 移動　右スティック: スクロール　A: 左クリック　B: 右クリック　X: 中クリック　LB / RB: 戻る / 進む。ポインタの見た目などは左のリストのゲームパッドで設定します。	Left stick: move   Right stick: scroll   A: left click   B: right click   X: middle click   LB / RB: back / forward. Set the look of the pointer by choosing the gamepad in the list on the left.
+選んだプロファイルに切り替える	Switch to the selected profile
+今の設定を新しい名前で保存	Save the current settings as a new profile
+選んだプロファイルに上書き保存	Overwrite the selected profile
+名前を変更	Rename
+削除	Delete
+プロファイルを使わない	Don't use a profile
+プロファイルには全ポインタの設定と動作の設定が入ります（ホットキー・機能・言語などは共通）。使用中のプロファイルへの変更は自動で保存されます。	A profile holds the settings of all pointers and their behavior (hotkeys, features, language and so on are shared). Changes to the active profile are saved automatically.
+アプリごとの自動切り替え	Switch automatically by app
+前面のアプリに合わせて切り替える	Switch to match the foreground app
+アプリ	App
+ウィンドウ名に含む文字	Window title contains
+ウィンドウ名	Window title
+直前の前面アプリを入力	Use the last foreground app
+追加	Add
+変更	Change
+どれにも当てはまらないとき	When no rule matches
+設定のバックアップ	Settings backup
+今すぐバックアップ	Back up now
+バックアップから戻す...	Restore from a backup...
+書き出し...	Export...
+読み込み...	Import...
+自動バックアップの数	Automatic backups to keep
+しない	Off
+%.0f 個まで	Up to %.0f
+トラブル対策	Troubleshooting
+診断情報を保存...	Save diagnostics...
+デバイステスト...	Device test...
+いまはセーフモードです（ポインタの機能は止まっています）。	Safe mode is on (the pointer features are stopped).
+Shift キーを押しながら起動すると、ポインタの機能を止めたセーフモードで起動します。	Hold Shift while starting MultiMouse to start in safe mode, with the pointer features stopped.
+通常モードで再起動	Restart normally
+セーフモードで再起動	Restart in safe mode
+アップデート	Updates
+更新情報の URL	Update info URL
+自動で確認する（数時間ごと）	Check automatically
+空欄: GitHub の %1（%2 ブランチ）の version.json	Empty: version.json on GitHub, %1 (branch %2)
+GitHub のトークン	GitHub token
+非公開のときだけ	Private repositories only
+非公開のリポジトリ用（読み取り権限のトークン、暗号化して保存）	Private repositories only: a read-only token (stored encrypted)
+今すぐ確認	Check now
+ファイルから更新...	Update from a file...
+補助サービス（ロック画面・管理者のウィンドウ・タスクバー）	Helper service (lock screen, administrator windows, taskbar)
+オフにする	Turn off
+ロック画面・UAC、タスクマネージャーなど管理者のウィンドウ、タスクバーの上でもポインタを表示・操作できるようにします（管理者の確認が必要）。設定を変えたら「設定を反映」を押してください。	Lets you see and use the pointers on the lock screen and UAC prompts, over administrator windows such as Task Manager, and over the taskbar (administrator approval required). Press Apply after changing settings.
+権限: 	Rights: 
+標準（管理者のウィンドウの上では通常のマウスに戻ります）	Standard (the normal mouse is used over administrator windows)
+管理者として再起動	Restart as administrator
+アンインストール…	Uninstall...
+設定フォルダを開く	Open the settings folder
+ログフォルダを開く	Open the log folder
+
+# ui/MainWindowPages.cpp
+このページの機能はインストールされていないか、「全体設定」の「機能」でオフになっています。	The features on this page are not installed or are turned off under Global settings > Features.
+タグ (カンマ区切り)	Tags (comma separated)
+例: 左手, プレイヤー2, 会議室	e.g. left hand, player 2, meeting room
+メモ	Notes
+このポインタを有効にする（オフ: このデバイスの入力を無視）	Enable this pointer (off: ignore this device's input)
+※ ゲーム・動画がカーソルを隠したときの表示は「ウィンドウ・タブ」タブで設定します。	* What to show when a game or video hides the cursor is set on the Windows & tabs tab.
+※ ロック画面・サインイン画面での表示は、「全体設定」の「メンテナンス」で設定します。	* Showing the pointers on the lock and sign-in screens is set under Global settings > Maintenance.
+デバイス情報	Device information
+外観・動作を初期値に戻す	Reset look and behavior
+このポインタをハイライト	Highlight this pointer
+速度モード	Speed mode
+Windowsの設定に従う（ドライバ）	Follow Windows settings (driver)
+マウス本体のDPIに従う（オンボードメモリ）	Follow the mouse's own DPI (onboard memory)
+カスタム	Custom
+加速カーブ（自分で描く）	Acceleration curve (draw your own)
+Windowsの「ポインターの速度」と「ポインターの精度を高める」で動きます。値は「Windows設定」タブでポインタごとに上書きできます。	Moves by the Windows "Pointer speed" and "Enhance pointer precision" settings. You can override them per pointer on the Windows settings tab.
+マウスが報告した移動量をそのまま1:1で使います。速度はマウス本体（オンボードメモリ/メーカー製ツール）で設定したDPIで決まります。加速はかかりません。	Uses the movement reported by the mouse 1:1. The speed is the DPI set in the mouse itself (onboard memory or the maker's tool). No acceleration.
+下の感度・加速で自由に調整します。	Adjust freely with the sensitivity and acceleration below.
+下のグラフで、動かす速さごとの倍率を描きます。点はドラッグで移動、ダブルクリックで追加、右クリックで削除できます。	Draw the gain for each movement speed in the graph below. Drag a point to move it, double-click to add one, right-click to remove one.
+加速カーブの編集機能がオフのため、Windowsの設定で動きます。	The curve editor feature is off, so the Windows settings are used.
+感度	Sensitivity
+加速	Acceleration
+加速開始 (カウント)	Acceleration starts at (counts)
+最大倍率	Maximum gain
+横方向の倍率	Horizontal gain
+縦方向の倍率	Vertical gain
+左右の動きを反転する	Invert left/right movement
+上下の動きを反転する	Invert up/down movement
+※ 絶対座標デバイス（ペンタブレットのマウスモード等）には速度設定は適用されません。	* Speed settings do not apply to absolute devices (such as pen tablets in mouse mode).
+加速カーブ	Acceleration curve
+縦方向は別のカーブにする	Separate curve for vertical movement
+横(X)のカーブ	Horizontal (X) curve
+縦(Y)のカーブ	Vertical (Y) curve
+初期値に戻す	Reset
+横軸: 1回の報告の移動量\n縦軸: 倍率（1 = そのまま）	Horizontal axis: movement per report\nVertical axis: gain (1 = unchanged)
+ボタンの割り当て	Button mapping
+左ボタン	Left button
+右ボタン	Right button
+中ボタン（ホイール）	Middle button (wheel)
+戻るボタン (X1)	Back button (X1)
+進むボタン (X2)	Forward button (X2)
+標準（そのボタンの動作）	Default (the button's own action)
+左クリック	Left click
+右クリック	Right click
+中クリック	Middle click
+ダブルクリック	Double-click
+コピー (Ctrl+C)	Copy (Ctrl+C)
+貼り付け (Ctrl+V)	Paste (Ctrl+V)
+切り取り (Ctrl+X)	Cut (Ctrl+X)
+元に戻す (Ctrl+Z)	Undo (Ctrl+Z)
+やり直し (Ctrl+Y)	Redo (Ctrl+Y)
+キー操作…	Keys...
+自動スクロール	Autoscroll
+マウスジェスチャー	Mouse gesture
+無効（何もしない）	Disabled (do nothing)
+例: Ctrl+Shift+T	e.g. Ctrl+Shift+T
+キー操作の例: Ctrl+Shift+T / Alt+Left / F5 / Win+D	Key examples: Ctrl+Shift+T / Alt+Left / F5 / Win+D
+「%1」はキー操作として認識できません。	"%1" is not a key combination that can be sent.
+縦スクロールを反転する	Invert vertical scrolling
+横スクロールを反転する	Invert horizontal scrolling
+自動スクロールの速さ	Autoscroll speed
+「自動スクロール」を割り当てたボタンを押して動かすと、その方向へスクロールし続けます。クリックで開始してもう一度押すと止まり、押したまま動かして離しても止まります。	Press the button mapped to Autoscroll and move to keep scrolling in that direction. Click to start and press again to stop, or hold, move and release.
+軌跡と動作名を表示する	Show the trail and the action name
+ジェスチャー	Gesture
+動作	Action
+選んだジェスチャーの動作	Action for the selected gesture
+なし	None
+最小化	Minimize
+最大化 / 元に戻す	Maximize / restore
+ウィンドウを閉じる	Close the window
+デスクトップを表示	Show the desktop
+前のウィンドウへ	Previous window
+例: Ctrl+W	e.g. Ctrl+W
+「マウスジェスチャー」を割り当てたボタンを押したまま、形を描くように動かして離します。	Hold the button mapped to Mouse gesture, draw the shape and release.
+（なし）	(none)
+共同作業	Collaboration
+見るだけのポインタにする（クリック・スクロールをしない）	View-only pointer (does not click or scroll)
+優先ポインタにする（先生用: 使っている間はほかのポインタがクリックできない）	Priority pointer (for a teacher: while it is used, other pointers cannot click)
+アクセシビリティ	Accessibility
+動かさないと隠す	Hide when idle
+%.0f 秒後	After %.0f s
+止めるとクリックする（滞留クリック）	Click when the pointer stops (dwell click)
+止める時間	Dwell time
+%.1f 秒	%.1f s
+揺れの許容範囲	Movement tolerance
+クリック音	Click sound
+カチッ	Click
+ピッ	Beep
+ポン	Pop
+ベル	Bell
+WAVファイル	WAV file
+ファイル...	File...
+WAVファイル (*.wav)	WAV files (*.wav)
+（未選択）	(none selected)
+音量	Volume
+試聴	Play
+キーボード（試験的）	Keyboard (experimental)
+組にするキーボード	Paired keyboard
+一覧を更新	Refresh list
+「全体設定」の「発表・共同作業」でキーボードの組み合わせをオンにすると、このキーボードの入力はこのポインタが使っているウィンドウに送られます。	When keyboard pairing is turned on under Global settings > Presenting, input from this keyboard goes to the window this pointer is using.
+ペン	Pen
+筆圧でポインタの大きさを変える	Size the pointer by pen pressure
+最小	Minimum
+最大	Maximum
+消しゴム側は消しゴムの見た目にする	Show an eraser for the eraser end
+色...	Color...
+このポインタを録画・画面共有に映さない（Windows 10 2004 以降）	Hide this pointer from recordings and screen sharing (Windows 10 2004 or later)
+（未接続のキーボード）	(keyboard not connected)
+このポインタが使うウィンドウ・タブ	Window and tab used by this pointer
+Windows標準の動作（このポインタでクリックしたウィンドウ・タブを使う）	Windows default (use the window and tab this pointer clicked)
+指定したウィンドウ・タブを使う	Use a specific window and tab
+開いているウィンドウとタブ（選ぶと下の欄に入ります）	Open windows and tabs (choose one to fill in the boxes below)
+ウィンドウ / タブ	Window / tab
+アプリ（実行ファイル名）	App (program file name)
+タブ名に含む文字	Tab title contains
+空欄は「指定なし」。一部の文字だけでも構いません（例: 会議）。	An empty box means any. Part of the text is enough (e.g. meeting).
+ポインタの移動をこのウィンドウの中に制限する	Keep the pointer inside this window
+ゲーム・動画がカーソルを隠したとき	When a game or video hides the cursor
+別のウィンドウを使っているときだけ表示する（推奨）	Show only while using another window (recommended)
+常に表示する	Always show
+表示しない（Windowsのカーソルと同じ）	Don't show (like the Windows cursor)
+同じウィンドウの別のタブを使っているときは、別のウィンドウとはみなしません。	Another tab of the same window does not count as another window.
+　　└ タブ: 	    └ Tab: 
+（表示中）	 (shown)
+指定したウィンドウが見つかりません（開くと自動的に使われます）。	The window was not found (it is used automatically when it opens).
+ウィンドウを探しています…	Looking for the window...
+使用中のウィンドウ: なし（このポインタでウィンドウをクリックすると決まります）	Window in use: none (set by clicking a window with this pointer)
+使用中のウィンドウ: 	Window in use: 
+\r\n（ゲーム・動画がカーソルを隠しているため、いまは表示していません）	\r\n(Not shown now because a game or video hides the cursor.)
+このポインタはまだ使われていません。	This pointer has not been used yet.
+(未接続) 	(not connected) 
+Windowsの設定に従う	Follow Windows settings
+このポインタが使うディスプレイ	Displays used by this pointer
+すべてのディスプレイを移動できる（Windows標準の動作）	Can move on all displays (Windows default)
+チェックしたディスプレイの中だけを移動する	Move only on the checked displays
+絶対座標デバイスの割り当て先	Mapping of absolute devices
+液晶タブレット・ペン・タッチパネル・マウスモードのタブレットの入力範囲を割り当てるディスプレイ	Display for the input area of pen displays, pens, touch screens and tablets in mouse mode
+※ 「Windowsの設定に従う」は、コントロールパネルの「タブレットPC設定」で行った割り当てを使います。	* "Follow Windows settings" uses the mapping made in Control Panel > Tablet PC Settings.
+画面の端	Screen edges
+端での動き	At the edges
+端で止まる（Windows標準）	Stop at the edge (Windows default)
+反対側の端から出てくる（ループ）	Come out at the opposite edge (wrap around)
+ディスプレイの境目で引っかかる	Stick at display borders
+引っかかりの強さ	Sticky distance
+ループは、このポインタが使えるディスプレイ全体の外周で働きます。引っかかりは、ディスプレイの境目を越えるときにこの距離だけ余分に押す必要があります。ウィンドウの中に制限しているときは働きません。	Wrapping works at the outer edges of all displays this pointer may use. With sticky borders you push this much further to cross from one display to the next. Neither works while the pointer is kept inside a window.
+通常の選択	Normal select
+ヘルプの選択	Help select
+バックグラウンドで作業中	Working in background
+待ち状態	Busy
+領域選択	Precision select
+テキスト選択	Text select
+手書き	Handwriting
+利用不可	Unavailable
+上下に拡大/縮小	Vertical resize
+左右に拡大/縮小	Horizontal resize
+斜めに拡大/縮小 1	Diagonal resize 1
+斜めに拡大/縮小 2	Diagonal resize 2
+代替選択	Alternate select
+リンクの選択	Link select
+場所の選択	Location select
+人の選択	Person select
+ドラッグ中	Dragging
+（通常の選択と同じ）	(same as Normal select)
+（標準）	(default)
+形状	Shape
+Windows のポインター	Windows pointer
+矢印	Arrow
+円	Circle
+十字	Cross
+点	Dot
+塗りの色	Fill color
+変更...	Change...
+縁取りの色	Outline color
+サイズ	Size
+不透明度	Opacity
+このポインタの名前を常に表示する（ふだんは「識別」で表示）	Always show this pointer's name (normally shown by Identify)
+高DPIのディスプレイでは大きく表示する	Show larger on high-DPI displays
+状態ごとの画像	Images per state
+画像	Image
+画像を選択...	Choose image...
+標準に戻す	Use default
+すべて標準に戻す	All to default
+ホットスポット X	Hotspot X
+画像を選んでいない状態は、上の「形状」で表示します（「Windows のポインター」なら Windows の標準の画像をこのポインタの色で表示）。対応形式: .cur / .ani(1コマ目) / .ico / .png / .bmp / .gif。.cur/.ani はファイル内のホットスポットを使い、PNG 等はクリック位置を画像の左上からのピクセルで指定します。	States without an image use the Shape above ("Windows pointer" shows the standard Windows image in this pointer's colors). Formats: .cur / .ani (first frame) / .ico / .png / .bmp / .gif. .cur and .ani use the hotspot in the file; for PNG and the others, give the click point in pixels from the image's top left.
+スタイル	Style
+リング	Ring
+ハロー（塗りつぶし）	Halo (filled)
+色	Color
+濃さ	Strength
+半径	Radius
+アニメーション時間	Animation time
+ハイライトするタイミング	When to highlight
+常にハイライトする	Always highlight
+クリックしたときに波紋を表示する	Show ripples on clicks
+しばらく止まっていた後に動かしたら点滅する	Flash when moved after a pause
+停止とみなす時間	Pause length
+%.0f 秒	%.0f s
+Ctrlキーを押して離すと位置を表示する（■ = Windowsの設定に従う）	Show the position when Ctrl is pressed and released (■ = follow the Windows setting)
+今すぐハイライト	Highlight now
+左のリストの「タグでハイライト」で、同じタグのポインタをまとめて強調できます。	Use "Highlight by tag" in the list on the left to highlight all pointers with the same tag.
+このポインタだけに適用する Windows のマウス設定	Windows mouse settings for this pointer only
+チェックボックスの ■ (中間状態) と「上書き」なしは、Windowsの現在の設定を使います。	A ■ (indeterminate) check box, or no "Override", uses the current Windows setting.
+上書き	Override
+主と副のボタンを切り替える	Switch primary and secondary buttons
+ダブルクリックの速度	Double-click speed
+クリックロックを使う（ボタンを押し続けると押しっぱなしになる）	Turn on ClickLock (holding a button down locks it)
+クリックロックまでの時間	ClickLock delay
+ポインターの速度	Pointer speed
+ポインターの精度を高める（加速）	Enhance pointer precision (acceleration)
+ホイールのスクロール行数	Wheel scroll lines
+1画面ずつ	One screen at a time
+画面	One screen
+ 行	 lines
+横スクロールの文字数	Horizontal scroll characters
+ 文字	 characters
+ポインターの軌跡	Pointer trails
+文字の入力中にポインターを非表示にする	Hide pointer while typing
+Ctrlキーを押すとポインターの位置を表示する	Show location of pointer when I press the Ctrl key
+※ 実行中は Windows 全体のクリックロック・軌跡・Ctrlでの位置表示を一時的にオフにし、ポインタごとに再現します（終了時に元へ戻ります）。	* While MultiMouse runs, the system-wide ClickLock, trails and Ctrl location settings are turned off and reproduced per pointer (restored on exit).
+
+# ui/MainWindowTools.cpp
+（使用中）	 (active)
+使用中のプロファイル: なし	Active profile: none
+使用中のプロファイル: %1	Active profile: %1
+切り替えない	Don't switch
+プロファイル %1	Profile %1
+「%1」はすでにあります。今の設定で上書きしますか？	"%1" already exists. Overwrite it with the current settings?
+「%1」を今の設定で上書きしますか？	Overwrite "%1" with the current settings?
+一覧でプロファイルを選び、「名前」に新しい名前を入力してください。	Choose a profile in the list and type the new name in the Name box.
+その名前は使えません（同じ名前のプロファイルがあります）。	That name cannot be used (a profile with that name exists).
+プロファイル「%1」を削除しますか？\n（今の設定はそのまま残ります。このプロファイルを使う自動切り替えも削除されます）	Delete the profile "%1"?\n(The current settings stay as they are. Automatic switches to this profile are deleted too.)
+（すべて）	(any)
+先にプロファイルを作ってから選んでください。	Create a profile first, then choose it.
+アプリ（実行ファイル名）かウィンドウ名に含む文字を入力してください。	Enter an app (program file name) or text from the window title.
+切り替えたいアプリを一度前面にしてから、もう一度押してください。	Bring the app to the front once, then press this again.
+バックアップを作成できませんでした。	The backup could not be created.
+設定ファイル (*.json)	Settings files (*.json)
+書き出せませんでした。	The file could not be written.
+設定を書き出しました。\n%1	Settings exported.\n%1
+ファイルを読めませんでした。	The file could not be read.
+MultiMouse の設定ファイルではないか、壊れています。	This is not a MultiMouse settings file, or it is damaged.
+今の設定を次のファイルの内容に置き換えます。\n%1\n\n今の設定は先にバックアップします。続けますか？	The current settings will be replaced by this file:\n%1\n\nThe current settings are backed up first. Continue?
+設定を読み込みました。	Settings imported.
+zip ファイル (*.zip)	Zip files (*.zip)
+診断情報を保存できませんでした。	The diagnostics could not be saved.
+診断情報を保存しました。\n%1\n\n不具合の報告に添付してください（設定とログが入っています）。フォルダを開きますか？	Diagnostics saved.\n%1\n\nAttach this file to your bug report (it contains your settings and logs). Open the folder?
+「更新情報の URL」を入力してください（https:// で始まる JSON の URL）。	Enter the update info URL (a JSON URL starting with https://).
+確認しています…	Checking...
+更新情報の形式が正しくありません。	The update information is not valid.
+確認できませんでした: %1	Could not check: %1
+更新を確認できませんでした。\n%1	Could not check for updates.\n%1
+最新のバージョンです（%1）。	You have the latest version (%1).
+新しいバージョン %1 があります（今は %2）。	Version %1 is available (you have %2).
+新しいバージョン %1 があります（今は %2）。「今すぐ確認」から更新できます。	Version %1 is available (you have %2). Use "Check now" to update.
+新しいバージョン %1 があります	Version %1 is available
+新しいバージョン %1 があります（メンテナンス／トレイメニューから更新）	Version %1 is available (update from Maintenance or the tray menu)
+MultiMouse %1 があります	MultiMouse %1 is available
+%1 に新しいバージョンが公開されています（今は %2）。ここをクリックすると更新します。	A new version is published on %1 (you have %2). Click here to update.
+GitHub の %1（%2 ブランチ）	GitHub %1 (branch %2)
+GitHub のリポジトリが非公開の場合は、「GitHub のトークン」を設定してください。	If the GitHub repository is private, enter a "GitHub token".
+トークンでこのリポジトリ・ブランチを読めません。トークンの対象と権限を確認してください。	The token cannot read this repository or branch. Check which repositories it covers and its permissions.
+トークンが無効か、期限が切れています。	The token is invalid or has expired.
+MultiMouse の新しいバージョン %1 があります（今は %2）。\n\n%3\n\n今すぐダウンロードして更新しますか？\n［いいえ］あとで　［キャンセル］このバージョンは知らせない	MultiMouse %1 is available (you have %2).\n\n%3\n\nDownload and update now?\n[No] Later   [Cancel] Skip this version
+ダウンロードしています…	Downloading...
+ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。	The downloaded file is damaged (SHA-256 does not match).
+ダウンロードしたファイルを保存できませんでした。	The downloaded file could not be saved.
+ダウンロードできませんでした: %1	Download failed: %1
+更新をダウンロードできませんでした。\n%1	The update could not be downloaded.\n%1
+セットアップを起動しました。	The setup was started.
+MultiMouse のプログラム (*.exe)	MultiMouse programs (*.exe)
+インストール版はセットアップ（MultiMouse-Setup.exe）で更新してください。	Update the installed edition with the setup (MultiMouse-Setup.exe).
+このプログラムを次のファイルで置き換えて再起動します。\n%1\n\n続けますか？	This program will be replaced by this file and restarted:\n%1\n\nContinue?
+このフォルダに書き込めないため更新できませんでした。	Could not update because this folder is not writable.
+ファイルをコピーできませんでした。	The file could not be copied.
+セットアップを起動できませんでした。	The setup could not be started.
+セーフモードでは入力を読み取らないため、デバイステストは使えません。	The device test is not available in safe mode, which does not read input.
+バックアップはまだありません。	No backups yet.
+最新のバックアップ: %1（全 %2 個）	Latest backup: %1 (%2 in total)
+現在のバージョン: %1	Current version: %1
+
+# ui/Tray.cpp
+MultiMouse (無効)	MultiMouse (disabled)
+MultiMouse (動作中)	MultiMouse (running)
+MultiMouse (停止中: ロック画面・UAC・セーフモード)	MultiMouse (stopped: lock screen, UAC or safe mode)
+設定を開く(&S)	&Settings
+有効(&E)	&Enabled
+ポインタの名前を表示(&N)	Show pointer &names
+すべてのポインタをハイライト(&H)	&Highlight all pointers
+ポインタを集める(&G)	&Gather pointers
+書き込みモード(&D)	&Drawing mode
+書き込みをすべて消す(&C)	&Clear the drawing
+スポットライト(&L)	Spot&light
+拡大鏡(&Z)	Magnifier (&Z)
+優先ポインタ以外のクリックを止める(&P)	Block clicks except the &priority pointer
+（プロファイルを使わない）	(no profile)
+プロファイル(&R)	P&rofiles
+ウィンドウ・ディスプレイの制限を一時的に解除(&U)	Temporarily &unlock window and display limits
+(ポインタがありません)	(no pointers)
+使用するウィンドウ・タブ: 	Window and tab: 
+標準（固定しない）	Default (not pinned)
+固定しない（どのウィンドウでも使える）(&S)	Don't pin (use any window) (&S)
+「%1」に固定(&F)	Pin to "%1" (&F)
+ウィンドウの外に出さない(&C)	&Confine to the window
+すべてのディスプレイで使えるようにする(&D)	Allow all &displays
+このポインタを使う(&E)	&Enable this pointer
+ウィンドウ・タブの設定を開く(&O)...	&Open window and tab settings...
+（未接続）	 (not connected)
+ポインタごとのウィンドウ・タブ(&W)	&Windows and tabs per pointer
+デバイステスト(&T)...	Device &test...
+終了(&X)	E&xit
+
+# ui/UiKit.cpp
+マウス	Mouse
+絶対座標	Absolute
+タッチパッド	Touchpad
+合成入力	Synthetic input
+
+# platform/AppWindows.cpp
+デスクトップ	Desktop
+
+# platform/Maintenance.cpp
+転送先が多すぎます。	Too many redirects.
+URL の形式が正しくありません。	The URL is not valid.
+https:// で始まる URL だけを使えます。	Only URLs starting with https:// can be used.
+通信を開始できませんでした。	Could not start the connection.
+サーバーがエラーを返しました（HTTP %1）。	The server returned an error (HTTP %1).
+ダウンロード中に接続が切れました。	The connection was lost during the download.
+ファイルが大きすぎます。	The file is too large.
+接続できませんでした（エラー %1）。	Could not connect (error %1).
+
+# platform/Monitors.cpp
+ (メイン)	 (main)
+
+# platform/SecureDesktop.cpp
+停止中（サービスが動いていません）	Stopped (the service is not running)
+開始中	Starting
+オン（サービス実行中）	On (service running)
+不明	Unknown
+完了しました。	Done.
+管理者権限がありません。	Administrator rights are missing.
+プログラムを Program Files にコピーできませんでした。	The program could not be copied to Program Files.
+設定または画像をコピーできませんでした。	The settings or images could not be copied.
+サービスを登録または開始できませんでした。	The service could not be registered or started.
+引数が正しくありません。	Invalid arguments.
+失敗しました。	Failed.
+
+# app/App.cpp
+入力エンジンを開始できませんでした。	The input engine could not be started.
+セーフモードで起動しました。ポインタの機能は動いていません（マウスは通常どおり使えます）。\n\n設定の確認・バックアップからの復元・診断情報の保存ができます。元に戻すには「全体設定」の「メンテナンス」で「通常モードで再起動」を押してください。	Started in safe mode. The pointer features are not running (the mouse works as usual).\n\nYou can check the settings, restore a backup and save diagnostics. To go back, press "Restart normally" under Global settings > Maintenance.
+再起動できませんでした。MultiMouse を終了してもう一度起動してください。	Could not restart. Exit MultiMouse and start it again.
+補助サービスから再起動できませんでした。MultiMouse を終了してもう一度起動してください。	Could not restart from the helper service. Exit MultiMouse and start it again.
+・自動起動の登録を削除できませんでした。	- The autostart entry could not be removed.
+・補助サービス: %1	- Helper service: %1
+・補助サービスを削除できませんでした（管理者の確認が取り消されました）。	- The helper service was not removed (administrator approval was canceled).
+MultiMouse をアンインストールしました。	MultiMouse has been uninstalled.
+MultiMouse をアンインストールしましたが、次の問題がありました。	MultiMouse has been uninstalled, but with these problems:
+設定とログは残しています: %1	Settings and logs were kept: %1
+MultiMouse のアンインストール	Uninstall MultiMouse
+アンインストールを開始できませんでした。	The uninstall could not be started.
+
+# setup/Ops.cpp
+ロック画面・サインイン画面・UAC の画面、タスクマネージャーなど管理者のウィンドウ、タスクバーの上でも、ポインタを表示・操作できるようにする Windows のサービスです。インストールには管理者の確認が必要です。	Lets you see and use the pointers on the lock and sign-in screens and UAC prompts, over administrator windows such as Task Manager, and over the taskbar. A Windows service; installing it needs administrator approval.
+英語の表示（English UI）	English UI
+設定画面を英語で表示するためのファイル（lang\\en.txt）です。Windows の表示言語が日本語以外のときは自動で英語になります（設定の「基本」で切り替えられます）。	The file that shows the settings in English (lang\\en.txt). English is used automatically when the Windows display language is not Japanese (you can switch under Basics in the settings).
+クリーンアップツール	Cleanup tool
+MultiMouse を削除した後に残った自動起動・補助サービス・記録を取り除き、Windows のマウスの設定を元に戻すツールです（インストール先の tools フォルダ）。	A tool that removes autostart, the helper service and records left after MultiMouse was deleted, and restores the Windows mouse settings (the tools folder of the installation).
+スタートメニューに登録する	Add to the Start menu
+スタートメニューに MultiMouse を追加します。	Adds MultiMouse to the Start menu.
+デスクトップにショートカットを作る	Create a desktop shortcut
+デスクトップに MultiMouse のショートカットを作ります。	Creates a MultiMouse shortcut on the desktop.
+Windows の起動時に開始する	Start with Windows
+サインインしたときに MultiMouse を自動で起動します（セットアップを実行したユーザーだけ）。あとから設定画面でも変更できます。	Starts MultiMouse when you sign in (only for the user who runs the setup). You can change this later in the settings.
+取り消しました。	Canceled.
+ファイルをコピー・削除できませんでした。ほかのプログラムが使っていないか確認してください。	Files could not be copied or deleted. Check that no other program is using them.
+「アプリと機能」への登録を変更できませんでした。	The entry in Apps & features could not be changed.
+補助サービスを設定できませんでした。	The helper service could not be set up.
+コマンドラインの指定が正しくありません。	The command line is not valid.
+管理者の権限がありません。	Administrator rights are missing.
+管理者の確認が取り消されました。	Administrator approval was canceled.
+MultiMouse を終了できませんでした。MultiMouse を終了してからもう一度実行してください。	MultiMouse could not be closed. Exit MultiMouse and run the setup again.
+補助サービス（ロック画面のポインタ）を削除できませんでした。もう一度アンインストールを実行し、管理者の確認で「はい」を選んでください。	The helper service (lock screen pointers) could not be removed. Run the uninstall again and choose "Yes" when Windows asks for administrator permission.
+MultiMouse はインストールされていません。	MultiMouse is not installed.
+エラーが発生しました（コード %1）。	An error occurred (code %1).
+コピーしています: %1	Copying: %1
+マウス・ペン・タッチごとに専用のポインタを表示します。	Shows a pointer of its own for each mouse, pen and touch.
+実行中の MultiMouse を終了しています…	Closing MultiMouse...
+ファイルをコピーしています…（管理者の確認が表示されたら「はい」を選んでください）	Copying files... (choose Yes if administrator approval is requested)
+ショートカットを作っています…	Creating shortcuts...
+補助サービスを設定しています…（管理者の確認が表示されたら「はい」を選んでください）	Setting up the helper service... (choose Yes if administrator approval is requested)
+自動起動を設定しています…	Setting up autostart...
+MultiMouse を終了して、マウスの設定を元に戻しています…	Closing MultiMouse and restoring the mouse settings...
+ファイルを削除しています…（管理者の確認が表示されたら「はい」を選んでください）	Removing files... (choose Yes if administrator approval is requested)
+補助サービスを削除しています…（管理者の確認が表示されたら「はい」を選んでください）	Removing the helper service... (choose Yes if administrator approval is requested)
+ファイルを削除しています…	Removing files...
+
+# setup/SetupMain.cpp
+MultiMouse セットアップ	MultiMouse Setup
+
+# setup/SetupWindow.cpp
+< 戻る	< Back
+次へ >	Next >
+キャンセル	Cancel
+インストールの種類と、インストールする場所を選んでください。	Choose the type of installation and where to install.
+すべてのユーザー（推奨・管理者の確認が必要です）	All users (recommended, needs administrator approval)
+Program Files に入れます。ロック画面や管理者のウィンドウの上でもポインタを使える補助サービスを選べます。	Installs into Program Files. You can add the helper service, which shows the pointers on the lock screen and over administrator windows.
+自分だけ（管理者の権限は不要です）	Only me (no administrator rights needed)
+ユーザーのフォルダ（AppData）に入れます。補助サービスを選んだときだけ管理者の確認が表示されます。	Installs into your user folder (AppData). Administrator approval is requested only if you choose the helper service.
+インストール先	Installation folder
+参照...	Browse...
+MultiMouse %1 がインストールされています（%2）。同じ場所に上書きし、選んでいた機能を引き継ぎます。インストールの種類や場所を変えるには、先にアンインストールしてください。	MultiMouse %1 is installed (%2). It is replaced in the same place, keeping the features you chose. To change the type or the folder, uninstall it first.
+インストールしないで使うときは、ポータブル版（zip）を展開して MultiMouse.exe を実行してください。	To use MultiMouse without installing it, unpack the portable version (zip) and run MultiMouse.exe.
+インストールする機能と追加のコンポーネントを選んでください。機能は設定画面の「全体設定」→「機能」でもオン・オフでき、このセットアップでいつでも追加・削除できます。	Choose the features and additional components to install. Features can also be turned on and off under Global settings > Features in the settings, and added or removed with this setup at any time.
+標準の選択に戻す	Restore defaults
+すべて選択	Select all
+管理者の確認（ユーザー アカウント制御）が表示されたら「はい」を選んでください。タスクバーで点滅していることがあります。	If User Account Control asks for administrator approval, choose Yes. The prompt may be flashing on the taskbar.
+MultiMouse を起動する	Start MultiMouse
+記録: %1	Log: %1
+変更する	Change
+インストール	Install
+お待ちください	Please wait
+完了	Finish
+MultiMouse %1 のセットアップ	MultiMouse %1 Setup
+MultiMouse の機能の追加・削除	Add or remove MultiMouse features
+MultiMouse を %1 に更新	Update MultiMouse to %1
+マウス・ペン・タッチごとに専用のポインタを表示するアプリです。	An app that shows a pointer of its own for each mouse, pen and touch.
+使う機能を選んでください。チェックを外した機能は設定画面に表示されません。	Choose the features to use. Unchecked features are not shown in the settings.
+アンインストールしています。しばらくお待ちください。	Uninstalling. Please wait.
+インストールしています。しばらくお待ちください。	Installing. Please wait.
+ショートカットと起動	Shortcuts and startup
+追加のコンポーネント	Additional components
+機能: %1 / %2	Features: %1 / %2
+（「自分だけ」でも、プログラムのコピーが Program Files に置かれます）	(Also with "Only me", a copy of the program is placed in Program Files.)
+グループのチェックで、その中の項目をまとめて選べます。	Check a group to select everything in it.
+インストール先のフォルダを選んでください	Choose the installation folder
+インストール先には「C:\\...」のような完全なフォルダのパスを入力してください。	Enter a complete folder path such as "C:\\..." as the installation folder.
+セットアップを中止しますか？	Cancel the setup?
+準備しています…	Preparing...
+アンインストールは完了しましたが、一部を削除できませんでした。	The uninstall finished, but some parts could not be removed.
+サインアウトまたは再起動すると、Windows のマウスの設定が完全に元に戻ります。	Sign out or restart to fully restore the Windows mouse settings.
+機能の変更が完了しました。	The features were changed.
+MultiMouse を %1 に更新しました。	MultiMouse was updated to %1.
+MultiMouse %1 をインストールしました。	MultiMouse %1 was installed.
+インストール先: %1	Folder: %1
+補助サービスは設定できませんでした（管理者の確認が取り消されたか、失敗しました）。あとから設定画面の「全体設定」→「メンテナンス」でオンにできます。	The helper service was not set up (administrator approval was canceled, or it failed). You can turn it on later under Global settings > Maintenance in the settings.
+インストールできませんでした。	The installation failed.
+変更できませんでした。	The change failed.
+「< 戻る」で選択画面に戻り、もう一度試せます。	Press "< Back" to return to the selection and try again.
+・削除できなかったファイルがあります: %1	- Some files could not be deleted: %1
+・この MultiMouse のファイルを削除できませんでした。	- The files of this MultiMouse could not be deleted.
+このメッセージを閉じると、MultiMouse のファイルとフォルダも削除します。\n	When you close this message, the MultiMouse files and folder are deleted as well.\n
+残っている作業:\n・この MultiMouse.exe ファイルを削除してください。\n	Still to do:\n- Delete this MultiMouse.exe file.\n
+MultiMouse をアンインストールします。\nこの MultiMouse のファイル（フォルダ内の MultiMouse.exe など）・自動起動・補助サービス（Program Files 内のコピー）・復元用の記録・更新用にダウンロードしたファイルを削除し、Windows のマウスの設定を元に戻します。\n\n設定ファイルとログも削除しますか？\n［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse will be uninstalled.\nThe files of this MultiMouse (MultiMouse.exe and the rest of its folder), the autostart entry, the helper service (the copy in Program Files), the restore records and downloaded updates are removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything (recommended) / [No] Keep settings and logs / [Cancel] Stop
+残ったファイルと設定を片付けています…	Cleaning up the remaining files and settings…
+使い方: MultiMouse-Setup.exe [--modify | --update | --uninstall] [オプション]\n\n--quiet（/S）\t画面を表示せずに実行する\n--scope=machine|user\tすべてのユーザー／自分だけ\n--dir=フォルダ\tインストール先\n--features=default|all|none|名前,...\tインストールする機能\n--components=名前,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\t終わったら MultiMouse を起動する（--quiet のとき）\n--keep-settings\tアンインストールで設定とログを残す（既定ではすべて削除）\n--lang=ja|en\tセットアップの表示言語	Usage: MultiMouse-Setup.exe [--modify | --update | --uninstall] [options]\n\n--quiet (/S)\tno windows\n--scope=machine|user\tall users / only me\n--dir=FOLDER\tinstallation folder\n--features=default|all|none|name,...\tfeatures to install\n--components=name,...\tservice, english, cleanup, startmenu, desktop, autostart\n--launch\tstart MultiMouse when done (with --quiet)\n--keep-settings\tkeep the settings and logs when uninstalling (by default everything is deleted)\n--lang=ja|en\tlanguage of the setup
+MultiMouse %1 をアンインストールします。\nプログラム・自動起動・補助サービス・ショートカット・一時ファイル・更新用にダウンロードしたファイルをすべて削除し、Windows のマウスの設定を元に戻します。\n\n設定とログも削除しますか？\n［はい］すべて削除（おすすめ） ／ ［いいえ］設定とログは残す ／ ［キャンセル］中止	MultiMouse %1 will be uninstalled.\nThe program, autostart, the helper service, shortcuts, temporary files and downloaded updates are all removed, and the Windows mouse settings are restored.\n\nDelete the settings and logs too?\n[Yes] Delete everything (recommended) / [No] Keep settings and logs / [Cancel] Stop
+すべてのポインタの制限を完全に解除します。\n・固定したウィンドウやタブの中に閉じ込める設定\n・使えるディスプレイの制限と、画面の端の動作（止まる・反対側に出る）\n・「見るだけ」（クリックしない）の設定\n・他のポインタのロック\nを、接続していないデバイスの分も含めてすべて元に戻します。よろしいですか？	This removes every restriction from all pointers:\n- confinement to a pinned window or tab\n- limits on which displays can be used, and the screen edge behavior (stop / wrap around)\n- the "view only" (no clicking) setting\n- the lock on other pointers\nfor all devices, including ones that are not connected now. Continue?
+制限の解除	Remove restrictions
+%1 個のポインタの制限を解除しました。すべてのポインタがどのウィンドウ・ディスプレイにも移動できます。	Restrictions removed from %1 pointer(s). Every pointer can now move to any window and display.
+すべてのマウスのポインタが「無効」になっているため、MultiMouse を操作できるよう通常のマウスに戻しています。どれかを有効にすると元に戻ります。	All mouse pointers are disabled, so the normal mouse is back to let you control MultiMouse. Enable any of them to return to multiple pointers.
+自動操作	Automation
+自動操作を止めた場所	Automation stopped
+安全のため、オートクリックとマクロは管理者として実行中のウィンドウ（タスクマネージャーなど）には操作を送りません。	For safety, the auto clicker and macros never send input to windows running as administrator (such as Task Manager).
+そのマウスが接続されていないか、まだ一度も動かしていません。マウスを少し動かしてから、もう一度試してください。	That mouse is not connected or has not moved yet. Move it a little and try again.
+自動操作をすべて止める	Stop all automation
+「%1」という手順はありません。	There is no step called "%1".
+「%1」はボタンの名前ではありません（left / right / middle / back / forward）。	"%1" is not a button name (left / right / middle / back / forward).
+「%1」は使えない値です。	"%1" is not a valid value.
+値が足りません。	A value is missing.
+手順が多すぎます。	Too many steps.
+repeat に対応する end がありません。	repeat has no matching end.
+end に対応する repeat がありません。	end has no matching repeat.
+repeat の入れ子が深すぎます（8 段まで）。	repeat is nested too deeply (8 levels at most).
+repeat と end の間に手順がありません。	There are no steps between repeat and end.
+クリック・移動・キー操作などの手順を書いてください。	Write some steps: clicks, moves, keys and so on.
+%1 行目: %2	Line %1: %2
+クリック（左）	Click (left)
+ボタンを押したままにする / 離す	Hold a button down / release it
+画面の位置へ移動 (X Y)	Move to a screen position (X Y)
+今の位置から移動 (X Y)	Move from the current position (X Y)
+画面の中央へ	To the centre of the screen
+始めた位置へ戻る	Back to where it started
+ホイール（上へ 3）	Wheel (up 3)
+ホイール（下へ 3）	Wheel (down 3)
+キー操作	Key combination
+文字を入力	Type text
+待つ（ミリ秒）	Wait (milliseconds)
+ランダムに待つ	Wait a random time
+繰り返し	Repeat
+オートクリッカー	Auto clicker
+クリックするボタン	Button to click
+1 回ずつクリック	Single clicks
+トリプルクリック	Triple click
+クリックの間隔	Click interval
+ミリ秒ごと（1 秒に約 %1 回）	ms apart (about %1 per second)
+間隔のばらつき	Interval variation
+押している長さ	Hold time
+ミリ秒	ms
+回数	Count
+回（0 = 止めるまで）	times (0 = until stopped)
+決まった位置をクリックする	Click at a fixed position
+マウスを動かしたら止める（オン/オフやホットキーで始めたとき）	Stop when the mouse moves (when started with on/off or a hotkey)
+オン/オフのホットキー	On/off hotkey
+例: Ctrl+Alt+F1	e.g. Ctrl+Alt+F1
+オートクリックを今すぐ開始	Start auto clicking now
+使い方: 「ボタン」ページでボタンに「押している間オートクリック」か「オートクリックのオン/オフ」を割り当てるか、ホットキーで使います。このマウスのほかのボタンを押すか、停止キー（全体設定の「基本」）でいつでも止まります。	How to use: on the Buttons page give a button "Auto click while held" or "Auto clicker on/off", or use the hotkey. Pressing another button of this mouse or the stop hotkey (global settings, Basic) stops it at any time.
+マクロ	Macros
+マクロ %1	Macro %1
+例: Ctrl+Alt+F2	e.g. Ctrl+Alt+F2
+実行	Run
+記録	Record
+手順（1 行に 1 つ）	Steps (one per line)
+「追加」でマクロを作るか、「記録」で操作を記録します。	Create a macro with Add, or record what you do with Record.
+手順 %1 個 - 実行できます	%1 steps - ready to run
+手順を挿入	Insert step
+書き方: click left / double / down left / up left / move X Y / moveby X Y / wheel 3 / keys Ctrl+C / text 文字 / wait 500 / wait 300-800 / repeat 5 … end / return / center。# から後はメモです。座標は画面の左上が 0, 0 のピクセルです（「記録」すると確認できます）。	Syntax: click left / double / down left / up left / move X Y / moveby X Y / wheel 3 / keys Ctrl+C / text words / wait 500 / wait 300-800 / repeat 5 … end / return / center. Text after # is a comment. Positions are screen pixels from the top-left corner (Record shows them).
+そのほか	More
+このマウスのほかのボタンを押したら、実行中のオートクリック・マクロを止める	Stop a running auto clicker or macro when another button of this mouse is pressed
+精密移動の速さ	Precision speed
+「ボタン」ページでは「ドラッグロック」（押すたびに左ボタンを押したまま/離す）と、「押している間ゆっくり動かす（精密移動）」も割り当てられます。安全のため、自動操作は管理者として実行中のウィンドウには送られません。	The Buttons page also offers "Drag lock" (each press holds or releases the left button) and "Move slowly while held (precision)". For safety, automation is never sent to windows running as administrator.
+マクロ「%1」を削除しますか？	Delete the macro "%1"?
+マクロの記録	Macro recording
+このマウスで操作すると記録されます。終わったら「記録を終了」を押すか、停止キーを押してください。MultiMouse の画面でのクリックは記録されません。	What you do with this mouse is recorded. When done, press Stop recording or the stop hotkey. Clicks in MultiMouse windows are not recorded.
+オートクリックを止める	Stop auto clicking
+停止	Stop
+記録を終了	Stop recording
+何も記録されませんでした。	Nothing was recorded.
+記録 %1	Recording %1
+記録した操作を保存しました（%1 行）。「実行」で再生できます。	The recording was saved (%1 lines). Play it with Run.
+押している間オートクリック	Auto click while held
+オートクリックのオン/オフ	Auto clicker on/off
+マクロを実行…（名前を右に入力）	Run a macro… (name on the right)
+ドラッグロック（押すたびに左ボタンを押す/離す）	Drag lock (each press holds or releases the left button)
+押している間ゆっくり動かす（精密移動）	Move slowly while held (precision)
+マクロの名前	Macro name
+「%1」という名前のマクロがありません。「自動操作」ページで作れます。	There is no macro called "%1". You can create it on the Automation page.
+設定画面	Window
+この設定画面の見た目	Look of this settings window
+明るい（標準）	Light (standard)
+暗い（ダークモード）	Dark (dark mode)
+Windows の設定に合わせる	Follow Windows
+テーマ	Theme
+設定画面の色を選びます。「Windows の設定に合わせる」は、Windows の個人用設定にあるアプリのモード（ライト / ダーク）に従います。ハイコントラストのときは Windows の配色を使います。	Chooses the colours of the settings window. "Follow Windows" uses the app mode (light / dark) in Windows' personalisation settings. With high contrast on, Windows' colours are used.
+文字と画面の大きさ	Text and control size
+文字と、ボタン・入力欄・一覧をまとめて大きく（小さく）します。文字だけがはみ出すことはありません。ページが画面に入りきらないときは、ホイールやスクロールバーで動かせます。	Makes the text, buttons, boxes and lists larger (or smaller) together, so text never overflows its box. When a page does not fit, scroll it with the wheel or the scroll bar.
+行の間隔（余白）	Row spacing
+設定の行と行のあいだの余白です。広くすると見やすくなり、狭くすると 1 ページに多くの設定が入ります。	The room between the rows of settings. More room is easier to read; less fits more settings on a page.
+小さい	Small
+大きい（つまみやすい）	Large (easier to grab)
+スライダーの大きさ	Slider size
+速さや大きさを決めるスライダーのつまみの大きさです。タッチ操作やペンで使うときは「大きい」が便利です。	The size of the handle of the sliders that set speeds and sizes. "Large" is handy with touch or a pen.
+見本	Sample
+見た目を標準に戻す	Reset the look
+変更はすぐに反映されます。ウィンドウの端をドラッグすると大きさを変えられ、Ctrl+Tab でページを切り替えられます。	Changes apply at once. Drag the edge of the window to resize it; Ctrl+Tab switches pages.
+狭い	Compact
+広い	Roomy
+とても広い	Very roomy
+100 % (標準)	100 % (standard)
+新しいバージョン %1 に更新(&V)...	Update to &version %1...
+すべてのポインタの制限を完全に解除(&K)...	Remove all pointer restrictions (&K)...
+オートクリック・マクロをすべて止める(&A)	Stop all &auto clickers and macros
+ヘルプ（使い方）(&I)	Help (user guide) (&I)
+ヘルプ (F1)	Help (F1)
+MultiMouse の使い方（ユーザーヘルプ）を開きます。	Opens the MultiMouse user guide.
+このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。他の人から受け取ったファイルなら、読み込んだ後に「自動操作」ページで手順を確認してください。	This file contains %1 macros; %2 of them send key presses or type text. If you received the file from someone else, check their steps on the Automation page after loading it.
+フォルダを開けませんでした。エクスプローラーで次のフォルダを開いてください。\n%1	Could not open the folder. Open this folder in File Explorer:\n%1
+MultiMouse - ヘルプ	MultiMouse - Help
+ヘルプ内を検索 (Ctrl+F)	Search the help (Ctrl+F)
+ヘルプを開けませんでした。同じ内容は README.md にもあります。	The help could not be opened. The same content is in README.md.
