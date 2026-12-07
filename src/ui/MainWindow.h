@@ -103,7 +103,7 @@ public:
     // list given to setMacroHotkeys (at most kMaxMacroHotkeys).
     static constexpr int kHotkeyMacroBase = 100;
     static constexpr int kMaxMacroHotkeys = 64;
-    void setMacroHotkeys(std::vector<MacroHotkey> list) { macroHotkeys_ = std::move(list); }
+    void setMacroHotkeys(std::vector<MacroHotkey> list);
 
     // Once, on the first start: offer the helper service (lock screen, administrator
     // windows, above the taskbar).
@@ -213,6 +213,9 @@ private:
     HWND scoped(HWND h);
     HWND emptyNote(HWND page, std::initializer_list<Feature> features, int y);
     void reloadAll();  // the whole configuration changed (profile, restore)
+    // Registers the hotkeys again when the settings now hold other ones than those
+    // registered (profile switch, restored or deleted settings).
+    void refreshHotkeysIfChanged();
 
     // MainWindowPages.cpp (pointer pages)
     void buildPages();
@@ -364,6 +367,7 @@ private:
     std::vector<std::string> profileNames_;  // rows of profileList_
     // auto clicker / macro page
     std::vector<MacroHotkey> macroHotkeys_;  // registered macro hotkeys (see kHotkeyMacroBase)
+    std::string hotkeySig_;                  // every hotkey of the settings last registered
     HWND macroList_ = nullptr;
     HWND macroScript_ = nullptr;
     HWND macroError_ = nullptr;

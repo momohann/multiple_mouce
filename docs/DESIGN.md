@@ -13,6 +13,7 @@ src/core/      OS非依存 (Linuxでもテスト可能)
   Features       追加機能の一覧・インストール済みの機能・install.json
   Gesture / Edges / Dwell   ジェスチャーの認識、画面端の回り込み・引っかかり、滞留クリックの判定
   Profiles       プロファイルの保存・アプリ別の切り替え
+  Macro          マクロの手順の解析・整形、再生 (MacroPlayer: 仮想の時計)、オートクリッカーの手順、記録 (MacroRecorder)
   Lang           翻訳表 (lang\en.txt) の読み込み
   Zip / Sha256 / Version / Wav   診断レポートの zip、更新ファイルの確認、版の比較、クリック音
 src/platform/  Win32ラッパー
@@ -33,18 +34,25 @@ src/platform/  Win32ラッパー
   Maintenance    バックアップ、診断レポート、https の取得 (WinHTTP、リダイレクトは自前で追う)、
                  トークンの暗号化 (DPAPI)、install.json の読み込み
   Tr             tr() / trf(): 日本語の文字列 → 表示言語の文字列
+  ShellOpen      文書・フォルダーを開く (管理者・UI Access のときはエクスプローラー経由で通常の権限)
+  FileRemoval    削除・使用中のファイルの退避、閉じたときに消える一時コピー (アンインストール)
 src/engine/    入力→ポインタの中核 (エンジンスレッド)
   Engine         スレッド・デバイス・有効/無効の切り替え
   Pointers       移動・実カーソルの調停・描画
   WindowTargets  ポインタごとのウィンドウ・タブ、カーソルを隠したウィンドウの追跡
   Features       追加機能 (ボタンの割り当て・ジェスチャー・自動スクロール・ゲームパッド・キーボードのペアリングなど)
+  Macros         オートクリッカー・マクロの実行、ドラッグロック・精密移動、記録
 src/ui/        設定画面・トレイ・加速カーブの編集・デバイステスト
+  Theme          配色 (明るい・暗い・ハイコントラスト)、1 px の枠線、平らなタブ、暗いときのチェックボックス
+  UiKit          96 DPI 基準の配置 (大きさ・行の間隔の倍率)、スクロールするページ
+  MainWindow*    設定画面 (Pages: ポインタごと、Global: 全体設定、Macros: 自動操作、Tools: プロファイル・バックアップ・更新)
 src/app/       起動・単一インスタンス・ホットキー・終了処理・セーフモード
 src/setup/     セットアップ (MultiMouse-Setup.exe)
   SetupMain      引数、静かな実行、アンインストールの一時コピー
   SetupWindow    ウィザード (種類とフォルダー → 機能のツリー → 進行状況 → 完了)
   Ops            インストール・更新・アンインストールの各手順、昇格したコピーでの手順
 lang/en.txt    英語の表 (「日本語<TAB>English」)
+help/          ユーザーヘルプ (日本語・英語の HTML。スクリプトなし)
 res/           アイコン (make_icons.py で生成)、マニフェスト、リソース、セットアップに含めるファイルの一覧
 ```
 
@@ -87,8 +95,12 @@ res/           アイコン (make_icons.py で生成)、マニフェスト、リ
 
 Raw Input は HID のトップレベルコレクションごとにデバイスを列挙します。液晶タブレットはペン・タッチ (を名乗る項目)・マウス・キーボードなど複数のコレクションを持つため、そのままでは一覧に何台も出ます。
 
-1. `DEVPKEY_Device_ContainerId` (同じ機器の部品に共通)。PC 本体を表す `{00000000-0000-0000-ffff-ffffffffffff}` は使いません。
-2. 取れない場合は、デバイスノードを親へたどります。HID のノードは飛ばし、USB 複合デバイスのインターフェース (`&MI_`) はその親、Bluetooth LE はデバイスノードまで上がります。
+まず、デバイスノードを親へたどって物理的な機器のノードを決めます (`physicalGroup`)。HID のノードは飛ばし、USB 複合デバイスのインターフェース (`&MI_`) はその親、Bluetooth LE はデバイスノードまで上がります。
+
+1. そのノードが USB (`USB\…`) なら、ノードのインスタンス ID がグループです (`usb#…`、0.5.0)。コンテナー ID は使いません。Windows は、内蔵として報告されたハブのポートの先にある機器にハブのコンテナー ID を付けることがあり、同じハブの 2 台のマウスが 1 台になるためです。マクロキーやキーボード機能のインターフェースも同じノードの下なので 1 台になります。
+2. それ以外は `DEVPKEY_Device_ContainerId` (同じ機器の部品に共通、Bluetooth など)。PC 本体を表す `{00000000-0000-0000-ffff-ffffffffffff}` は使いません。
+3. 取れない場合は、そのノードです。
+4. `ROOT\…` / `SWD\…` (ソフトウェアが作るデバイス) は `software` として印を付け、エンジンが同じメーカー (VID) の物理マウスのポインタで扱います (メーカーのマクロ用の仮想マウスが別のポインタにならないように)。
 
 - 同じグループのマウス系コレクションは 1 つのポインタを共有します (`Pointer::group`)。デジタイザは種類 (ペン / タッチ) ごとに分けます。
 - 使う設定キーは、グループ内で設定済みのキーのうち辞書順で最初のもの、なければ入力のあったコレクションのキーです (`groupConfigKey`)。
@@ -321,13 +333,14 @@ MultiMouse.exe (標準ユーザー)
 
 ## セットアップ
 
-- 配布する本体とファイルは、ビルド時に `res/setup_payload.rc.in` から作るリソース (RCDATA 201〜205) としてセットアップに埋め込みます。リポジトリが非公開でもダウンロードなしでインストールできます。
+- 配布する本体とファイルは、ビルド時に `res/setup_payload.rc.in` から作るリソース (RCDATA 201〜207) としてセットアップに埋め込みます。リポジトリが非公開でもダウンロードなしでインストールできます。
 - セットアップは asInvoker で動きます。管理者が必要な手順 (HKLM・Program Files・サービス) は、自分を `--elevated install|service|uninstall` で昇格して実行します。利用者ごとの手順 (自動起動・`HKCU`・本体の `--uninstall --keep-service`・起動) は昇格していない側で行うので、管理者の別アカウントで UAC に答えた場合も、利用者自身の設定が変わります。
 - すべてのユーザー向けのインストール先は、補助サービスと同じ `%ProgramFiles%\MultiMouse` です。セットアップは補助サービスの目印 (`installed-by-multimouse.txt`) を消し、`install.json` を置きます。本体の `--secure-install` は `install.json` があり目印がないフォルダーを「セットアップの管理下」とみなし、exe をコピーしません。補助サービスをオフにしても exe は消えません。
 - 使用中の exe は「`.new` に書く → 古いものを `.old` に改名 → 置き換え」で更新し、残った `.old` は次回に消します。
 - 起動中の本体は `WM_MM_EXIT_FOR_UNINSTALL` で終了させます。UI Access で動く本体へ、低い整合性レベルのセットアップから送れるように、本体は `ChangeWindowMessageFilterEx` でこのメッセージを許可します。
 - 昇格したセットアップから本体を起動するときは、エクスプローラー (`IShellDispatch2::ShellExecute`) 経由で通常の権限で起動します。
-- アンインストールは、インストール先のフォルダーを消せるように `%TEMP%` のコピーで実行し、最後に `cmd /c` で自分を消します。
+- アンインストールは、インストール先のフォルダーを消せるように `%TEMP%` のコピーで実行します (0.5.0)。コピーは `FILE_FLAG_DELETE_ON_CLOSE` で開いたハンドルを継承して起動し、終了時に `timeout.exe` へ渡してから終わります (実行中のファイルは消えず、プロセスは終了前にハンドルを閉じるため)。インストール先のセットアップはパイプで結果を待ち、使用中の間はフォルダーの外へ移します。`cmd` / `ping` による自己削除は使いません。
+- ヘルプのページ (RCDATA 206・207) は常に `help\` に入れ、スタートメニューのコンポーネントのときは `MultiMouse Help.lnk` (セットアップの表示言語のページ) を作ります。アンインストール・後片付けではこれも消します。
 
 ## 更新のお知らせ
 - 確認先は `core/Version` の `GitHubBranch` (CMake の `MM_UPDATE_REPO` / `MM_UPDATE_BRANCH` を `MainWindowTools.cpp` の `publishedBranch()` で使う)。`gitHubContentsUrl` / `gitHubRawUrl` / `gitHubPathInBranch` は OS 非依存でテストしています。
@@ -336,6 +349,22 @@ MultiMouse.exe (標準ユーザー)
 - 確認はワーカースレッドで行い、`WM_MM_UPDATE_RESULT` で UI スレッドへ返します。結果の `version` は `updateLatestVersion` に保存し、`MainWindow::setUpdateAvailable` がトレイ (ヒントの 2 行目・メニュー)・状態表示・メンテナンスページに出します。通知 (`Tray::balloon` のタグ `kBalloonUpdate`) のクリック (`NIN_BALLOONUSERCLICK`) とトレイメニューは `checkForUpdates(true)` を呼びます。
 - 定期確認は `kUpdateTimer` (30 分) で、前回から 6 時間以上たっていれば確認します。GitHub の未認証の API 制限 (1 時間に 60 回) に余裕があります。
 - 設定画面は `editGlobal` で、ストア・スナップショット・ページの編集中のコピーを同時に変えます (あとで `commitGlobal` が古い値で上書きしないように)。
+
+## 自動操作 (0.5.0)
+- `core/Macro` は OS 非依存でテストしています。`parseMacro` は手順を `MacroStep` に変え、`MacroPlayer::next(now, action)` が仮想の時計で次の動作を返します。待ちは時計を進めるだけで、エンジンは `kTimerMacro` (`USER_TIMER_MINIMUM`) ごとに `macroTick` で取り出します。250 ms 以上遅れたときは時計を今に合わせ (取り戻しの連打をしない)、待ち 0 の無限の繰り返しは 1 回の呼び出しで 10000 手順までにします。
+- 実行はポインタごとの `Pointer::run` (オートクリッカー / マクロ) で、`runMacro` は番号です。設定が変わったとき (`applySettings`) は、名前と手順が同じマクロを探して番号を付け直し、なければ止めます。
+- クリック・ボタンはポインタの論理ボタン (`pressLogical` / `releaseLogical`) として送るので、実カーソルの調停・クリックの振り分けは手で押したときと同じです。マクロが押したボタンは `runDown` に記録し、止めたときに離します。
+- 管理者のウィンドウの判定 (`isWindowAboveUser`) はウィンドウごとに 2 秒保持します (100 回/秒のクリックで毎回プロセスを調べないように)。
+- ホットキーは `App::registerHotkeys` が `macroHotkeys(config)` から登録します。設定画面は登録したときの全ホットキーの署名を持ち、設定の変更・プロファイルの切り替え・読み込みのあとに違っていれば登録し直します (`refreshHotkeysIfChanged`)。
+
+## 設定画面の見た目 (0.5.0)
+- `ui/Theme` が配色 (`Palette`) を持ち、`WM_CTLCOLOR*` と `NM_CUSTOMDRAW` で使います。枠線は `WS_BORDER` をサブクラスの `WM_NCPAINT` で 1 px の配色の線に描き直し、1 行の入力欄は `WM_NCCALCSIZE` で文字を上下中央に置きます。タブは `TCS_BUTTONS | TCS_FLATBUTTONS | TCS_MULTILINE` を全部自分で描きます。暗いときは `SetWindowTheme` (`DarkMode_Explorer` など) とタイトルバーの `DWMWA_USE_IMMERSIVE_DARK_MODE` を使います (公開された API だけ)。
+- `Layout::px` = 設計値 × DPI × 大きさ (%) / 9600。行の縦位置には行の間隔の倍率を掛けます。見た目の設定が変わると、フォントを作り直してすべての子ウィンドウを置き直します (`applyLook`)。
+- ページは `MultiMousePanel` で、`makeScrollable` したものは子ウィンドウを `DeferWindowPos` で動かしてスクロールします。フォーカスのないスライダー・コンボボックスのホイールは親へ回します (`wheelGuardProc`)。
+
+## ヘルプ (0.5.0)
+- `help/*.html` は CSP (`default-src 'none'; style-src 'unsafe-inline'`) を付けた、スクリプトなしの 1 ファイルです。ビルド時に `bin\help\` へコピーし、ポータブル版の zip とセットアップ (リソース) に入れます。
+- `MainWindow::openHelp` は表示言語のページ、なければもう一方を `shellOpen` で開きます。管理者・UI Access のときに直接 `ShellExecute` すると、ブラウザーがその権限 (UI Access のトークン) を受け継ぐためです。
 
 ## 今後の拡張候補
 

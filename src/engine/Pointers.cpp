@@ -124,7 +124,28 @@ void Engine::Impl::refreshAllowed(Pointer& p) {
 void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
     bool trailsBefore = p.mouse.trails > 1;
     bool targetChanged = !sameTarget(p.settings.target, s.target);
+    // A running macro is known by its index; macros before it may have been deleted
+    // or added, or it may have been edited or deleted itself.
+    MacroDef runningMacro;
+    const bool macroRunning = p.run == Pointer::Run::Macro && p.runMacro >= 0 &&
+                              p.runMacro < static_cast<int>(p.settings.macro.macros.size());
+    if (macroRunning) runningMacro = p.settings.macro.macros[static_cast<size_t>(p.runMacro)];
     p.settings = s;
+    if (macroRunning) {
+        int found = -1;
+        const auto& list = p.settings.macro.macros;
+        for (size_t i = 0; i < list.size() && found < 0; ++i) {
+            if (list[i].name == runningMacro.name && list[i].script == runningMacro.script) found = static_cast<int>(i);
+        }
+        if (found < 0) {
+            stopRun(p, "the macro was changed or deleted");
+        } else if (found != p.runMacro) {
+            p.runMacro = found;
+            publishMacroState();
+        }
+    } else if (p.run == Pointer::Run::Macro) {
+        stopRun(p, "the macro was deleted");
+    }
     for (auto& img : p.settings.appearance.images) {
         // Secure desktop: only images copied into the protected folder are drawn.
         if (!img.empty() && !imageAllowed(img.path)) img = CursorImage{};

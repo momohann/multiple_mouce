@@ -178,6 +178,33 @@ std::string MainWindow::selectedProfile() const {
     return i >= 0 && i < static_cast<int>(profileNames_.size()) ? profileNames_[static_cast<size_t>(i)] : std::string();
 }
 
+namespace {
+// Everything that decides which hotkeys App::registerHotkeys registers.
+std::string hotkeySignature(const AppConfig& c) {
+    const GlobalSettings& g = c.global;
+    std::string s;
+    for (const std::string* k : {&g.toggleHotkey, &g.highlightHotkey, &g.identifyHotkey, &g.menuHotkey, &g.gatherHotkey,
+                                 &g.annotateHotkey, &g.spotlightHotkey, &g.magnifierHotkey, &g.lockOthersHotkey,
+                                 &g.macroStopHotkey}) {
+        s += *k;
+        s += '\n';
+    }
+    for (const std::string& f : g.disabledFeatures) s += f + ',';
+    s += '\n';
+    for (const MacroHotkey& h : macroHotkeys(c)) s += h.pointerKey + '\t' + std::to_string(h.macro) + '\t' + h.hotkey + '\n';
+    return s;
+}
+}  // namespace
+
+void MainWindow::setMacroHotkeys(std::vector<MacroHotkey> list) {
+    macroHotkeys_ = std::move(list);
+    hotkeySig_ = hotkeySignature(store_.snapshot());
+}
+
+void MainWindow::refreshHotkeysIfChanged() {
+    if (hotkeySignature(store_.snapshot()) != hotkeySig_ && onHotkeysChanged) onHotkeysChanged();
+}
+
 void MainWindow::reloadAll() {
     snapshot_ = store_.snapshot();
     global_ = snapshot_.global;
@@ -187,6 +214,7 @@ void MainWindow::reloadAll() {
     refreshProfiles();
     applyFeatureVisibility();
     updateStatusText();
+    refreshHotkeysIfChanged();
 }
 
 void MainWindow::profileSwitch(const std::string& name) {
@@ -420,21 +448,38 @@ bool MainWindow::applyConfigFile(const std::wstring& path) {
         MessageBoxW(hwnd_, tr(L"MultiMouse の設定ファイルではないか、壊れています。"), L"MultiMouse", MB_ICONWARNING);
         return false;
     }
-    if (MessageBoxW(hwnd_,
-                    trf(L"今の設定を次のファイルの内容に置き換えます。\n%1\n\n今の設定は先にバックアップします。続けますか？",
-                        {path})
-                        .c_str(),
-                    L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
+    AppConfig fresh = configFromJson(r.value);
+    // Macros in a file from someone else can type into other programs: say so first.
+    size_t macros = 0, typing = 0;
+    for (const auto& [key, p] : fresh.pointers) {
+        for (const MacroDef& m : p.macro.macros) {
+            ++macros;
+            const MacroParseResult parsed = parseMacro(m.script);
+            if (std::any_of(parsed.steps.begin(), parsed.steps.end(), [](const MacroStep& st) {
+                    return st.op == MacroOp::Keys || st.op == MacroOp::Text;
+                })) {
+                ++typing;
+            }
+        }
+    }
+    std::wstring question =
+        trf(L"今の設定を次のファイルの内容に置き換えます。\n%1\n\n今の設定は先にバックアップします。続けますか？", {path});
+    if (macros > 0) {
+        question += L"\n\n";
+        question += trf(L"このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。"
+                        L"他の人から受け取ったファイルなら、読み込んだ後に「自動操作」ページで手順を確認してください。",
+                        {std::to_wstring(macros), std::to_wstring(typing)});
+    }
+    if (MessageBoxW(hwnd_, question.c_str(), L"MultiMouse",
+                    MB_OKCANCEL | (typing > 0 ? MB_ICONWARNING : MB_ICONQUESTION)) != IDOK) {
         return false;
     }
     store_.saveIfDirty();
     maintenance::backupSettings(store_.path(), std::max(1, snapshot_.global.backupKeep), true);
-    AppConfig fresh = configFromJson(r.value);
     store_.modify([&](AppConfig& c) { c = fresh; }, hwnd_);
     store_.save();
     if (fresh.global.startWithWindows != autostart::isEnabled()) autostart::setEnabled(fresh.global.startWithWindows);
-    reloadAll();
-    if (onHotkeysChanged) onHotkeysChanged();
+    reloadAll();  // registers the restored hotkeys too
     updateMaintenanceStatus();
     logf("settings restored from %s", narrow(path).c_str());
     MessageBoxW(hwnd_, tr(L"設定を読み込みました。"), L"MultiMouse", MB_ICONINFORMATION);

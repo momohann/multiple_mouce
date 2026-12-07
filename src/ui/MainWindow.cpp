@@ -376,6 +376,7 @@ void MainWindow::applyLook(bool initial) {
     if (!initial && resized && !IsZoomed(hwnd_)) fitWindow(hwnd_, layout_);
     layoutFrame();
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+    if (deviceTest_) deviceTest_->applyTheme();
 }
 
 void MainWindow::openHelp() {
@@ -1459,6 +1460,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (reload) loadCurrent();
             fillTagCombo();
             if (featuresChanged) applyFeatureVisibility();
+            refreshHotkeysIfChanged();
             return 0;
         }
         case WM_MM_NOTIFY:

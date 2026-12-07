@@ -360,7 +360,10 @@ void App::registerHotkeys() {
         }
     };
     reg(kHotkeyMenu, cfg.global.menuHotkey);
-    if (safeMode_) return;
+    if (safeMode_) {
+        window_->setMacroHotkeys({});  // remembers what was registered
+        return;
+    }
     reg(kHotkeyToggle, cfg.global.toggleHotkey);
     reg(kHotkeyHighlight, cfg.global.highlightHotkey);
     reg(kHotkeyIdentify, cfg.global.identifyHotkey);

@@ -22,6 +22,7 @@ public:
     void close();
     bool isOpen() const { return hwnd_ != nullptr; }
     bool preTranslate(MSG* msg);
+    void applyTheme();  // after the settings window changed the theme
 
 private:
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);

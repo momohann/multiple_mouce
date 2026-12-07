@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "platform/Tr.h"
+#include "ui/Theme.h"
 #include "ui/Tray.h"
 
 namespace mm::ui {
@@ -62,7 +63,7 @@ void DeviceTestWindow::show(HWND owner) {
         wc.lpfnWndProc = proc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+        wc.hbrBackground = nullptr;  // WM_ERASEBKGND: the colour of the theme
         wc.lpszClassName = kClass;
         wc.hIcon = makeAppIcon(true, GetSystemMetrics(SM_CXICON));
         wc.hIconSm = makeAppIcon(true, GetSystemMetrics(SM_CXSMICON));
@@ -78,6 +79,7 @@ void DeviceTestWindow::show(HWND owner) {
     AdjustWindowRectExForDpi(&rc, style, FALSE, WS_EX_CONTROLPARENT, layout_.dpi());
     SetWindowPos(hwnd_, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER);
     build();
+    applyTheme();
     engine_.setDeviceTest(true);
     SetTimer(hwnd_, kTimer, 100, nullptr);
     ShowWindow(hwnd_, SW_SHOW);
@@ -99,8 +101,9 @@ void DeviceTestWindow::build() {
                                L"ペン・タッチは位置（0〜1）と筆圧を表示します。"),
                             WS_VISIBLE, 0, 12, 10, 916, 36);
     (void)note;
-    list_ = layout_.add(hwnd_, WC_LISTVIEWW, L"", WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
-                        WS_EX_CLIENTEDGE, 12, 48, 916, 330, 1);
+    list_ = layout_.add(hwnd_, WC_LISTVIEWW, L"",
+                        WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | WS_BORDER, 0, 12, 48,
+                        916, 330, 1);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
     struct Col {
         const wchar_t* text;
@@ -119,6 +122,14 @@ void DeviceTestWindow::build() {
     layout_.add(hwnd_, WC_BUTTONW, tr(L"リセット"), WS_VISIBLE | WS_TABSTOP, 0, 724, 388, 100, 28, kResetId);
     layout_.add(hwnd_, WC_BUTTONW, tr(L"閉じる"), WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 828, 388, 100, 28,
                 kCloseId);
+}
+
+// The colours of the settings window (light, dark or high contrast; ui/Theme).
+void DeviceTestWindow::applyTheme() {
+    if (!hwnd_) return;
+    theme::titleBar(hwnd_);
+    for (HWND c = GetWindow(hwnd_, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) theme::control(c);
+    InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
 void DeviceTestWindow::refresh() {
@@ -199,6 +210,20 @@ LRESULT DeviceTestWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == kTimer) refresh();
             return 0;
+        case WM_ERASEBKGND: {
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            FillRect(reinterpret_cast<HDC>(wp), &rc, theme::brush(theme::colors().bg));
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            const theme::Palette& c = theme::colors();
+            auto dc = reinterpret_cast<HDC>(wp);
+            SetTextColor(dc, c.text);
+            SetBkColor(dc, c.bg);
+            return reinterpret_cast<LRESULT>(theme::brush(c.bg));
+        }
         case WM_COMMAND:
             if (LOWORD(wp) == kCloseId || LOWORD(wp) == IDCANCEL) {
                 DestroyWindow(hwnd_);
