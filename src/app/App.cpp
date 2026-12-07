@@ -539,8 +539,13 @@ std::wstring dataDirPath(REFKNOWNFOLDERID id) {
 }
 
 // The files a portable copy consists of (MultiMouse-portable.zip).
-constexpr const wchar_t* kPortableFiles[] = {L"MultiMouse.exe", L"lang\\en.txt", L"tools\\MultiMouse-Cleanup.bat",
-                                             L"tools\\MultiMouse-Cleanup.ps1", L"README.md"};
+constexpr const wchar_t* kPortableFiles[] = {L"MultiMouse.exe",
+                                             L"lang\\en.txt",
+                                             L"help\\MultiMouse-Help.html",
+                                             L"help\\MultiMouse-Help-en.html",
+                                             L"tools\\MultiMouse-Cleanup.bat",
+                                             L"tools\\MultiMouse-Cleanup.ps1",
+                                             L"README.md"};
 
 // "--remove-portable <folder> --wait-pid <pid>": run from a temporary copy that Windows
 // deletes when it exits; removes the portable copy's files once the uninstall that
@@ -559,8 +564,7 @@ int removePortableFiles(const std::wstring& dir, DWORD waitPid) {
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    RemoveDirectoryW((dir + L"\\lang").c_str());
-    RemoveDirectoryW((dir + L"\\tools").c_str());
+    for (const wchar_t* sub : {L"\\lang", L"\\help", L"\\tools"}) RemoveDirectoryW((dir + sub).c_str());
     RemoveDirectoryW(dir.c_str());  // only when nothing of the user's is in it
     file_removal::sweepTemp(true);
     file_removal::finishSelfDeletingCopy();

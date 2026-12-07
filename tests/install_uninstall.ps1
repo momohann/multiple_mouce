@@ -28,6 +28,8 @@ function Get-Leftovers {
         (Join-Path $env:LOCALAPPDATA 'MultiMouse'),
         (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse.lnk'),
         (Join-Path ([Environment]::GetFolderPath('Programs')) 'MultiMouse.lnk'),
+        (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse Help.lnk'),
+        (Join-Path ([Environment]::GetFolderPath('Programs')) 'MultiMouse Help.lnk'),
         (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'MultiMouse.lnk'),
         (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MultiMouse.lnk'),
         'HKCU:\Software\MultiMouse',
@@ -90,6 +92,12 @@ $code = Invoke-Program $Setup @('--quiet', '--scope=machine', '--features=all', 
 if ($code -ne 0) { throw "the all users installation exited with $code" }
 if (-not (Test-Path (Join-Path $env:ProgramFiles 'MultiMouse\MultiMouse.exe'))) { throw 'MultiMouse.exe was not installed' }
 if (-not (Get-Service -Name 'MultiMouseSecureDesktop' -ErrorAction SilentlyContinue)) { throw 'the helper service was not installed' }
+foreach ($page in @('MultiMouse-Help.html', 'MultiMouse-Help-en.html')) {
+    if (-not (Test-Path (Join-Path $env:ProgramFiles "MultiMouse\help\$page"))) { throw "the help page $page was not installed" }
+}
+if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse Help.lnk'))) {
+    throw 'the Start menu has no help shortcut'
+}
 New-UserData
 Uninstall-AsWindows 'HKLM'
 Assert-Clean 'the all users uninstall'
@@ -106,6 +114,7 @@ Assert-Clean 'the per-user uninstall'
 $dir = Join-Path $env:RUNNER_TEMP 'mm-portable'
 if (-not $env:RUNNER_TEMP) { $dir = Join-Path ([IO.Path]::GetTempPath()) '..\mm-portable' }
 Expand-Archive -LiteralPath $Portable -DestinationPath $dir -Force
+if (-not (Test-Path -LiteralPath (Join-Path $dir 'MultiMouse\help\MultiMouse-Help.html'))) { throw 'the portable zip has no help page' }
 New-UserData
 $code = Invoke-Program (Join-Path $dir 'MultiMouse\MultiMouse.exe') @('--uninstall', '--quiet', '--remove-settings', '--remove-program')
 if ($code -ne 0) { throw "the portable uninstall exited with $code" }
