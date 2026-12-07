@@ -66,6 +66,7 @@ if ($AdminPart) {
     }
     $commonLinks = @(
         (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse.lnk'),
+        (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'MultiMouse Help.lnk'),
         (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'MultiMouse.lnk')
     )
     foreach ($l in $commonLinks) {
@@ -163,6 +164,7 @@ if (Test-Path "HKCU:\$uninstallKey") {
     $found = $true
 }
 foreach ($l in @((Join-Path ([Environment]::GetFolderPath('Programs')) 'MultiMouse.lnk'),
+                 (Join-Path ([Environment]::GetFolderPath('Programs')) 'MultiMouse Help.lnk'),
                  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MultiMouse.lnk'))) {
     if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force -ErrorAction SilentlyContinue; Ok "削除しました ($l)"; $found = $true }
 }

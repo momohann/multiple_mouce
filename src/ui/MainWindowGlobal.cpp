@@ -9,6 +9,7 @@
 #include "platform/Autostart.h"
 #include "platform/Maintenance.h"
 #include "platform/SecureDesktop.h"
+#include "platform/ShellOpen.h"
 #include "platform/Tr.h"
 #include "ui/Bindings.h"
 #include "ui/MainWindow.h"
@@ -621,9 +622,9 @@ void MainWindow::buildMaintenancePage(HWND p) {
     };
     y += 36;
     HWND open = button(p, tr(L"設定フォルダを開く"), 16, y, 180);
-    actions_[open] = [] { ShellExecuteW(nullptr, L"open", appDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+    actions_[open] = [this] { shellOpen(hwnd_, appDataDir()); };
     HWND logs = button(p, tr(L"ログフォルダを開く"), 204, y, 180);
-    actions_[logs] = [] { ShellExecuteW(nullptr, L"open", localDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+    actions_[logs] = [this] { shellOpen(hwnd_, localDataDir()); };
 }
 
 }  // namespace mm::ui

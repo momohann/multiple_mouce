@@ -172,6 +172,7 @@ private:
     void applyLook(bool initial);  // theme, size, spacing and sliders from the global settings
     void resizeSliders();
     void selectTab(int delta);     // Ctrl+Tab / Ctrl+Shift+Tab
+    void openHelp();               // help\MultiMouse-Help.html next to the program (F1)
     void refreshList();
     void fillTagCombo();
     void onSelectionChanged();

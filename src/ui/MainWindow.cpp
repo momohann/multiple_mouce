@@ -10,11 +10,13 @@
 #include <set>
 
 #include "core/DeviceId.h"
+#include "core/Lang.h"
 #include "core/Profiles.h"
 #include "platform/Log.h"
 #include "platform/Maintenance.h"
 #include "platform/Monitors.h"
 #include "platform/SecureDesktop.h"
+#include "platform/ShellOpen.h"
 #include "platform/Tr.h"
 #include "platform/Win.h"
 #include "ui/Theme.h"
@@ -202,6 +204,10 @@ void MainWindow::showWindow() {
 bool MainWindow::preTranslate(MSG* msg) {
     if (deviceTest_ && deviceTest_->preTranslate(msg)) return true;
     if (!hwnd_ || !IsWindowVisible(hwnd_)) return false;
+    if (msg->message == WM_KEYDOWN && msg->wParam == VK_F1 && (msg->hwnd == hwnd_ || IsChild(hwnd_, msg->hwnd))) {
+        openHelp();  // F1: the user manual
+        return true;
+    }
     if (msg->message == WM_KEYDOWN && msg->wParam == VK_TAB && GetKeyState(VK_CONTROL) < 0 &&
         (msg->hwnd == hwnd_ || IsChild(hwnd_, msg->hwnd))) {
         selectTab(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);  // Ctrl+Tab: the next page
@@ -220,8 +226,11 @@ bool MainWindow::preTranslate(MSG* msg) {
 // ====================================================================== frame
 
 void MainWindow::buildFrame() {
-    HWND title = layout_.add(hwnd_, L"STATIC", tr(L"ポインタ / デバイス"), WS_VISIBLE, 0, 12, 10, 316, 20);
+    HWND title = layout_.add(hwnd_, L"STATIC", tr(L"ポインタ / デバイス"), WS_VISIBLE, 0, 12, 10, 226, 20);
     layout_.setBold(title);
+    HWND help = layout_.add(hwnd_, WC_BUTTONW, tr(L"ヘルプ (F1)"), WS_VISIBLE | WS_TABSTOP, 0, 242, 5, 86, 26,
+                            nextId_++);
+    actions_[help] = [this] { openHelp(); };
     filter_ = layout_.add(hwnd_, WC_EDITW, L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER, 0, 12, 34, 316, 24,
                           nextId_++);
     SendMessageW(filter_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tr(L"名前・タグ・デバイス名で絞り込み")));
@@ -367,6 +376,34 @@ void MainWindow::applyLook(bool initial) {
     if (!initial && resized && !IsZoomed(hwnd_)) fitWindow(hwnd_, layout_);
     layoutFrame();
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+void MainWindow::openHelp() {
+    std::wstring dir = exePath();
+    dir.erase(dir.find_last_of(L'\\') + 1);
+    auto isFile = [](const std::wstring& path) {
+        DWORD a = GetFileAttributesW(path.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    const std::wstring ja = dir + L"help\\MultiMouse-Help.html";
+    const std::wstring en = dir + L"help\\MultiMouse-Help-en.html";
+    // The page in the language of the settings window; the other one when it is missing.
+    std::wstring page = lang::english() ? en : ja;
+    if (!isFile(page)) page = isFile(ja) ? ja : isFile(en) ? en : std::wstring();
+    if (page.empty()) {
+        MessageBoxW(hwnd_,
+                    trf(L"ヘルプのファイルが見つかりません。\n%1\n\nMultiMouse を入れ直すと元に戻ります。"
+                        L"同じ内容は README.md にもあります。",
+                        {ja})
+                        .c_str(),
+                    L"MultiMouse", MB_ICONINFORMATION);
+        return;
+    }
+    if (!shellOpen(hwnd_, page)) {
+        logf("help: cannot open %s (%lu)", narrow(page).c_str(), GetLastError());
+        MessageBoxW(hwnd_, trf(L"ヘルプを開けませんでした。ブラウザで次のファイルを開いてください。\n%1", {page}).c_str(),
+                    L"MultiMouse", MB_ICONWARNING);
+    }
 }
 
 void MainWindow::selectTab(int delta) {
@@ -930,6 +967,7 @@ void MainWindow::onTrayCommand(UINT cmd) {
         case IDM_TRAY_TOGGLE: toggleEnabled(); return;
         case IDM_TRAY_HIGHLIGHT: engine_.highlight({}); return;
         case IDM_TRAY_MACRO_STOP: engine_.stopMacros(); return;
+        case IDM_TRAY_HELP: openHelp(); return;
         case IDM_TRAY_IDENTIFY: engine_.identify(); return;
         case IDM_TRAY_UNCONFINE: {
             bool lift = !engine_.confinementSuspended();

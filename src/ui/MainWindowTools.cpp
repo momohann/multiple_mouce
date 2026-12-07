@@ -22,6 +22,7 @@
 #include "platform/Maintenance.h"
 #include "platform/Monitors.h"
 #include "platform/SecureDesktop.h"
+#include "platform/ShellOpen.h"
 #include "platform/Tr.h"
 #include "ui/Bindings.h"
 #include "ui/MainWindow.h"
@@ -563,7 +564,7 @@ void MainWindow::saveDiagnostics() {
                         .c_str(),
                     L"MultiMouse", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
         std::wstring args = L"/select,\"" + path + L"\"";
-        ShellExecuteW(hwnd_, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+        shellOpen(hwnd_, L"explorer.exe", args);
     }
 }
 

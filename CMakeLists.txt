@@ -83,6 +83,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/platform/Tr.cpp
         src/platform/Maintenance.cpp
         src/platform/FileRemoval.cpp
+        src/platform/ShellOpen.cpp
         src/engine/Engine.cpp
         src/engine/Pointers.cpp
         src/engine/Routing.cpp
@@ -118,10 +119,12 @@ if(WIN32 AND MM_BUILD_APP)
     # Visual Studio from adding Release/Debug), so the setup can embed the program.
     set(MM_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/bin")
     set_target_properties(MultiMouse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${MM_BIN_DIR}>")
-    # The English UI table next to the program (build folder, portable zip).
+    # The English UI table and the help pages next to the program (build folder).
     add_custom_command(TARGET MultiMouse POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_BIN_DIR}/lang"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_BIN_DIR}/lang/en.txt")
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_BIN_DIR}/lang" "${MM_BIN_DIR}/help"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_BIN_DIR}/lang/en.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
+                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html" "${MM_BIN_DIR}/help/")
 
     if(MSVC)
         target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
@@ -144,6 +147,7 @@ if(WIN32 AND MM_BUILD_APP)
         src/setup/Ops.cpp
         src/setup/SetupWindow.cpp
         src/platform/FileRemoval.cpp
+        src/platform/ShellOpen.cpp
         src/platform/Log.cpp
         src/platform/WinUtil.cpp
         src/platform/ConfigStore.cpp
@@ -166,7 +170,7 @@ if(WIN32 AND MM_BUILD_APP)
     set_source_files_properties(res/setup.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/setup.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/setup.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/setup_payload.rc" PROPERTIES
-        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/README.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
+        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/README.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html;${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
     if(MSVC)
         target_compile_options(MultiMouseSetup PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
         target_link_options(MultiMouseSetup PRIVATE /MANIFEST:NO ${MM_MSVC_HARDENING})
@@ -183,11 +187,14 @@ if(WIN32 AND MM_BUILD_APP)
     add_custom_command(OUTPUT "${MM_PORTABLE_ZIP}"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${MM_PORTABLE_STAGE}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_PORTABLE_STAGE}/MultiMouse/lang" "${MM_PORTABLE_STAGE}/MultiMouse/tools"
+                "${MM_PORTABLE_STAGE}/MultiMouse/help"
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:MultiMouse>" "${MM_PORTABLE_STAGE}/MultiMouse/MultiMouse.exe"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_PORTABLE_STAGE}/MultiMouse/lang/en.txt"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${MM_PORTABLE_STAGE}/MultiMouse/README.md"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1" "${MM_PORTABLE_STAGE}/MultiMouse/tools/"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
+                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html" "${MM_PORTABLE_STAGE}/MultiMouse/help/"
         COMMAND ${CMAKE_COMMAND} -E rm -f "${MM_PORTABLE_ZIP}"
         COMMAND ${CMAKE_COMMAND} -E chdir "${MM_PORTABLE_STAGE}" ${CMAKE_COMMAND} -E tar cf "${MM_PORTABLE_ZIP}" --format=zip MultiMouse
         DEPENDS MultiMouse
@@ -195,6 +202,8 @@ if(WIN32 AND MM_BUILD_APP)
                 "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1"
+                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
+                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html"
         COMMENT "Packing MultiMouse-portable.zip"
         VERBATIM)
     add_custom_target(MultiMousePortable ALL DEPENDS "${MM_PORTABLE_ZIP}")

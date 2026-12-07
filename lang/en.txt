@@ -518,7 +518,6 @@ MultiMouse のプログラム (*.exe)	MultiMouse programs (*.exe)
 現在のバージョン: %1	Current version: %1
 
 # ui/Tray.cpp
-新しいバージョン %1 に更新(&U)...	&Update to version %1...
 MultiMouse (無効)	MultiMouse (disabled)
 MultiMouse (動作中)	MultiMouse (running)
 MultiMouse (停止中: ロック画面・UAC・セーフモード)	MultiMouse (stopped: lock screen, UAC or safe mode)
@@ -697,7 +696,6 @@ MultiMouse %1 をアンインストールします。\nプログラム・自動�
 制限の解除	Remove restrictions
 %1 個のポインタの制限を解除しました。すべてのポインタがどのウィンドウ・ディスプレイにも移動できます。	Restrictions removed from %1 pointer(s). Every pointer can now move to any window and display.
 すべてのマウスのポインタが「無効」になっているため、MultiMouse を操作できるよう通常のマウスに戻しています。どれかを有効にすると元に戻ります。	All mouse pointers are disabled, so the normal mouse is back to let you control MultiMouse. Enable any of them to return to multiple pointers.
-すべてのポインタの制限を完全に解除(&R)...	&Remove all pointer restrictions...
 自動操作	Automation
 自動操作を止めた場所	Automation stopped
 安全のため、オートクリックとマクロは管理者として実行中のウィンドウ（タスクマネージャーなど）には操作を送りません。	For safety, the auto clicker and macros never send input to windows running as administrator (such as Task Manager).
@@ -774,7 +772,6 @@ repeat と end の間に手順がありません。	There are no steps between r
 押している間ゆっくり動かす（精密移動）	Move slowly while held (precision)
 マクロの名前	Macro name
 「%1」という名前のマクロがありません。「自動操作」ページで作れます。	There is no macro called "%1". You can create it on the Automation page.
-オートクリック・マクロをすべて止める(&X)	Stop all auto clickers and macros(&X)
 設定画面	Window
 この設定画面の見た目	Look of this settings window
 明るい（標準）	Light (standard)
@@ -797,3 +794,11 @@ Windows の設定に合わせる	Follow Windows
 広い	Roomy
 とても広い	Very roomy
 100 % (標準)	100 % (standard)
+新しいバージョン %1 に更新(&V)...	Update to &version %1...
+すべてのポインタの制限を完全に解除(&K)...	Remove all pointer restrictions (&K)...
+オートクリック・マクロをすべて止める(&A)	Stop all &auto clickers and macros
+ヘルプ（使い方）(&I)	Help (user guide) (&I)
+ヘルプ (F1)	Help (F1)
+ヘルプのファイルが見つかりません。\n%1\n\nMultiMouse を入れ直すと元に戻ります。同じ内容は README.md にもあります。	The help file was not found.\n%1\n\nReinstalling MultiMouse restores it. README.md covers the same topics.
+ヘルプを開けませんでした。ブラウザで次のファイルを開いてください。\n%1	The help could not be opened. Open this file in your browser:\n%1
+MultiMouse の使い方（ユーザーヘルプ）を開きます。	Opens the MultiMouse user guide.

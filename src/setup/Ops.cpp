@@ -25,6 +25,7 @@
 #include "platform/ConfigStore.h"
 #include "platform/FileRemoval.h"
 #include "platform/Log.h"
+#include "platform/ShellOpen.h"
 #include "platform/Tr.h"
 #include "setup/PayloadIds.h"
 
@@ -52,7 +53,10 @@ constexpr PayloadFile kPayload[] = {
     {MM_PAYLOAD_README, L"README.md", nullptr},
     {MM_PAYLOAD_CLEANUP_BAT, L"tools\\MultiMouse-Cleanup.bat", kCompCleanup},
     {MM_PAYLOAD_CLEANUP_PS1, L"tools\\MultiMouse-Cleanup.ps1", kCompCleanup},
+    {MM_PAYLOAD_HELP_JA, L"help\\MultiMouse-Help.html", nullptr},
+    {MM_PAYLOAD_HELP_EN, L"help\\MultiMouse-Help-en.html", nullptr},
 };
+constexpr const wchar_t* kHelpLink = L"MultiMouse Help.lnk";
 
 bool payloadData(int id, const void*& data, DWORD& size) {
     HMODULE m = GetModuleHandleW(nullptr);
@@ -410,10 +414,10 @@ bool stopServiceIfRunning() {
     return stopped;
 }
 
-std::wstring linkPath(bool machine, bool desktop) {
+std::wstring linkPath(bool machine, bool desktop, const wchar_t* name = L"MultiMouse.lnk") {
     std::wstring dir = desktop ? knownFolder(machine ? FOLDERID_PublicDesktop : FOLDERID_Desktop)
                                : knownFolder(machine ? FOLDERID_CommonPrograms : FOLDERID_Programs);
-    return dir.empty() ? std::wstring() : dir + L"\\MultiMouse.lnk";
+    return dir.empty() ? std::wstring() : dir + L"\\" + name;
 }
 
 bool createLink(const std::wstring& lnk, const std::wstring& target, const std::wstring& args, const std::wstring& desc) {
@@ -426,7 +430,10 @@ bool createLink(const std::wstring& lnk, const std::wstring& target, const std::
     link->SetArguments(args.c_str());
     link->SetWorkingDirectory(parentDir(target).c_str());
     link->SetDescription(desc.c_str());
-    link->SetIconLocation(target.c_str(), 0);
+    // A program shows its own icon; a document (the help page) the icon of its type.
+    if (target.size() > 4 && _wcsicmp(target.c_str() + target.size() - 4, L".exe") == 0) {
+        link->SetIconLocation(target.c_str(), 0);
+    }
     IPersistFile* file = nullptr;
     bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file))) &&
               SUCCEEDED(file->Save(lnk.c_str(), TRUE));
@@ -443,67 +450,6 @@ struct ComScope {
         if (ok) CoUninitialize();
     }
 };
-
-// ShellExecute through Explorer, so the program runs with the user's normal rights
-// even when the setup itself is elevated.
-bool shellExecuteAsUser(const std::wstring& file, const std::wstring& args, const std::wstring& dir) {
-    bool ok = false;
-    IShellWindows* windows = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_IShellWindows,
-                                reinterpret_cast<void**>(&windows)))) {
-        return false;
-    }
-    VARIANT empty;
-    VariantInit(&empty);
-    long hwnd = 0;
-    IDispatch* desktop = nullptr;
-    if (SUCCEEDED(windows->FindWindowSW(&empty, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &desktop)) && desktop) {
-        IServiceProvider* sp = nullptr;
-        IShellBrowser* browser = nullptr;
-        IShellView* view = nullptr;
-        IDispatch* background = nullptr;
-        IShellFolderViewDual* folderView = nullptr;
-        IDispatch* app = nullptr;
-        IShellDispatch2* shell = nullptr;
-        if (SUCCEEDED(desktop->QueryInterface(IID_IServiceProvider, reinterpret_cast<void**>(&sp))) &&
-            SUCCEEDED(sp->QueryService(SID_STopLevelBrowser, IID_IShellBrowser, reinterpret_cast<void**>(&browser))) &&
-            SUCCEEDED(browser->QueryActiveShellView(&view)) &&
-            SUCCEEDED(view->GetItemObject(SVGIO_BACKGROUND, IID_IDispatch, reinterpret_cast<void**>(&background))) &&
-            SUCCEEDED(background->QueryInterface(IID_IShellFolderViewDual, reinterpret_cast<void**>(&folderView))) &&
-            SUCCEEDED(folderView->get_Application(&app)) &&
-            SUCCEEDED(app->QueryInterface(IID_IShellDispatch2, reinterpret_cast<void**>(&shell)))) {
-            BSTR bFile = SysAllocString(file.c_str());
-            VARIANT vArgs, vDir, vOp, vShow;
-            VariantInit(&vArgs);
-            VariantInit(&vDir);
-            VariantInit(&vOp);
-            VariantInit(&vShow);
-            vArgs.vt = VT_BSTR;
-            vArgs.bstrVal = SysAllocString(args.c_str());
-            vDir.vt = VT_BSTR;
-            vDir.bstrVal = SysAllocString(dir.c_str());
-            vOp.vt = VT_BSTR;
-            vOp.bstrVal = SysAllocString(L"open");
-            vShow.vt = VT_I4;
-            vShow.lVal = SW_SHOWNORMAL;
-            ok = SUCCEEDED(shell->ShellExecute(bFile, vArgs, vDir, vOp, vShow));
-            SysFreeString(bFile);
-            VariantClear(&vArgs);
-            VariantClear(&vDir);
-            VariantClear(&vOp);
-        }
-        if (shell) shell->Release();
-        if (app) app->Release();
-        if (folderView) folderView->Release();
-        if (background) background->Release();
-        if (view) view->Release();
-        if (browser) browser->Release();
-        if (sp) sp->Release();
-        desktop->Release();
-    }
-    windows->Release();
-    return ok;
-}
 
 std::wstring quoteArg(const std::wstring& s) { return L"\"" + s + L"\""; }
 
@@ -759,6 +705,18 @@ DWORD createShortcuts(const Plan& plan) {
             DeleteFileW(lnk.c_str());
         }
     }
+    // The user manual next to the program in the Start menu (the page in the
+    // language of the setup; both are installed).
+    std::wstring helpLnk = linkPath(plan.machine, false, kHelpLink);
+    if (!helpLnk.empty()) {
+        if (plan.has(kCompStartMenu)) {
+            std::wstring page = plan.dir + (lang::english() ? L"\\help\\MultiMouse-Help-en.html"
+                                                            : L"\\help\\MultiMouse-Help.html");
+            ok = createLink(helpLnk, page, L"", tr(L"MultiMouse の使い方（ユーザーヘルプ）を開きます。")) && ok;
+        } else {
+            DeleteFileW(helpLnk.c_str());
+        }
+    }
     return ok ? kOk : kFilesFailed;
 }
 
@@ -804,7 +762,7 @@ DWORD removeInstallation(bool machine, const std::wstring& dir) {
     file_removal::removeOrPark(dir + L"\\" + kSetupCopy, park);
     file_removal::removeOrPark(dir + L"\\" + kServiceMarker, park);
     sweepLeftovers(dir);
-    for (const wchar_t* sub : {L"lang", L"tools", L"images", L"logs"}) RemoveDirectoryW((dir + L"\\" + sub).c_str());
+    for (const wchar_t* sub : {L"lang", L"tools", L"help", L"images", L"logs"}) RemoveDirectoryW((dir + L"\\" + sub).c_str());
     if (!RemoveDirectoryW(dir.c_str()) && exists(dir)) {
         logf("setup: %s is not empty or in use, left in place", narrow(dir).c_str());
         if (isProcessElevated()) MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
@@ -816,6 +774,8 @@ DWORD removeInstallation(bool machine, const std::wstring& dir) {
             std::wstring lnk = linkPath(machine, desktop);
             if (!lnk.empty()) DeleteFileW(lnk.c_str());
         }
+        std::wstring helpLnk = linkPath(machine, false, kHelpLink);
+        if (!helpLnk.empty()) DeleteFileW(helpLnk.c_str());
     }
     LONG r = RegDeleteKeyExW(machine ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, kUninstallKey, KEY_WOW64_64KEY, 0);
     if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
@@ -947,8 +907,8 @@ void cleanupCurrentUser(const Existing& e, bool removeSettings) {
     {
         ComScope com;
         for (bool machine : {false, true}) {
-            for (bool desktop : {false, true}) {
-                std::wstring lnk = linkPath(machine, desktop);
+            for (int which = 0; which < 3; ++which) {
+                std::wstring lnk = which == 2 ? linkPath(machine, false, kHelpLink) : linkPath(machine, which == 1);
                 if (lnk.empty() || !exists(lnk)) continue;
                 std::wstring target = linkTarget(lnk);
                 if (target.empty() || !exists(target) || insideFolder(target, e.dir)) {

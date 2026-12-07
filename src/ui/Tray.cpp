@@ -125,7 +125,7 @@ void Tray::balloon(const std::wstring& title, const std::wstring& text, int tag)
 UINT Tray::showMenu(const TrayMenuModel& m) {
     HMENU menu = CreatePopupMenu();
     if (!m.updateVersion.empty()) {
-        AppendMenuW(menu, MF_STRING, IDM_TRAY_UPDATE, trf(L"新しいバージョン %1 に更新(&U)...", {m.updateVersion}).c_str());
+        AppendMenuW(menu, MF_STRING, IDM_TRAY_UPDATE, trf(L"新しいバージョン %1 に更新(&V)...", {m.updateVersion}).c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
     AppendMenuW(menu, MF_STRING, IDM_TRAY_SETTINGS, tr(L"設定を開く(&S)"));
@@ -164,7 +164,7 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     }
     if (m.macros) {
         AppendMenuW(menu, MF_STRING | (m.macrosRunning ? 0 : MF_GRAYED), IDM_TRAY_MACRO_STOP,
-                    withKey(tr(L"オートクリック・マクロをすべて止める(&X)"), m.macroStopHotkey).c_str());
+                    withKey(tr(L"オートクリック・マクロをすべて止める(&A)"), m.macroStopHotkey).c_str());
     }
     if (m.profiles && !m.profileNames.empty()) {
         HMENU prof = CreatePopupMenu();
@@ -181,7 +181,7 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     // Window / tab / display limits per pointer.
     AppendMenuW(menu, MF_STRING | (m.confineSuspended ? MF_CHECKED : 0), IDM_TRAY_UNCONFINE,
                 tr(L"ウィンドウ・ディスプレイの制限を一時的に解除(&U)"));
-    AppendMenuW(menu, MF_STRING, IDM_TRAY_CLEAR_LIMITS, tr(L"すべてのポインタの制限を完全に解除(&R)..."));
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_CLEAR_LIMITS, tr(L"すべてのポインタの制限を完全に解除(&K)..."));
     HMENU pointersMenu = CreatePopupMenu();
     if (m.pointers.empty()) AppendMenuW(pointersMenu, MF_STRING | MF_GRAYED, 0, tr(L"(ポインタがありません)"));
     for (size_t i = 0; i < m.pointers.size(); ++i) {
@@ -219,6 +219,7 @@ UINT Tray::showMenu(const TrayMenuModel& m) {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pointersMenu), tr(L"ポインタごとのウィンドウ・タブ(&W)"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (m.deviceTest) AppendMenuW(menu, MF_STRING, IDM_TRAY_DEVICE_TEST, tr(L"デバイステスト(&T)..."));
+    AppendMenuW(menu, MF_STRING, IDM_TRAY_HELP, tr(L"ヘルプ（使い方）(&I)"));
     AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, tr(L"終了(&X)"));
     SetMenuDefaultItem(menu, IDM_TRAY_SETTINGS, FALSE);
 
