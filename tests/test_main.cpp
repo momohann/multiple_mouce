@@ -1209,8 +1209,10 @@ TEST(ui_look_settings_json) {
 
 TEST(help_format) {
     std::string text =
-        "% comment\n"
-        "# First {#one}\n"
+        "<!-- comment\n"
+        "   on two lines -->\n"
+        "# First <!-- one -->\n"
+        "<!-- note -->\n"
         "Line one\n"
         "line two\n"
         "\n"
@@ -1225,6 +1227,12 @@ TEST(help_format) {
         "| `x|y` | z |\n"
         "\n"
         "    code line\n"
+        "2. fenced\n"
+        "   ```powershell\n"
+        "   Get-Thing -A\n"
+        "\n"
+        "     indented\n"
+        "   ```\n"
         "# \xE6\x97\xA5\xE6\x9C\xAC\n"
         "\xE6\x97\xA5\n"
         "\xE6\x9C\xAC\n";
@@ -1233,8 +1241,8 @@ TEST(help_format) {
     if (topics.size() != 2) return;
     const HelpTopic& t = topics[0];
     CHECK(t.id == "one" && t.title == "First");
-    CHECK(t.blocks.size() == 9);
-    if (t.blocks.size() != 9) return;
+    CHECK(t.blocks.size() == 13);
+    if (t.blocks.size() != 13) return;
     CHECK(t.blocks[0].kind == HelpBlockKind::Paragraph && t.blocks[0].spans.size() == 1 &&
           t.blocks[0].spans[0].text == "Line one line two");
     CHECK(t.blocks[1].kind == HelpBlockKind::Heading);
@@ -1247,6 +1255,10 @@ TEST(help_format) {
     CHECK(t.blocks[7].kind == HelpBlockKind::TableRow && !t.blocks[7].header && t.blocks[7].cells.size() == 2 &&
           t.blocks[7].cells[0].size() == 1 && t.blocks[7].cells[0][0].text == "x|y");
     CHECK(t.blocks[8].kind == HelpBlockKind::Code && t.blocks[8].spans[0].text == "code line");
+    CHECK(t.blocks[9].kind == HelpBlockKind::Numbered && t.blocks[9].number == "2.");
+    CHECK(t.blocks[10].kind == HelpBlockKind::Code && t.blocks[10].spans[0].text == "Get-Thing -A");
+    CHECK(t.blocks[11].kind == HelpBlockKind::Code && t.blocks[11].spans[0].text.empty());
+    CHECK(t.blocks[12].kind == HelpBlockKind::Code && t.blocks[12].spans[0].text == "  indented");
     // Japanese lines join without a space; code keeps its text.
     CHECK(topics[1].blocks.size() == 1 && topics[1].blocks[0].spans[0].text == "\xE6\x97\xA5\xE6\x9C\xAC");
     CHECK(helpTopicMatches(t, "LINE TWO"));
@@ -1474,8 +1486,8 @@ TEST(help_files) {
     namespace fs = std::filesystem;
     const fs::path root = MM_SOURCE_DIR;
     std::string ja, en;
-    CHECK(readText(root / "help" / "help-ja.txt", ja));
-    CHECK(readText(root / "help" / "help-en.txt", en));
+    CHECK(readText(root / "help" / "help-ja.md", ja));
+    CHECK(readText(root / "help" / "help-en.md", en));
     auto tj = parseHelp(ja);
     auto te = parseHelp(en);
     CHECK(tj.size() >= 10);

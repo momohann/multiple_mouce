@@ -53,7 +53,7 @@ src/setup/     セットアップ (MultiMouse-Setup.exe)
   SetupWindow    ウィザード (種類とフォルダー → 機能のツリー → 進行状況 → 完了)
   Ops            インストール・更新・アンインストールの各手順、昇格したコピーでの手順
 lang/en.txt    英語の表 (「日本語<TAB>English」)
-help/          ユーザーヘルプの原稿 (help-ja.txt / help-en.txt。本体にリソースとして埋め込む)
+help/          ユーザーヘルプの原稿 (help-ja.md / help-en.md。本体にリソースとして埋め込む)
 dist/          配布ブランチの README (README-setup.md / README-portable.md)
 res/           アイコン (make_icons.py で生成)、マニフェスト、リソース、セットアップに含めるファイルの一覧
 ```
@@ -285,7 +285,7 @@ MultiMouse.exe (標準ユーザー)
 - `publish-exe` ジョブは `contents: write` の `GITHUB_TOKEN` で 2 つの配布ブランチにプッシュします (このプッシュでは新しいワークフローは動きません)。
   - `claude/win64-exe`: 標準版。`MultiMouse-Setup.exe` と、それを指す `version.json`。
   - `claude/win64-portable` (0.5.1): ポータブル版。zip を展開したファイル一式と zip。`version.json` は `MultiMouse.exe` を指し、`files` に `lang/en.txt` (URL と SHA-256) を載せる。
-  - README は `dist/README-<種類>.md` の `<!-- build -->` の行にバージョンとコミットを入れたもの。
+  - README は `dist/README-<種類>.md` の `<!-- build -->` の行にバージョンとコミットを入れたもの。ヘルプ (`help/*.md`) と変更履歴は `docs/` に置き、README から GitHub 上のそれへリンクする (インストール先の README からもたどれるよう絶対 URL)。
 
 ## 安全装置
 
@@ -368,7 +368,7 @@ MultiMouse.exe (標準ユーザー)
 - ページは `MultiMousePanel` で、`makeScrollable` したものは子ウィンドウを `DeferWindowPos` で動かしてスクロールします。フォーカスのないスライダー・コンボボックスのホイールは親へ回します (`wheelGuardProc`)。
 
 ## ヘルプ (0.5.1)
-- 原稿は `help/help-ja.txt`・`help-en.txt`。`# 見出し {#id}` が目次の 1 項目 (トピック) で、`##`・箇条書き・番号付き・`> 注意`・表・コード・`**太字**`・`` `コード` `` を使える。`res/help.rc.in` で本体に RCDATA 301・302 として埋め込む。
+- 原稿は `help/help-ja.md`・`help-en.md`。Markdown の一部だけを使うので、GitHub でもそのまま読める (README から直接リンクする)。`# 見出し <!-- id -->` が目次の 1 項目 (トピック) で、`##`・箇条書き・番号付き・`> 注意`・表・字下げと ``` のコード・`**太字**`・`` `コード` `` を使える。HTML コメントは読み飛ばし、最初の `#` より前の文は GitHub 向けの前置きとして使わない。`res/help.rc.in` で本体に RCDATA 301・302 として埋め込む。
 - `core/HelpDoc` が原稿をブロックに分け、ASCII だけの RTF (`\uN?`) にする。OS に依存しないので Linux でテストする (両言語のトピック・id・見出しの数が一致すること、RTF の括弧の対応)。
 - `ui/HelpWindow` は検索欄・目次 (リストボックス)・RichEdit 5 (`Msftedit.dll`、System32 から読み込む) のウィンドウ。ブラウザーやスクリプトは使わない。`F1` は開いているタブのトピックと見出し (タブ名と同じ) へ移動し、検索は全トピックから一致するものを目次に絞り込む。
 - スタートメニューからは `--help-window [トピック]` で、設定画面を出さずにヘルプだけを開く (単一インスタンスの確認より前に処理する)。

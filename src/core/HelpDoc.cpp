@@ -1,5 +1,7 @@
 #include "core/HelpDoc.h"
 
+#include <algorithm>
+
 #include <cstdint>
 #include <cstdio>
 
@@ -191,6 +193,9 @@ std::vector<HelpTopic> parseHelp(const std::string& input) {
     std::string paragraph;
     HelpBlockKind paragraphKind = HelpBlockKind::Paragraph;
     bool inTable = false;
+    bool inComment = false;
+    bool inFence = false;
+    size_t fenceIndent = 0;
     auto flush = [&]() {
         if (!paragraph.empty() && !topics.empty()) {
             HelpBlock b;
@@ -213,9 +218,29 @@ std::vector<HelpTopic> parseHelp(const std::string& input) {
         pos = nl == std::string::npos ? text.size() + 1 : nl + 1;
 
         std::string t = trim(raw);
+        // ``` fences: code, also inside a list item (indented like the fence).
+        if (startsWith(t, "```")) {
+            flush();
+            inFence = !inFence;
+            fenceIndent = raw.find_first_not_of(' ');
+            continue;
+        }
+        if (inFence) {
+            // Blank lines inside the fence are empty here (trimRight).
+            size_t lead = std::min(fenceIndent, raw.find_first_not_of(' '));
+            HelpBlock b;
+            b.kind = HelpBlockKind::Code;
+            b.spans.push_back({lead >= raw.size() ? std::string() : raw.substr(lead), false, true});
+            add(std::move(b));
+            continue;
+        }
+        // HTML comments (notes for the editor; GitHub hides them too). A comment starts a line.
+        if (inComment || startsWith(t, "<!--")) {
+            inComment = t.find("-->") == std::string::npos;
+            continue;
+        }
         bool table = !t.empty() && t.front() == '|';
         if (!table) inTable = false;
-        if (startsWith(raw, "%")) continue;
         if (t.empty()) {
             flush();
             continue;
@@ -223,11 +248,12 @@ std::vector<HelpTopic> parseHelp(const std::string& input) {
         if (startsWith(raw, "# ")) {
             flush();
             HelpTopic topic;
+            // "# Title <!-- id -->": the id the settings window opens the topic by.
             std::string title = trim(raw.substr(2));
-            size_t brace = title.rfind("{#");
-            if (brace != std::string::npos && title.back() == '}') {
-                topic.id = title.substr(brace + 2, title.size() - brace - 3);
-                title = trimRight(title.substr(0, brace));
+            size_t open = title.rfind("<!--");
+            if (open != std::string::npos && title.size() >= open + 7 && title.compare(title.size() - 3, 3, "-->") == 0) {
+                topic.id = trim(title.substr(open + 4, title.size() - open - 7));
+                title = trimRight(title.substr(0, open));
             }
             topic.title = title;
             topics.push_back(std::move(topic));

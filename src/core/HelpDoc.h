@@ -1,4 +1,4 @@
-// The help built into MultiMouse.exe (help/help-ja.txt, help/help-en.txt): a small
+// The help built into MultiMouse.exe (help/help-ja.md, help/help-en.md): a small
 // text format parsed into topics, and RTF for the rich edit box of the help window.
 // Platform independent.
 //

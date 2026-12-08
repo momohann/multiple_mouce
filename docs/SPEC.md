@@ -1,4 +1,4 @@
-# MultiMouse 仕様書 (v0.5.1)
+# MultiMouse 仕様書 (v0.5.2)
 
 ## 1. 概要
 入力デバイスごとに独立したマウスポインタを画面に表示する Windows (x64) 用常駐アプリ。
@@ -456,7 +456,7 @@ Windows サービス「MultiMouse ロック画面ポインタ」(LocalSystem, �
 | 補助サービス | `C:\Program Files\MultiMouse\` (`MultiMouse.exe`, `secure-desktop.json`, `images\`, `logs\`)。セットアップでインストールしたものではない場合だけ、`installed-by-multimouse.txt` を置き、オフにするときに exe も削除します |
 | インストール情報 | `<インストール先>\install.json` (`version`, `scope`, `features`, `components`, `offered`) |
 | 英語の表示 | `<exe のフォルダー>\lang\en.txt` |
-| ユーザーヘルプ | 本体に内蔵 (0.5.1。原稿は `help/help-ja.txt` / `help-en.txt`)。スタートメニューの `MultiMouse Help.lnk` |
+| ユーザーヘルプ | 本体に内蔵 (0.5.1。原稿は `help/help-ja.md` / `help-en.md`。GitHub でもそのまま読める)。スタートメニューの `MultiMouse Help.lnk` |
 | 更新のダウンロード | `%LOCALAPPDATA%\MultiMouse\Updates` (`MultiMouse-Setup-<版>.exe`、ポータブル版は `MultiMouse-<版>.exe` と `MultiMouse-<版>-lang-en.txt`) |
 | バックアップ | `%APPDATA%\MultiMouse\backups\` |
 | 後片付けツール | `tools\MultiMouse-Cleanup.bat` / `.ps1`: exe がなくても、`--uninstall` と同じ後片付けをします |

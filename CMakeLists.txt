@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.5.1 LANGUAGES CXX)
+project(MultiMouse VERSION 0.5.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -123,7 +123,7 @@ if(WIN32 AND MM_BUILD_APP)
     set_source_files_properties(res/app.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/app.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/app.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/help.rc" PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/help/help-ja.txt;${CMAKE_CURRENT_SOURCE_DIR}/help/help-en.txt")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/help/help-ja.md;${CMAKE_CURRENT_SOURCE_DIR}/help/help-en.md")
     # One output folder for every configuration (the generator expression keeps
     # Visual Studio from adding Release/Debug), so the setup can embed the program.
     set(MM_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/bin")

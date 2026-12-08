@@ -10,7 +10,8 @@ portable: the unpacked MultiMouse-portable.zip and the zip itself; version.json 
           MultiMouse.exe and lists lang/en.txt in "files", which a portable copy also replaces.
 
 Both write version.json (version from CMakeLists.txt, notes from update-notes.txt next to this
-script), SHA256SUMS.txt and README.md (dist/README-<kind>.md with the build lines filled in).
+script), SHA256SUMS.txt, README.md (dist/README-<kind>.md with the build lines filled in) and
+docs/ (the help and the change history, which the README links to).
 """
 import argparse
 import hashlib
@@ -26,6 +27,8 @@ BRANCH = {"setup": "claude/win64-exe", "portable": "claude/win64-portable"}
 # Files the portable branch takes from the zip (anything else in the zip is an error).
 PORTABLE_FILES = ("MultiMouse.exe", "README.md", "lang/en.txt", "tools/MultiMouse-Cleanup.bat",
                   "tools/MultiMouse-Cleanup.ps1")
+# Copied to docs/ on both branches: source path -> name.
+DOCS = {"help/help-ja.md": "help-ja.md", "help/help-en.md": "help-en.md", "docs/CHANGELOG.md": "CHANGELOG.md"}
 # Files a portable copy replaces besides MultiMouse.exe (portableUpdateFile in the program).
 PORTABLE_EXTRAS = ("lang/en.txt",)
 
@@ -100,6 +103,10 @@ def main() -> int:
 
     lines = [f"{sha256(out / n)}  {n}\n" for n in sums if (out / n).is_file()]
     (out / "SHA256SUMS.txt").write_text("".join(lines), "utf-8")
+
+    (out / "docs").mkdir(exist_ok=True)
+    for src, name in DOCS.items():
+        shutil.copyfile(source / src, out / "docs" / name)
 
     readme = (source / "dist" / f"README-{a.kind}.md").read_text("utf-8")
     if "<!-- build -->" not in readme:
