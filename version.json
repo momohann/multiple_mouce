@@ -1,7 +1,7 @@
 {
-  "version": "0.5.1",
+  "version": "0.5.2",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-portable/MultiMouse.exe",
-  "sha256": "eb399854c50301dc7f9d404de2e604317b1b21e297d39022a1e393097dda5288",
+  "sha256": "f13229684debbcdb411318dff559d2d8194ce9a83e124809ccba2c6977a202da",
   "files": [
     {
       "path": "lang/en.txt",
@@ -9,5 +9,5 @@
       "sha256": "c5c3f738e60e143aad1d5d1c4b4f2145f1d8fc93b79eac295d9241c414fffcfc"
     }
   ],
-  "notes": "ヘルプをアプリ内のウィンドウに統合（目次・検索付き）、ポータブル版は専用のブランチから自身を更新、ロック画面でスワイプするまでポインタが出ない不具合・逆方向のスワイプで別のタブが切り替わる不具合・Backspace でポインタの形が一瞬戻る不具合・別のポインタまで I ビームになる不具合の修正"
+  "notes": "ヘルプの改訂（Windows Defender に検出されたときの手順を収録、ポータブル版の更新・削除の説明を修正）"
 }
