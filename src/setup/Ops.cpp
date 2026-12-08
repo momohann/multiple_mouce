@@ -53,10 +53,11 @@ constexpr PayloadFile kPayload[] = {
     {MM_PAYLOAD_README, L"README.md", nullptr},
     {MM_PAYLOAD_CLEANUP_BAT, L"tools\\MultiMouse-Cleanup.bat", kCompCleanup},
     {MM_PAYLOAD_CLEANUP_PS1, L"tools\\MultiMouse-Cleanup.ps1", kCompCleanup},
-    {MM_PAYLOAD_HELP_JA, L"help\\MultiMouse-Help.html", nullptr},
-    {MM_PAYLOAD_HELP_EN, L"help\\MultiMouse-Help-en.html", nullptr},
 };
 constexpr const wchar_t* kHelpLink = L"MultiMouse Help.lnk";
+// Files earlier versions installed that this one no longer does (removed on update and
+// uninstall): the help pages of 0.5.0, now built into MultiMouse.exe.
+constexpr const wchar_t* kLegacyFiles[] = {L"help\\MultiMouse-Help.html", L"help\\MultiMouse-Help-en.html"};
 
 bool payloadData(int id, const void*& data, DWORD& size) {
     HMODULE m = GetModuleHandleW(nullptr);
@@ -430,10 +431,7 @@ bool createLink(const std::wstring& lnk, const std::wstring& target, const std::
     link->SetArguments(args.c_str());
     link->SetWorkingDirectory(parentDir(target).c_str());
     link->SetDescription(desc.c_str());
-    // A program shows its own icon; a document (the help page) the icon of its type.
-    if (target.size() > 4 && _wcsicmp(target.c_str() + target.size() - 4, L".exe") == 0) {
-        link->SetIconLocation(target.c_str(), 0);
-    }
+    link->SetIconLocation(target.c_str(), 0);
     IPersistFile* file = nullptr;
     bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file))) &&
               SUCCEEDED(file->Save(lnk.c_str(), TRUE));
@@ -651,8 +649,10 @@ DWORD installFiles(const Plan& plan, const Progress& progress) {
         if (progress) progress(trf(L"コピーしています: %1", {f.path}));
         if (!installPayload(f.id, target)) return kFilesFailed;
     }
+    for (const wchar_t* old : kLegacyFiles) removeFile(plan.dir + L"\\" + old);
     RemoveDirectoryW((plan.dir + L"\\lang").c_str());   // only when empty
     RemoveDirectoryW((plan.dir + L"\\tools").c_str());
+    RemoveDirectoryW((plan.dir + L"\\help").c_str());
     // The setup itself, for "Modify" and "Uninstall" in Apps & features.
     std::wstring self = exePath();
     std::wstring copy = plan.dir + L"\\" + kSetupCopy;
@@ -705,14 +705,12 @@ DWORD createShortcuts(const Plan& plan) {
             DeleteFileW(lnk.c_str());
         }
     }
-    // The user manual next to the program in the Start menu (the page in the
-    // language of the setup; both are installed).
+    // The help next to the program in the Start menu: MultiMouse.exe shows its
+    // built-in help in a window of its own.
     std::wstring helpLnk = linkPath(plan.machine, false, kHelpLink);
     if (!helpLnk.empty()) {
         if (plan.has(kCompStartMenu)) {
-            std::wstring page = plan.dir + (lang::english() ? L"\\help\\MultiMouse-Help-en.html"
-                                                            : L"\\help\\MultiMouse-Help.html");
-            ok = createLink(helpLnk, page, L"", tr(L"MultiMouse の使い方（ユーザーヘルプ）を開きます。")) && ok;
+            ok = createLink(helpLnk, exe, L"--help-window", tr(L"MultiMouse の使い方（ユーザーヘルプ）を開きます。")) && ok;
         } else {
             DeleteFileW(helpLnk.c_str());
         }
@@ -758,6 +756,7 @@ DWORD removeInstallation(bool machine, const std::wstring& dir) {
     // user still runs) are moved out of the folder, so the folder goes now.
     std::wstring park;
     for (const auto& f : kPayload) file_removal::removeOrPark(dir + L"\\" + f.path, park);
+    for (const wchar_t* old : kLegacyFiles) file_removal::removeOrPark(dir + L"\\" + old, park);
     file_removal::removeOrPark(dir + L"\\" + kManifestFile, park);
     file_removal::removeOrPark(dir + L"\\" + kSetupCopy, park);
     file_removal::removeOrPark(dir + L"\\" + kServiceMarker, park);

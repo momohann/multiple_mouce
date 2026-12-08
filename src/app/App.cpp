@@ -21,7 +21,9 @@
 #include "platform/SystemCursor.h"
 #include "platform/SystemMouse.h"
 #include "platform/Tr.h"
+#include "ui/HelpWindow.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 
 namespace mm {
 
@@ -70,6 +72,29 @@ bool argPresent(const std::vector<std::wstring>& args, const wchar_t* name) {
 }
 
 int removePortableFiles(const std::wstring& dir, DWORD waitPid);
+
+// "--help-window [topic]" (the Start menu's help shortcut): only the help window, in
+// the language and look of the settings; nothing else of MultiMouse starts.
+int runHelpWindow(const std::string& topic) {
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&icc);
+    ConfigStore store(appDataDir() + L"\\config.json");
+    store.load();
+    const AppConfig cfg = store.snapshot();
+    initLanguage(cfg.global.language);
+    ui::theme::set(cfg.global.uiTheme);
+    ui::HelpWindow help;
+    help.setStandalone(true);
+    help.show(nullptr, topic, {}, cfg.global.uiScale);
+    if (!help.isOpen()) return 1;
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (help.preTranslate(&msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
 
 constexpr int kSecureHotkeyToggle = 1;
 constexpr int kSecureHotkeyHighlight = 2;
@@ -123,6 +148,11 @@ int App::run(const std::wstring& cmdLine) {
         SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
         restore_record::recoverFromPreviousRun();
         return 0;
+    }
+
+    if (argPresent(args, L"--help-window")) {
+        std::wstring topic = argValue(args, L"--help-window");
+        return runHelpWindow(topic.rfind(L"--", 0) == 0 ? std::string() : narrow(topic));
     }
 
     // Safe mode (Shift held while starting, or --safe): nothing touches the input.
@@ -183,6 +213,7 @@ int App::run(const std::wstring& cmdLine) {
     window_->onRestartElevated = [this] { restartElevated(); };
     window_->onRestartUiAccess = [this] { restartWithUiAccess(); };
     window_->onRestart = [this](const std::wstring& a) { restart(a); };
+    window_->onRestartAs = [this](const std::wstring& exe, const std::wstring& a) { restart(a, exe); };
     if (!window_->create()) {
         logf("main window creation failed");
         return 1;
@@ -396,14 +427,14 @@ void App::unregisterHotkeys() {
     }
 }
 
-void App::restart(const std::wstring& args) {
+void App::restart(const std::wstring& args, const std::wstring& otherExe) {
     store_->saveIfDirty();
     engine_->stop();
     if (mutex_) {
         CloseHandle(mutex_);
         mutex_ = nullptr;
     }
-    std::wstring exe = exePath();
+    std::wstring exe = otherExe.empty() ? exePath() : otherExe;
     // The new copy waits for this one to release the single instance lock.
     std::wstring params = args + L" --restarted";
     SHELLEXECUTEINFOW sei{};

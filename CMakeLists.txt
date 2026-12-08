@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.5.0 LANGUAGES CXX)
+project(MultiMouse VERSION 0.5.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,7 @@ add_library(mm_core STATIC
     src/core/Profiles.cpp
     src/core/Wav.cpp
     src/core/Macro.cpp
+    src/core/HelpDoc.cpp
 )
 target_include_directories(mm_core PUBLIC src)
 if(MSVC)
@@ -55,11 +56,14 @@ endif()
 # updates (settings: an empty "更新情報の URL" means this branch).
 set(MM_UPDATE_REPO "momohann/multiple_mouce" CACHE STRING "GitHub repository (owner/name) checked for updates")
 set(MM_UPDATE_BRANCH "claude/win64-exe" CACHE STRING "Branch of MM_UPDATE_REPO that holds version.json")
+set(MM_UPDATE_PORTABLE_BRANCH "claude/win64-portable" CACHE STRING "Branch of MM_UPDATE_REPO that holds the portable version.json")
 
 if(WIN32 AND MM_BUILD_APP)
     enable_language(RC)
     set(MM_MSVC_HARDENING /guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800 /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
 
+    # The help text is built into MultiMouse.exe (the help window, src/ui/HelpWindow.h).
+    configure_file(res/help.rc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/help.rc" @ONLY)
     add_executable(MultiMouse WIN32
         src/app/Main.cpp
         src/app/App.cpp
@@ -99,8 +103,10 @@ if(WIN32 AND MM_BUILD_APP)
         src/ui/MainWindowTools.cpp
         src/ui/CurveEditor.cpp
         src/ui/DeviceTestWindow.cpp
+        src/ui/HelpWindow.cpp
         src/ui/Tray.cpp
         res/app.rc
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/help.rc"
     )
     target_link_libraries(MultiMouse PRIVATE
         mm_core user32 gdi32 gdiplus hid setupapi comctl32 comdlg32 shell32 shlwapi
@@ -109,22 +115,23 @@ if(WIN32 AND MM_BUILD_APP)
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006
         MM_VERSION="${PROJECT_VERSION}"
-        MM_UPDATE_REPO="${MM_UPDATE_REPO}" MM_UPDATE_BRANCH="${MM_UPDATE_BRANCH}")
+        MM_UPDATE_REPO="${MM_UPDATE_REPO}" MM_UPDATE_BRANCH="${MM_UPDATE_BRANCH}"
+        MM_UPDATE_PORTABLE_BRANCH="${MM_UPDATE_PORTABLE_BRANCH}")
     # Version resource values come from the project version above.
     configure_file(res/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" @ONLY)
     target_include_directories(MultiMouse PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set_source_files_properties(res/app.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/app.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/app.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/help.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/help/help-ja.md;${CMAKE_CURRENT_SOURCE_DIR}/help/help-en.md")
     # One output folder for every configuration (the generator expression keeps
     # Visual Studio from adding Release/Debug), so the setup can embed the program.
     set(MM_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/bin")
     set_target_properties(MultiMouse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${MM_BIN_DIR}>")
-    # The English UI table and the help pages next to the program (build folder).
+    # The English UI table next to the program (build folder).
     add_custom_command(TARGET MultiMouse POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_BIN_DIR}/lang" "${MM_BIN_DIR}/help"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_BIN_DIR}/lang/en.txt"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
-                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html" "${MM_BIN_DIR}/help/")
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_BIN_DIR}/lang"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_BIN_DIR}/lang/en.txt")
 
     if(MSVC)
         target_compile_options(MultiMouse PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
@@ -170,7 +177,7 @@ if(WIN32 AND MM_BUILD_APP)
     set_source_files_properties(res/setup.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/setup.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/setup.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/setup_payload.rc" PROPERTIES
-        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/README.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html;${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
+        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/dist/README-setup.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
     if(MSVC)
         target_compile_options(MultiMouseSetup PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
         target_link_options(MultiMouseSetup PRIVATE /MANIFEST:NO ${MM_MSVC_HARDENING})
@@ -187,23 +194,18 @@ if(WIN32 AND MM_BUILD_APP)
     add_custom_command(OUTPUT "${MM_PORTABLE_ZIP}"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${MM_PORTABLE_STAGE}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MM_PORTABLE_STAGE}/MultiMouse/lang" "${MM_PORTABLE_STAGE}/MultiMouse/tools"
-                "${MM_PORTABLE_STAGE}/MultiMouse/help"
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:MultiMouse>" "${MM_PORTABLE_STAGE}/MultiMouse/MultiMouse.exe"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_PORTABLE_STAGE}/MultiMouse/lang/en.txt"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${MM_PORTABLE_STAGE}/MultiMouse/README.md"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/README-portable.md" "${MM_PORTABLE_STAGE}/MultiMouse/README.md"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1" "${MM_PORTABLE_STAGE}/MultiMouse/tools/"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
-                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html" "${MM_PORTABLE_STAGE}/MultiMouse/help/"
         COMMAND ${CMAKE_COMMAND} -E rm -f "${MM_PORTABLE_ZIP}"
         COMMAND ${CMAKE_COMMAND} -E chdir "${MM_PORTABLE_STAGE}" ${CMAKE_COMMAND} -E tar cf "${MM_PORTABLE_ZIP}" --format=zip MultiMouse
         DEPENDS MultiMouse
                 "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt"
-                "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+                "${CMAKE_CURRENT_SOURCE_DIR}/dist/README-portable.md"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1"
-                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help.html"
-                "${CMAKE_CURRENT_SOURCE_DIR}/help/MultiMouse-Help-en.html"
         COMMENT "Packing MultiMouse-portable.zip"
         VERBATIM)
     add_custom_target(MultiMousePortable ALL DEPENDS "${MM_PORTABLE_ZIP}")

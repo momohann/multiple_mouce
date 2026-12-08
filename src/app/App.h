@@ -30,7 +30,7 @@ private:
     // it did (this process then exits).
     bool relaunchWithUiAccess(const std::wstring& cmdLine);
     void restartWithUiAccess();
-    void restart(const std::wstring& args);
+    void restart(const std::wstring& args, const std::wstring& exe = {});
     void exit();
     int runUninstall(bool removeSettings, bool quiet, bool keepService, bool removeProgram);
     void startUninstall();

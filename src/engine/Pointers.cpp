@@ -1582,15 +1582,26 @@ CursorRole Engine::Impl::effectiveRole(const Pointer& p) const {
 
 void Engine::Impl::setRole(Pointer& p, CursorRole r, HWND over) {
     p.roleWnd = over;
+    p.rolePos = p.pos;
+    p.pendingRoleTick = 0;
     if (p.role == r) return;
     p.role = r;
     p.visualDirty = true;
     if (p.window && p.window->visible()) renderPointer(p);
 }
 
+namespace {
+// After the real cursor moves to another pointer, its shape still belongs to the
+// place it came from until the application there answers (WM_SETCURSOR).
+constexpr uint64_t kShapeSettleMs = 120;
+// A pointer that does not move changes its look only when the new shape stays this
+// long: applications flip the cursor for a moment (typing, Backspace, repainting).
+constexpr uint64_t kShapeSteadyMs = 180;
+}  // namespace
+
 // The real (hidden) cursor shows what the application under it asks for: text
 // I-beam, link hand, resize arrows ... That shape belongs to the pointer at the
-// real cursor, and it keeps it while it stays over that window.
+// real cursor only; the other pointers keep theirs while they stay where it was seen.
 void Engine::Impl::sampleCursorShape() {
     if (!active_ || yielding_ || pointers_.empty()) return;
     CURSORINFO ci{};
@@ -1611,10 +1622,20 @@ void Engine::Impl::sampleCursorShape() {
     }
     if (!holder) holder = findPointer(buttonOwner_ != 0 ? buttonOwner_ : hoverOwner_);
     if (!holder) {
+        shapeHolder_ = 0;
         releaseAppCursor(0);
         return;
     }
     releaseAppCursor(holder->id);
+    const PointD last = holder->shapeSamplePos;
+    holder->shapeSamplePos = holder->pos;
+    if (holder->id != shapeHolder_) {
+        shapeHolder_ = holder->id;
+        shapeHolderTick_ = now;
+        holder->pendingRoleTick = 0;
+        return;
+    }
+    if (now - shapeHolderTick_ < kShapeSettleMs) return;
     int dist = std::max(std::abs(ci.ptScreenPos.x - roundi(holder->pos.x)), std::abs(ci.ptScreenPos.y - roundi(holder->pos.y)));
     if (dist > 2) {
         // The real cursor is somewhere else (just moving, or another program moved
@@ -1632,18 +1653,33 @@ void Engine::Impl::sampleCursorShape() {
         appCursor = system_cursor::classify((ci.flags & CURSOR_SHOWING) != 0, ci.hCursor) == system_cursor::Shown::Custom;
     }
     setAppCursorShown(*holder, appCursor);
-    CursorRole r = ci.hCursor ? cursor_images::roleOf(ci.hCursor) : CursorRole::Normal;
+    // Windows hides the cursor while typing; hidden or none, its shape says nothing.
+    if (!(ci.flags & CURSOR_SHOWING) || !ci.hCursor) return;
+    CursorRole r = cursor_images::roleOf(ci.hCursor);
+    const bool still = std::abs(last.x - holder->pos.x) < 1.0 && std::abs(last.y - holder->pos.y) < 1.0;
+    if (r != holder->role && still) {
+        if (holder->pendingRoleTick == 0 || holder->pendingRole != r) {
+            holder->pendingRole = r;
+            holder->pendingRoleTick = now;
+            return;
+        }
+        if (now - holder->pendingRoleTick < kShapeSteadyMs) return;
+    }
     setRole(*holder, r, under);
 }
 
 // Pointers away from the real cursor cannot know the shape: back to normal once
-// they leave the window the shape was seen over.
+// they leave the window the shape was seen over, or move away from where it was
+// seen (a browser page is one window, with text fields and links all over it).
 void Engine::Impl::expireRoles() {
     for (auto& [id, p] : pointers_) {
         if (p->role == CursorRole::Normal) continue;
-        if (p->id == hoverOwner_ || p->id == buttonOwner_) continue;
+        if (p->id == shapeHolder_ && (p->id == hoverOwner_ || p->id == buttonOwner_)) continue;
+        const double reach = 12.0 * p->dpi / 96.0;
         HWND w = WindowFromPoint(POINT{roundi(p->pos.x), roundi(p->pos.y)});
-        if (w != p->roleWnd) setRole(*p, CursorRole::Normal, nullptr);
+        if (w != p->roleWnd || std::abs(p->pos.x - p->rolePos.x) > reach || std::abs(p->pos.y - p->rolePos.y) > reach) {
+            setRole(*p, CursorRole::Normal, nullptr);
+        }
     }
 }
 

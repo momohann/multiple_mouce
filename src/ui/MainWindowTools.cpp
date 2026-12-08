@@ -99,16 +99,31 @@ std::wstring updateDownloadDir() {
 void removeOldDownloads(const std::wstring& dir, const std::wstring& keep) {
     if (dir.empty()) return;
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\MultiMouse-Setup-*.exe").c_str(), &fd);
+    HANDLE h = FindFirstFileW((dir + L"\\MultiMouse-*").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return;
+    // Files of the version being downloaded start with the same name as `keep`
+    // ("MultiMouse-0.5.1.exe", "MultiMouse-0.5.1-lang-en.txt").
+    std::wstring keepStem = keep.substr(0, keep.find_last_of(L'.'));
     do {
         std::wstring path = dir + L"\\" + fd.cFileName;
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _wcsicmp(path.c_str(), keep.c_str()) != 0) {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && _wcsnicmp(path.c_str(), keepStem.c_str(), keepStem.size()) != 0) {
             DeleteFileW(path.c_str());  // fails harmlessly while a setup is still running
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
 }
+
+// No install.json next to the program: a portable copy, which updates itself from the
+// portable branch instead of running the setup.
+// Looks at the user's own copy, not at the helper service's copy this may be.
+bool isPortableCopy() {
+    std::wstring exe = autostart::preferredExe();
+    std::wstring manifest = exe.substr(0, exe.find_last_of(L'\\')) + L"\\install.json";
+    return GetFileAttributesW(manifest.c_str()) == INVALID_FILE_ATTRIBUTES;
+}
+
+// The only files besides MultiMouse.exe a portable update may replace.
+bool portableUpdateFile(const std::string& path) { return path == "lang/en.txt"; }
 
 bool readHandle(HANDLE h, std::string& out, size_t maxBytes) {
     LARGE_INTEGER size{};
@@ -621,6 +636,9 @@ constexpr int64_t kAutoCheckSeconds = 6 * 3600;  // GitHub allows 60 unauthentic
 
 GitHubBranch publishedBranch() {
 #if defined(MM_UPDATE_REPO) && defined(MM_UPDATE_BRANCH)
+#if defined(MM_UPDATE_PORTABLE_BRANCH)
+    if (isPortableCopy()) return {MM_UPDATE_REPO, MM_UPDATE_PORTABLE_BRANCH};
+#endif
     return {MM_UPDATE_REPO, MM_UPDATE_BRANCH};
 #else
     return {};
@@ -716,6 +734,7 @@ void MainWindow::checkForUpdates(bool interactive) {
                 r->url = m.url;
                 r->sha256 = m.sha256;
                 r->notes = m.notes;
+                r->files = m.files;
             } else {
                 r->error = tr(L"更新情報の形式が正しくありません。");
             }
@@ -816,28 +835,54 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
         updateBusy_ = true;
         if (updateStatus_) setText(updateStatus_, tr(L"ダウンロードしています…"));
         UpdateResult req = *r;
-        Fetch f = fetchFor(req.url, maintenance::unprotectSecret(snapshot_.global.updateToken));
+        req.portable = isPortableCopy();
+        const std::wstring token = maintenance::unprotectSecret(snapshot_.global.updateToken);
+        Fetch f = fetchFor(req.url, token);
+        // A portable copy also takes the files next to the program (the English table).
+        std::vector<std::pair<UpdateFile, Fetch>> extra;
+        if (req.portable) {
+            for (const UpdateFile& u : req.files) {
+                if (portableUpdateFile(u.path)) extra.emplace_back(u, fetchFor(u.url, token));
+            }
+        }
         HWND ui = hwnd_;
-        worker_.post([ui, req, f] {
+        worker_.post([ui, req, f, extra] {
             auto* d = new UpdateResult(req);
             d->stage = UpdateResult::Downloaded;
             d->ok = false;
             std::string data;
             std::wstring err;
+            // Per-user folder (not the shared temp folder); older downloads are removed.
+            const std::wstring dir = updateDownloadDir();
+            const std::wstring stem = dir + (req.portable ? L"\\MultiMouse-" : L"\\MultiMouse-Setup-") +
+                                      widen(safeVersion(req.version));
+            const std::wstring file = stem + L".exe";
             if (!fetch(f, data, err, 200u << 20)) {
                 d->error = err;
             } else if (sha256Hex(data) != req.sha256) {
                 d->error = tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。");
+            } else if (dir.empty() || (removeOldDownloads(dir, file), !maintenance::writeFile(file, data))) {
+                d->error = tr(L"ダウンロードしたファイルを保存できませんでした。");
             } else {
-                // Per-user folder (not the shared temp folder); older downloads are removed.
-                std::wstring dir = updateDownloadDir();
-                std::wstring file = dir + L"\\MultiMouse-Setup-" + widen(safeVersion(req.version)) + L".exe";
-                removeOldDownloads(dir, file);
-                if (!dir.empty() && maintenance::writeFile(file, data)) {
-                    d->ok = true;
-                    d->file = file;
-                } else {
+                d->ok = true;
+                d->file = file;
+            }
+            for (const auto& [u, uf] : extra) {
+                if (!d->ok) break;
+                std::string body;
+                std::wstring local = stem + L"-" + widen(u.path);
+                std::replace(local.begin() + static_cast<std::ptrdiff_t>(stem.size()), local.end(), L'/', L'-');
+                if (!fetch(uf, body, err, 8u << 20)) {
+                    d->ok = false;
+                    d->error = err;
+                } else if (sha256Hex(body) != u.sha256) {
+                    d->ok = false;
+                    d->error = tr(L"ダウンロードしたファイルが壊れています（SHA-256 が一致しません）。");
+                } else if (!maintenance::writeFile(local, body)) {
+                    d->ok = false;
                     d->error = tr(L"ダウンロードしたファイルを保存できませんでした。");
+                } else {
+                    d->extras.emplace_back(u.path, local);
                 }
             }
             if (!PostMessageW(ui, WM_MM_UPDATE_RESULT, 0, reinterpret_cast<LPARAM>(d))) delete d;
@@ -863,6 +908,11 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
                     MB_ICONWARNING | MB_SETFOREGROUND);
         return;
     }
+    if (r->portable) {
+        replacePortable(r->file, r->extras);  // the lock allows reading, so the copy works
+        CloseHandle(lock);
+        return;
+    }
     if (updateStatus_) setText(updateStatus_, tr(L"セットアップを起動しました。"));
     runSetup(r->file, false);
     CloseHandle(lock);
@@ -879,32 +929,53 @@ void MainWindow::updateFromFile() {
         runSetup(path, false);
         return;
     }
-    InstallManifest m;
-    if (maintenance::readInstallManifest(m)) {
+    if (!isPortableCopy()) {
         MessageBoxW(hwnd_, tr(L"インストール版はセットアップ（MultiMouse-Setup.exe）で更新してください。"), L"MultiMouse",
                     MB_ICONINFORMATION);
         return;
     }
-    // Portable copy: replace this program file (a running exe can be renamed, not overwritten).
+    // Portable copy: replace this program file.
     if (MessageBoxW(hwnd_, trf(L"このプログラムを次のファイルで置き換えて再起動します。\n%1\n\n続けますか？", {path}).c_str(),
                     L"MultiMouse", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) {
         return;
     }
-    std::wstring self = exePath();
+    replacePortable(path, {});
+}
+
+bool MainWindow::replacePortable(const std::wstring& newExe,
+                                 const std::vector<std::pair<std::string, std::wstring>>& extras) {
+    // The user's own copy: when this is the helper service's copy (started with UI
+    // Access), the portable folder is elsewhere and the service's copy is left to the
+    // "update the helper service" prompt of the new version.
+    std::wstring self = autostart::preferredExe();
+    const bool other = _wcsicmp(self.c_str(), exePath().c_str()) != 0;
+    // A running exe can be renamed, not overwritten.
+    std::wstring dir = self.substr(0, self.find_last_of(L'\\'));
     std::wstring old = self + L".old";
     DeleteFileW(old.c_str());
     if (!MoveFileExW(self.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         MessageBoxW(hwnd_, tr(L"このフォルダに書き込めないため更新できませんでした。"), L"MultiMouse", MB_ICONWARNING);
-        return;
+        return false;
     }
-    if (!CopyFileW(path.c_str(), self.c_str(), FALSE)) {
+    if (!CopyFileW(newExe.c_str(), self.c_str(), FALSE)) {
         MoveFileExW(old.c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING);
         MessageBoxW(hwnd_, tr(L"ファイルをコピーできませんでした。"), L"MultiMouse", MB_ICONWARNING);
-        return;
+        return false;
     }
-    logf("updated from %s", narrow(path).c_str());
+    for (const auto& [rel, file] : extras) {
+        std::wstring target = dir + L"\\" + widen(rel);
+        std::replace(target.begin(), target.end(), L'/', L'\\');
+        CreateDirectoryW(target.substr(0, target.find_last_of(L'\\')).c_str(), nullptr);
+        if (!CopyFileW(file.c_str(), target.c_str(), FALSE)) logf("update: could not replace %s (%lu)", rel.c_str(), GetLastError());
+    }
+    logf("updated from %s", narrow(newExe).c_str());
     store_.saveIfDirty();
-    if (onRestart) onRestart(L"--show");
+    if (other && onRestartAs) {
+        onRestartAs(self, L"--show");
+    } else if (onRestart) {
+        onRestart(L"--show");
+    }
+    return true;
 }
 
 void MainWindow::runSetup(const std::wstring& path, bool modify) {

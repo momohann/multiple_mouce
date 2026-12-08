@@ -13,11 +13,13 @@
 #include "core/Features.h"
 #include "core/Macro.h"
 #include "core/Settings.h"
+#include "core/Version.h"
 #include "engine/Engine.h"
 #include "platform/AppTabs.h"
 #include "platform/ConfigStore.h"
 #include "ui/CurveEditor.h"
 #include "ui/DeviceTestWindow.h"
+#include "ui/HelpWindow.h"
 #include "ui/Tray.h"
 #include "ui/UiKit.h"
 
@@ -61,7 +63,10 @@ struct UpdateResult {
     bool ok = false;
     std::wstring error;
     std::string version, url, sha256, notes;
-    std::wstring file;  // Downloaded: the verified setup program
+    std::vector<UpdateFile> files;  // Checked: other files of a portable copy
+    bool portable = false;          // this copy has no installation: it replaces its own files
+    std::wstring file;              // Downloaded: the verified setup program (portable: MultiMouse.exe)
+    std::vector<std::pair<std::string, std::wstring>> extras;  // Downloaded (portable): path -> verified file
 };
 
 class MainWindow {
@@ -87,6 +92,8 @@ public:
     std::function<void()> onRestartElevated;
     std::function<void()> onRestartUiAccess;  // restart through the service with UI Access
     std::function<void(const std::wstring& args)> onRestart;  // restart this program (safe mode <-> normal, language)
+    // Quit and start another program file (a portable copy after its update).
+    std::function<void(const std::wstring& exe, const std::wstring& args)> onRestartAs;
 
     // Hotkey ids registered by App on this window.
     static constexpr int kHotkeyToggle = 1;
@@ -172,7 +179,8 @@ private:
     void applyLook(bool initial);  // theme, size, spacing and sliders from the global settings
     void resizeSliders();
     void selectTab(int delta);     // Ctrl+Tab / Ctrl+Shift+Tab
-    void openHelp();               // help\MultiMouse-Help.html next to the program (F1)
+    // The built-in help (F1); with `forPage`, at the part about the page shown.
+    void openHelp(bool forPage = true);
     void openFolder(const std::wstring& dir);  // in Explorer; tells the path when that fails
     void refreshList();
     void fillTagCombo();
@@ -288,6 +296,9 @@ private:
     void editGlobal(const std::function<void(GlobalSettings&)>& fn);
     void updateFromFile();
     void runSetup(const std::wstring& path, bool modify);
+    // Portable copy: this program file (and `extras`, paths relative to it) replaced by
+    // the given files, then a restart. False (with a message) when it could not.
+    bool replacePortable(const std::wstring& newExe, const std::vector<std::pair<std::string, std::wstring>>& extras);
     void openDeviceTest();
     void updateMaintenanceStatus();
 
@@ -423,6 +434,7 @@ private:
     uint64_t targetGeneration_ = 0;
     app_tabs::ComWorker worker_;           // UI Automation / network calls off the UI thread
     std::unique_ptr<DeviceTestWindow> deviceTest_;
+    std::unique_ptr<HelpWindow> help_;
 };
 
 }  // namespace mm::ui

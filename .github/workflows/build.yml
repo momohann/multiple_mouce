@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the setup and portable zip to the claude/win64-exe branch"
+        description: "Publish the setup to claude/win64-exe and the portable version to claude/win64-portable"
         type: boolean
         default: false
 
@@ -78,7 +78,8 @@ jobs:
           cmake --build build-mingw
           ls -l build-mingw/bin/MultiMouse.exe build-mingw/bin/MultiMouse-Setup.exe build-mingw/bin/MultiMouse-portable.zip
 
-  # Puts the MSVC build (setup and portable zip) on the download branch, with
+  # Puts the MSVC build on the download branches (setup: claude/win64-exe, portable:
+  # claude/win64-portable), with
   # version.json and SHA256SUMS.txt. Runs for a push whose commit message contains
   # "[publish-exe]", or by hand (Actions > build > Run workflow > publish).
   publish-exe:
@@ -100,21 +101,33 @@ jobs:
         with:
           ref: claude/win64-exe
           path: exe
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/win64-portable
+          path: portable
       - uses: actions/download-artifact@v4
         with:
           name: MultiMouse-win64
           path: artifact
-      - name: Update the download branch
-        run: >-
-          python3 source/.github/exe-branch/publish_exe.py --source source --artifact artifact --exe exe
-          --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME"
-      - name: Commit and push
-        working-directory: exe
+      - name: Update the download branches
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then echo "nothing to publish"; exit 0; fi
-          version=$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')
-          git commit -m "MultiMouse v${version}: MSVC build from ${GITHUB_REF_NAME} ${GITHUB_SHA::7}"
-          git push origin HEAD:claude/win64-exe
+          python3 source/.github/exe-branch/publish_exe.py --kind setup --source source --artifact artifact --out exe \
+            --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME"
+          python3 source/.github/exe-branch/publish_exe.py --kind portable --source source --artifact artifact --out portable \
+            --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME"
+      - name: Commit and push
+        run: |
+          for dir in exe portable; do
+            branch=claude/win64-exe
+            [ "$dir" = portable ] && branch=claude/win64-portable
+            (
+              cd "$dir"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add -A
+              if git diff --cached --quiet; then echo "$branch: nothing to publish"; exit 0; fi
+              version=$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')
+              git commit -m "MultiMouse v${version} (${dir}): MSVC build from ${GITHUB_REF_NAME} ${GITHUB_SHA::7}"
+              git push origin "HEAD:${branch}"
+            )
+          done

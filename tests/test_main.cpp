@@ -19,6 +19,7 @@
 #include "core/Edges.h"
 #include "core/Features.h"
 #include "core/Gesture.h"
+#include "core/HelpDoc.h"
 #include "core/Lang.h"
 #include "core/Macro.h"
 #include "core/Profiles.h"
@@ -771,6 +772,20 @@ TEST(versions_and_manifest) {
                                    std::string(64, 'a') + "\"}", m));
     CHECK(!parseUpdateManifest(R"({"version":"0.4.1","url":"https://example.com/x.exe","sha256":"xyz"})", m));
     CHECK(!parseUpdateManifest("not json", m));
+    // The portable branch: the program and the files next to it.
+    const std::string h(64, 'b');
+    std::string portable = R"({"version":"0.5.1","url":"https://example.com/MultiMouse.exe","sha256":")" + h +
+                           R"(","files":[{"path":"lang/en.txt","url":"https://example.com/en.txt","sha256":")" + h + R"("}]})";
+    CHECK(parseUpdateManifest(portable, m));
+    CHECK(m.files.size() == 1 && m.files[0].path == "lang/en.txt" && m.files[0].sha256 == h);
+    for (const char* bad : {"../x.txt", "/x.txt", "a\\b.txt", "a//b", "", "lang/"}) {
+        std::string j = R"({"version":"0.5.1","url":"https://example.com/MultiMouse.exe","sha256":")" + h +
+                        R"(","files":[{"path":")" + std::string(bad) + R"(","url":"https://example.com/f","sha256":")" + h + R"("}]})";
+        CHECK(!parseUpdateManifest(j, m));
+    }
+    CHECK(!parseUpdateManifest(R"({"version":"0.5.1","url":"https://example.com/MultiMouse.exe","sha256":")" + h +
+                                   R"(","files":[{"path":"lang/en.txt","url":"http://example.com/f","sha256":")" + h + R"("}]})",
+                               m));
 }
 
 TEST(github_branch_urls) {
@@ -781,6 +796,8 @@ TEST(github_branch_urls) {
     CHECK(gitHubRawUrl(b, "MultiMouse-Setup.exe") ==
           "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe");
     CHECK(gitHubContentsUrl(b, "a b.json").find("contents/a%20b.json?") != std::string::npos);
+    // The portable version also fetches lang/en.txt: the folder separator stays.
+    CHECK(gitHubContentsUrl(b, "lang/en.txt").find("contents/lang/en.txt?") != std::string::npos);
     // The manifest's download URL points into the same branch: read it through the API.
     CHECK(gitHubPathInBranch(
               "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe", b) ==
@@ -1190,6 +1207,76 @@ TEST(ui_look_settings_json) {
     for (const auto& k : profileGlobalKeys()) CHECK(k.rfind("ui", 0) != 0);
 }
 
+TEST(help_format) {
+    std::string text =
+        "<!-- comment\n"
+        "   on two lines -->\n"
+        "# First <!-- one -->\n"
+        "<!-- note -->\n"
+        "Line one\n"
+        "line two\n"
+        "\n"
+        "## Heading\n"
+        "- **bold** and `code`\n"
+        "  - nested\n"
+        "1. step\n"
+        "> note\n"
+        "\n"
+        "| a | b |\n"
+        "|---|---|\n"
+        "| `x|y` | z |\n"
+        "\n"
+        "    code line\n"
+        "2. fenced\n"
+        "   ```powershell\n"
+        "   Get-Thing -A\n"
+        "\n"
+        "     indented\n"
+        "   ```\n"
+        "# \xE6\x97\xA5\xE6\x9C\xAC\n"
+        "\xE6\x97\xA5\n"
+        "\xE6\x9C\xAC\n";
+    auto topics = parseHelp(text);
+    CHECK(topics.size() == 2);
+    if (topics.size() != 2) return;
+    const HelpTopic& t = topics[0];
+    CHECK(t.id == "one" && t.title == "First");
+    CHECK(t.blocks.size() == 13);
+    if (t.blocks.size() != 13) return;
+    CHECK(t.blocks[0].kind == HelpBlockKind::Paragraph && t.blocks[0].spans.size() == 1 &&
+          t.blocks[0].spans[0].text == "Line one line two");
+    CHECK(t.blocks[1].kind == HelpBlockKind::Heading);
+    CHECK(t.blocks[2].kind == HelpBlockKind::Bullet && t.blocks[2].level == 0 && t.blocks[2].spans.size() == 3 &&
+          t.blocks[2].spans[0].bold && t.blocks[2].spans[2].code && t.blocks[2].spans[2].text == "code");
+    CHECK(t.blocks[3].kind == HelpBlockKind::Bullet && t.blocks[3].level == 1);
+    CHECK(t.blocks[4].kind == HelpBlockKind::Numbered && t.blocks[4].number == "1.");
+    CHECK(t.blocks[5].kind == HelpBlockKind::Note);
+    CHECK(t.blocks[6].kind == HelpBlockKind::TableRow && t.blocks[6].header);
+    CHECK(t.blocks[7].kind == HelpBlockKind::TableRow && !t.blocks[7].header && t.blocks[7].cells.size() == 2 &&
+          t.blocks[7].cells[0].size() == 1 && t.blocks[7].cells[0][0].text == "x|y");
+    CHECK(t.blocks[8].kind == HelpBlockKind::Code && t.blocks[8].spans[0].text == "code line");
+    CHECK(t.blocks[9].kind == HelpBlockKind::Numbered && t.blocks[9].number == "2.");
+    CHECK(t.blocks[10].kind == HelpBlockKind::Code && t.blocks[10].spans[0].text == "Get-Thing -A");
+    CHECK(t.blocks[11].kind == HelpBlockKind::Code && t.blocks[11].spans[0].text.empty());
+    CHECK(t.blocks[12].kind == HelpBlockKind::Code && t.blocks[12].spans[0].text == "  indented");
+    // Japanese lines join without a space; code keeps its text.
+    CHECK(topics[1].blocks.size() == 1 && topics[1].blocks[0].spans[0].text == "\xE6\x97\xA5\xE6\x9C\xAC");
+    CHECK(helpTopicMatches(t, "LINE TWO"));
+    CHECK(!helpTopicMatches(t, "missing"));
+    CHECK(helpTopicMatches(t, " "));
+
+    HelpTopic code;
+    code.title = "a{b}\\c";
+    HelpBlock b;
+    b.kind = HelpBlockKind::Code;
+    b.spans.push_back({"\xF0\x9F\x98\x80 \xE6\x97\xA5", false, true});
+    code.blocks.push_back(b);
+    std::string rtf = helpToRtf(code, HelpRtfStyle{});
+    CHECK(rtf.find("a\\{b\\}\\\\c") != std::string::npos);
+    CHECK(rtf.find("\\u-10179?\\u-8704?") != std::string::npos);  // U+1F600 as a surrogate pair
+    CHECK(rtf.find("\\u26085?") != std::string::npos);              // U+65E5
+}
+
 #ifdef MM_SOURCE_DIR
 // ------------------------------------------------------------------ English UI table
 // Every string the program passes to tr() / trf() needs an entry in lang/en.txt with
@@ -1393,6 +1480,54 @@ TEST(click_routing_reveal) {
     // Scaled with the display.
     at = revealPosition({500, 500}, {}, screen, 2.0);
     CHECK(std::hypot(at.x - 500, at.y - 500) >= 80);
+}
+
+TEST(help_files) {
+    namespace fs = std::filesystem;
+    const fs::path root = MM_SOURCE_DIR;
+    std::string ja, en;
+    CHECK(readText(root / "help" / "help-ja.md", ja));
+    CHECK(readText(root / "help" / "help-en.md", en));
+    auto tj = parseHelp(ja);
+    auto te = parseHelp(en);
+    CHECK(tj.size() >= 10);
+    CHECK(tj.size() == te.size());
+    for (size_t i = 0; i < tj.size() && i < te.size(); ++i) {
+        // Same topics with the same ids and headings in both languages (the settings
+        // window opens a topic by its id).
+        CHECK(!tj[i].id.empty() && tj[i].id == te[i].id);
+        auto headings = [](const HelpTopic& t) {
+            int n = 0;
+            for (const auto& b : t.blocks) n += b.kind == HelpBlockKind::Heading;
+            return n;
+        };
+        CHECK(headings(tj[i]) == headings(te[i]));
+        if (tj[i].id != te[i].id || headings(tj[i]) != headings(te[i])) {
+            std::printf("  help topic %zu differs: %s / %s\n", i, tj[i].id.c_str(), te[i].id.c_str());
+        }
+        for (const auto* t : {&tj[i], &te[i]}) {
+            std::string rtf = helpToRtf(*t, HelpRtfStyle{});
+            int depth = 0;
+            bool ascii = true;
+            for (size_t k = 0; k < rtf.size(); ++k) {
+                unsigned char c = static_cast<unsigned char>(rtf[k]);
+                if (c >= 0x80) ascii = false;
+                if (c == '\\') {
+                    ++k;
+                    continue;
+                }
+                if (c == '{') ++depth;
+                if (c == '}') --depth;
+            }
+            CHECK(ascii);
+            CHECK(depth == 0);
+        }
+    }
+    for (const char* id : {"start", "first", "window", "pointer", "macro", "global", "look", "tray", "trouble"}) {
+        bool found = false;
+        for (const auto& t : tj) found = found || t.id == id;
+        CHECK(found);
+    }
 }
 
 TEST(english_table_covers_sources) {

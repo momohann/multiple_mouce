@@ -203,6 +203,7 @@ void MainWindow::showWindow() {
 
 bool MainWindow::preTranslate(MSG* msg) {
     if (deviceTest_ && deviceTest_->preTranslate(msg)) return true;
+    if (help_ && help_->preTranslate(msg)) return true;
     if (!hwnd_ || !IsWindowVisible(hwnd_)) return false;
     if (msg->message == WM_KEYDOWN && msg->wParam == VK_F1 && (msg->hwnd == hwnd_ || IsChild(hwnd_, msg->hwnd))) {
         openHelp();  // F1: the user manual
@@ -377,33 +378,37 @@ void MainWindow::applyLook(bool initial) {
     layoutFrame();
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
     if (deviceTest_) deviceTest_->applyTheme();
+    if (help_) help_->applyTheme();
 }
 
-void MainWindow::openHelp() {
-    std::wstring dir = exePath();
-    dir.erase(dir.find_last_of(L'\\') + 1);
-    auto isFile = [](const std::wstring& path) {
-        DWORD a = GetFileAttributesW(path.c_str());
-        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-    };
-    const std::wstring ja = dir + L"help\\MultiMouse-Help.html";
-    const std::wstring en = dir + L"help\\MultiMouse-Help-en.html";
-    // The page in the language of the settings window; the other one when it is missing.
-    std::wstring page = lang::english() ? en : ja;
-    if (!isFile(page)) page = isFile(ja) ? ja : isFile(en) ? en : std::wstring();
-    if (page.empty()) {
-        MessageBoxW(hwnd_,
-                    trf(L"ヘルプのファイルが見つかりません。\n%1\n\nMultiMouse を入れ直すと元に戻ります。"
-                        L"同じ内容は README.md にもあります。",
-                        {ja})
-                        .c_str(),
-                    L"MultiMouse", MB_ICONINFORMATION);
-        return;
+void MainWindow::openHelp(bool forPage) {
+    std::string topic;
+    std::wstring heading;
+    if (forPage) {
+        // The help topic of the page shown, and its heading there (the tab's name).
+        const Row* row = currentRow();
+        const bool global = row && row->global;
+        HWND tab = global ? globalTab_ : tab_;
+        const int page = TabCtrl_GetCurSel(tab);
+        if (!global && page == PageMacro) {
+            topic = "macro";
+        } else if (global && page == GPageView) {
+            topic = "look";
+        } else if (page >= 0) {
+            topic = global ? "global" : "pointer";
+            wchar_t text[128] = {};
+            TCITEMW item{};
+            item.mask = TCIF_TEXT;
+            item.pszText = text;
+            item.cchTextMax = 128;
+            if (TabCtrl_GetItem(tab, page, &item)) heading = text;
+        }
     }
-    if (!shellOpen(hwnd_, page)) {
-        logf("help: cannot open %s (%lu)", narrow(page).c_str(), GetLastError());
-        MessageBoxW(hwnd_, trf(L"ヘルプを開けませんでした。ブラウザで次のファイルを開いてください。\n%1", {page}).c_str(),
-                    L"MultiMouse", MB_ICONWARNING);
+    if (!help_) help_ = std::make_unique<HelpWindow>();
+    help_->show(hwnd_, topic, heading, snapshot_.global.uiScale);
+    if (!help_->isOpen()) {
+        MessageBoxW(hwnd_, tr(L"ヘルプを開けませんでした。同じ内容は README.md にもあります。"), L"MultiMouse",
+                    MB_ICONWARNING);
     }
 }
 
@@ -978,7 +983,7 @@ void MainWindow::onTrayCommand(UINT cmd) {
         case IDM_TRAY_TOGGLE: toggleEnabled(); return;
         case IDM_TRAY_HIGHLIGHT: engine_.highlight({}); return;
         case IDM_TRAY_MACRO_STOP: engine_.stopMacros(); return;
-        case IDM_TRAY_HELP: openHelp(); return;
+        case IDM_TRAY_HELP: openHelp(false); return;
         case IDM_TRAY_IDENTIFY: engine_.identify(); return;
         case IDM_TRAY_UNCONFINE: {
             bool lift = !engine_.confinementSuspended();
@@ -1572,6 +1577,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_DESTROY:
             if (deviceTest_) deviceTest_->close();
+            if (help_) help_->close();
             store_.removeListener(hwnd_);
             return 0;
     }
