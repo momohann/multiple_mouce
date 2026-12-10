@@ -56,31 +56,30 @@ sudo pacman -S python-gobject python-cairo gtk3 libayatana-appindicator libxi li
 
 ### 1. 入手する
 
-次のどちらかで、このブランチのファイル一式を入手する。
+[リリース linux-v0.5.2](https://github.com/momohann/multiple_mouce/releases/tag/linux-v0.5.2) から、次のどちらかをダウンロードする。
 
-- git を使う:
+| 形式 | ファイル | 特徴 |
+|---|---|---|
+| ダウンロードキット（推奨） | [`MultiMouse-Linux-Setup.sh`](https://github.com/momohann/multiple_mouce/releases/download/linux-v0.5.2/MultiMouse-Linux-Setup.sh) | 1 つのファイル。実行すると、自分のユーザーにインストールする |
+| zip 形式 | [`MultiMouse-Linux-portable.zip`](https://github.com/momohann/multiple_mouce/releases/download/linux-v0.5.2/MultiMouse-Linux-portable.zip) | 展開したフォルダーで、インストールせずに使える。インストールもできる |
 
-  ```bash
-  git clone -b claude/linux --single-branch https://github.com/momohann/multiple_mouce.git multimouse-linux
-  ```
+どちらも中身は同じで、各ファイルの SHA-256 はリリースの `SHA256SUMS.txt` にある。このブランチを `git clone` しても、zip と同じファイル一式が手に入る。
 
-- 圧縮ファイルを使う: [claude/linux.tar.gz](https://github.com/momohann/multiple_mouce/archive/refs/heads/claude/linux.tar.gz) をダウンロードして展開する。
+### 2. インストールする（または、そのまま使う）
 
-### 2. インストールする
+| 形式 | 実行するもの |
+|---|---|
+| ダウンロードキット | `sh MultiMouse-Linux-Setup.sh` |
+| zip 形式でインストールする | 展開した `MultiMouse` フォルダーで `./install.sh` |
+| zip 形式でインストールせずに使う | 展開した `MultiMouse` フォルダーで `./multimouse.py` |
 
-入手したフォルダーで次を実行する。足りないパッケージがあれば、入れ方が表示される。
-
-```bash
-./install.sh
-```
-
-- 自分のユーザーだけに入れる。root は使わない。
-- プログラムは `~/.local/share/multimouse/`、コマンドは `~/.local/bin/multimouse` に置かれ、アプリの一覧に「MultiMouse」と「MultiMouse Help」が加わる。
-- 必要なパッケージがそろっているかだけを調べるには `./install.sh --check` を使う。
+- 足りないパッケージがあれば、入れ方が表示される。調べるだけなら `--check` を付ける（例: `sh MultiMouse-Linux-Setup.sh --check`）。
+- インストールは自分のユーザーだけに行う。root は使わない。
+- インストールすると、プログラムは `~/.local/share/multimouse/`、コマンドは `~/.local/bin/multimouse` に置かれ、アプリの一覧に「MultiMouse」と「MultiMouse Help」が加わる。
 
 ### 3. 使い始める
 
-1. アプリの一覧から **MultiMouse** を起動する（端末からは `multimouse`）。
+1. アプリの一覧から **MultiMouse** を起動する（端末からは `multimouse`。インストールせずに使うときは `./multimouse.py`）。
 2. 各マウスを動かすと、それぞれのポインタが現れる。最初に動かしたマウスがシステムのポインタを動かす。
 3. 設定画面の左の一覧でポインタを選び、右のページで設定する。変更はすぐに反映・保存される。
 4. 設定画面を閉じても動作は続く。終了するには、トレイメニューの「終了」を選ぶ。
@@ -89,9 +88,10 @@ sudo pacman -S python-gobject python-cairo gtk3 libayatana-appindicator libxi li
 
 | 操作 | 方法 |
 |---|---|
-| 更新 | 全体設定の「メンテナンス」で「今すぐ確認」→「更新する」。または新しい版を入手して `./install.sh` を実行し直す |
-| アンインストール | `./install.sh --uninstall`（入力デバイスの設定を元に戻してから削除する） |
-| 設定も消す | `./install.sh --uninstall --purge` |
+| 更新 | 全体設定の「メンテナンス」で「今すぐ確認」→「更新する」。または新しいダウンロードキットを実行する |
+| アンインストール | `sh MultiMouse-Linux-Setup.sh --uninstall`、または `~/.local/share/multimouse/install.sh --uninstall`（入力デバイスの設定を元に戻してから削除する） |
+| 設定も消す | 上のどちらかに `--purge` を付ける |
+| インストールせずに使っていたとき | 全体設定「基本」の「ログイン時に起動する」をオフにして終了し、フォルダーを削除する |
 
 ## 困ったとき
 
@@ -126,7 +126,7 @@ sudo pacman -S python-gobject python-cairo gtk3 libayatana-appindicator libxi li
 | `install.sh` | インストールとアンインストール |
 | `version.json` | 自動更新用の版とファイルの SHA-256 |
 | `tests/` | ユニットテストと、X サーバーを使うテスト |
-| `tools/` | 対訳表と `version.json` の点検・生成 |
+| `tools/` | 対訳表と `version.json` の点検・生成、リリースのファイル（ダウンロードキットと zip）の作成 |
 | `docs/` | 設計メモ・変更履歴・実機での確認項目 |
 
 ### テスト
@@ -145,9 +145,10 @@ xvfb-run -a -s "-screen 0 1920x1080x24 +extension RANDR" python3 -m unittest dis
 |---|---|
 | 画面に出る日本語を追加・変更した | `python3 tools/i18n_strings.py` で英訳のないものを調べ、`lang/en.txt` に加える |
 | 配布するファイルを変更した | `python3 tools/make_version.py` で `version.json` を作り直す（テストで一致を確認する） |
-| 新しい版を出す | `multimouse/__init__.py` の `VERSION` を上げ、`version.json` を作り直して、このブランチにプッシュする |
+| 新しい版を出す | `multimouse/__init__.py` の `VERSION` を上げ、`docs/CHANGELOG.md` に節を加え、README の入手先のリンクを新しい版にし、`version.json` を作り直す。コミットメッセージに `[release]` を含めてプッシュする |
 
-インストール済みの MultiMouse は、このブランチの `version.json` で更新を確かめる。`VERSION` を上げてプッシュした時点で更新が届くため、版を上げるのはテストが通ってからにする。
+- `[release]` を含むプッシュでは、テストが通った後に GitHub Actions が `tools/make_dist.py` でダウンロードキットと zip を作り、リリース `linux-v<版>` を作る（同じ版で再び実行すると、ファイルを置き換える）。
+- インストール済みの MultiMouse は、このブランチの `version.json` で更新を確かめる。`VERSION` を上げてプッシュした時点で更新が届くため、版を上げるのはテストが通ってからにする。
 
 ### 資料
 

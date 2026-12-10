@@ -267,7 +267,7 @@ Linux 版の設定ファイルの形式と機能は Windows 版と同じです�
 | マウスが思うように動かない | `Ctrl+Alt+Shift+F12` でオフにして設定を直すか、`Shift` を押しながら起動します（セーフモード）。 |
 | マウスが動かなくなった・設定が戻らない | 端末で `multimouse --restore` を実行します。それでも戻らないときはログアウトしてログインし直します。 |
 | 起動すると「Wayland では動作しません」と出る | ログイン画面で X11（Xorg）のセッションを選びます。 |
-| 起動すると「次のものが見つからないため、開始できません」と出る | 展開したフォルダーで `./install.sh --check` を実行し、表示されたパッケージを入れます。 |
+| 起動すると「次のものが見つからないため、開始できません」と出る | `sh MultiMouse-Linux-Setup.sh --check`（zip 形式なら展開したフォルダーで `./install.sh --check`）を実行し、表示されたパッケージを入れます。 |
 | パネルにアイコンが出ない | AppIndicator 拡張（GNOME では「AppIndicator and KStatusNotifierItem Support」）を入れるか、`Ctrl+Alt+Shift+M` でメニューを開きます。 |
 | 書き込み・スポットライトが使えない | デスクトップのウィンドウの合成（コンポジット）をオンにします。 |
 | ホットキーが効かない | 全体設定「基本」に登録できなかったキーが出ます。別のキーに変えてください。 |
@@ -277,8 +277,10 @@ Linux 版の設定ファイルの形式と機能は Windows 版と同じです�
 # アンインストール <!-- uninstall -->
 
 1. MultiMouse を終了します（トレイメニューの「終了」、または `multimouse --quit`）。
-2. 展開したフォルダーで `./install.sh --uninstall` を実行します。入力デバイスの設定を元に戻し、自動起動・アプリの一覧の項目・`multimouse` コマンド・プログラムを削除します。
-3. 設定も消すときは `./install.sh --uninstall --purge` を使います。
+2. 端末で `~/.local/share/multimouse/install.sh --uninstall` を実行します（ダウンロードキットの `sh MultiMouse-Linux-Setup.sh --uninstall` でも同じです）。入力デバイスの設定を元に戻し、自動起動・アプリの一覧の項目・`multimouse` コマンド・プログラムを削除します。
+3. 設定も消すときは、`--uninstall` の後に `--purge` を付けます。
+
+> zip 形式をインストールせずに使っていたときは、全体設定「基本」の「ログイン時に起動する」をオフにしてから MultiMouse を終了し、展開したフォルダーを削除します。設定は `~/.config/multimouse/` に残ります。
 
 # ファイルとセキュリティ <!-- files -->
 

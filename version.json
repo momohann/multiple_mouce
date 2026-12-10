@@ -1,9 +1,9 @@
 {
   "version": "0.5.2",
   "files": {
-    "README.md": "17fbcb0cf448d708d98669dfb29a0b7655088e072d83adff5de38e86c74d9a1f",
-    "help/help-en.md": "e478629520ddb9f6e8e51159b315e0fb2ffb6c1fd611aa7ebabb6facdef2dab2",
-    "help/help-ja.md": "3a45058e0e0fe8f45364d6dd05048580bde73ec0f4f40c0211e9e3612ff1706e",
+    "README.md": "ca3d6d4e36134c7188145317d49891bf1edaf1c83c57e89935593a4efe3d0f6a",
+    "help/help-en.md": "8923a69f37a68f1e1f95ff9955d5d436239a4f150ad688e583dd2d212c5a031c",
+    "help/help-ja.md": "0d5f37c9710e601c14250ab5d5a575685723b79f609b52af3653c730b074763d",
     "install.sh": "d43c524505e3ff15651586ac93d148fd3ca90b593bb21bf0b9be7485680f4da7",
     "lang/en.txt": "ea1c5c2e53f13baa7b5ed9cd44f05ea649383aa1476e4f6ba220f56a6cf6107f",
     "multimouse.py": "b6c3b32bd168d5a8b6d7f36984f0025e373a325e0cfb661d966e5fd31616aec0",

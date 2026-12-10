@@ -268,7 +268,7 @@ Some applications may behave oddly when several pointers are used at once, becau
 | The mouse does not move as expected | Turn it off with `Ctrl+Alt+Shift+F12` and fix the settings, or start with `Shift` held (safe mode). |
 | A mouse stopped working or a setting stays changed | Run `multimouse --restore` in a terminal. If that does not help, log out and in again. |
 | "Does not run on Wayland" at start | Choose an X11 (Xorg) session on the login screen. |
-| "MultiMouse cannot start because these were not found" at start | Run `./install.sh --check` in the extracted folder and install the packages it shows. |
+| "MultiMouse cannot start because these were not found" at start | Run `sh MultiMouse-Linux-Setup.sh --check` (with the zip: `./install.sh --check` in the extracted folder) and install the packages it shows. |
 | No icon in the panel | Install an AppIndicator extension (on GNOME, "AppIndicator and KStatusNotifierItem Support"), or open the menu with `Ctrl+Alt+Shift+M`. |
 | Annotation and spotlight are unavailable | Turn on window compositing in the desktop. |
 | A hotkey does nothing | "Basics" in the global settings lists keys that could not be registered. Choose another key. |
@@ -278,8 +278,10 @@ Some applications may behave oddly when several pointers are used at once, becau
 # Uninstalling <!-- uninstall -->
 
 1. Quit MultiMouse ("Quit" in the tray menu, or `multimouse --quit`).
-2. In the extracted folder, run `./install.sh --uninstall`. It restores the input device settings and removes autostart, the application list entry, the `multimouse` command and the program.
-3. To delete the settings as well, use `./install.sh --uninstall --purge`.
+2. In a terminal, run `~/.local/share/multimouse/install.sh --uninstall` (`sh MultiMouse-Linux-Setup.sh --uninstall` with the download kit does the same). It restores the input device settings and removes autostart, the application list entry, the `multimouse` command and the program.
+3. To delete the settings as well, add `--purge` after `--uninstall`.
+
+> If you used the zip without installing it, turn off "Start at login" on the global "Basics" page, quit MultiMouse and delete the extracted folder. The settings stay in `~/.config/multimouse/`.
 
 # Files and security <!-- files -->
 
