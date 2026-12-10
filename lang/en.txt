@@ -1,0 +1,477 @@
+# MultiMouse for Linux: English user interface.
+# One "Japanese<TAB>English" pair per line (UTF-8), the same format as the Windows version's lang/en.txt.
+# \n is a line break, \t a tab, \\ a backslash. %1..%9 are filled in by the program; keep them.
+# Lines starting with # are comments. tests/test_i18n.py checks that every translated string is listed.
+# tools/i18n_strings.py prints the strings that are missing.
+
+# multimouse/app.py
+X11 の画面に接続できません（DISPLAY が設定されていません）。	Cannot connect to an X11 display (DISPLAY is not set).
+Wayland のセッションでは動作しません。ログイン画面で「Xorg」「X11」のセッションを選んでください。	MultiMouse does not run in a Wayland session. Choose an "Xorg" or "X11" session on the login screen.
+次のものが見つからないため、開始できません: %1\n入れ方は「install.sh --check」で確認できます。	MultiMouse cannot start because these were not found: %1\nRun "install.sh --check" to see how to install them.
+入力デバイスを元の状態に戻しました。	The input devices are back to how they were.
+MultiMouse を開始できませんでした: %1	MultiMouse could not start: %1
+設定ファイルを読み込めなかったため、初期設定で開始しました。	The settings file could not be read, so MultiMouse started with the default settings.
+セーフモードで起動しました。ポインタは停止しています。	Started in safe mode. The pointers are stopped.
+設定を保存できませんでした: %1	Could not save the settings: %1
+新しいバージョン %1 があります。設定の「メンテナンス」から更新できます。	Version %1 is available. Update it from "Maintenance" in the settings.
+優先ポインタ以外のクリックを止めました。	Clicks of all but the priority pointer are stopped.
+すべてのポインタでクリックできます。	All pointers can click again.
+ポインタを停止しました。	The pointers are stopped.
+ポインタを有効にしました。	The pointers are on.
+画面への書き込みには、ウィンドウの合成（コンポジット）が有効なデスクトップが必要です。	Screen annotation needs a desktop with window compositing turned on.
+スポットライトには、ウィンドウの合成（コンポジット）が有効なデスクトップが必要です。	The spotlight needs a desktop with window compositing turned on.
+
+# multimouse/config.py
+タッチ	Touch
+タッチパッド	Touchpad
+ペン	Pen
+ゲームパッド	Gamepad
+合成入力	Synthetic input
+マウス	Mouse
+
+# multimouse/engine.py
+X サーバーが XInput 2.2 以降に対応していません。	The X server does not support XInput 2.2 or later.
+次のホットキーは他のアプリが使っているため登録できませんでした: %1	These hotkeys are used by another application and could not be registered: %1
+未接続	Not connected
+取り外し中	Unplugged
+停止中	Stopped
+使わない	Not used
+システムのポインタ	System pointer
+メイン（システムのポインタ）	Main (system pointer)
+専用ポインタ	Own pointer
+未使用（動かすと専用ポインタになります）	Unused (gets its own pointer when moved)
+
+# multimouse/macro.py
+「%1」という手順はありません。	There is no step called "%1".
+「%1」はボタンの名前ではありません（left / right / middle / back / forward）。	"%1" is not a button name (left / right / middle / back / forward).
+「%1」は使えない値です。	"%1" is not a valid value.
+「%1」はキー操作として認識できません。	"%1" is not a key combination that can be sent.
+値が足りません。	A value is missing.
+手順が多すぎます。	Too many steps.
+repeat に対応する end がありません。	repeat has no matching end.
+end に対応する repeat がありません。	end has no matching repeat.
+repeat の入れ子が深すぎます（8 段まで）。	repeat is nested too deeply (8 levels at most).
+repeat と end の間に手順がありません。	There are no steps between repeat and end.
+クリック・移動・キー操作などの手順を書いてください。	Write some steps: clicks, moves, keys and so on.
+%1 行目: %2	Line %1: %2
+
+# multimouse/overlay.py
+書き込みモード: 左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終わります。	Annotation: draw with the left button, erase with the right, clear all with the middle. Esc or the hotkey ends it.
+● 記録中	● Recording
+▶ オートクリック	▶ Auto click
+▶ マクロ	▶ Macro
+ドラッグロック	Drag lock
+
+# multimouse/tray.py
+更新があります	update available
+ポインタを使う	Use pointers
+設定を開く…	Open settings...
+クリックすると今のカーソルの近くへ呼び出します	Click to bring it next to the current cursor
+ポインタ	Pointers
+ポインタの名前を表示	Show pointer names
+ポインタを集める	Gather pointers
+画面に書き込む	Draw on screen
+スポットライト	Spotlight
+拡大鏡	Magnifier
+優先ポインタ以外のクリックを止める	Stop clicks of all but the priority pointer
+オートクリック・マクロを止める	Stop auto click and macros
+記録を終了	Stop recording
+ヘルプ	Help
+終了	Quit
+
+# multimouse/ui_curve.py
+縦: 倍率　横: 速さ（カウント/回）	Vertical: gain   Horizontal: speed (counts per report)
+速さ %1 → 倍率 %2	Speed %1 → gain %2
+
+# multimouse/ui_devtest.py
+ホイール←	Wheel ←
+ホイール↑	Wheel ↑
+ホイール→	Wheel →
+ホイール↓	Wheel ↓
+中	Middle
+右	Right
+左	Left
+戻る	Back
+進む	Forward
+MultiMouse - デバイステスト	MultiMouse - Device test
+デバイスを動かしたり、ボタン・キーを押したりすると、その行が更新されます。ペン・タッチは位置（0〜1）と筆圧を表示します。	Move a device or press its buttons or keys to update its row. Pens and touch show the position (0 to 1) and the pressure.
+デバイス	Device
+ボタン	Buttons
+報告レート	Report rate
+最後の入力	Last input
+移動量	Movement
+種類	Type
+閉じる	Close
+筆圧	Pressure
+
+# multimouse/ui_help.py
+MultiMouse - ヘルプ	MultiMouse - Help
+ヘルプを検索 (Ctrl+F)	Search help (Ctrl+F)
+ヘルプのファイルが見つかりません。	The help file was not found.
+
+# multimouse/ui_kit.py
+キーを押してください…	Press a key...
+（なし）	(none)
+キャンセル	Cancel
+保存	Save
+開く	Open
+
+# multimouse/ui_settings.py
+不明	Unknown
+絶対座標マウス	Absolute mouse
+中ボタン	Middle button
+右ボタン	Right button
+左ボタン	Left button
+戻るボタン	Back button
+進むボタン	Forward button
+そのボタンのまま	Unchanged
+やり直し	Redo
+オートクリックのオン/オフ	Auto clicker on/off
+キー操作…	Keys...
+コピー	Copy
+ジェスチャー	Gesture
+ダブルクリック	Double-click
+マクロを実行…	Run macro...
+中クリック	Middle click
+何もしない	Nothing
+元に戻す	Undo
+切り取り	Cut
+右クリック	Right click
+左クリック	Left click
+押している間ゆっくり動かす	Slow movement while held
+押している間オートクリック	Auto click while held
+自動スクロール	Autoscroll
+貼り付け	Paste
+キー操作	Key combination
+ランダムに待つ	Wait a random time
+元の位置へ	Back to the start position
+待つ	Wait
+押す / 離す	Press / release
+文字を入力	Type text
+画面の中央へ	To the centre of the monitor
+相対移動	Move by
+移動（画面の位置）	Move (screen position)
+メニューをポインタの位置に開く	Open the menu at the pointer
+全ポインタをハイライト	Highlight all pointers
+有効 / 無効の切り替え	Turn on / off
+その他	Other
+アクセシビリティ	Accessibility
+ペン・タッチ・ゲームパッド	Pen, touch and gamepad
+MultiMouse - ポインタ設定	MultiMouse - Pointer settings
+セーフモード（ポインタの機能は停止中）	Safe mode (pointer features stopped)
+無効	Disabled
+動作中	Running
+状態: %1　専用ポインタ: %2　バージョン: %3	State: %1   Own pointers: %2   Version: %3
+プロファイル: %1	Profile: %1
+ポインタ / デバイス	Pointers / devices
+ヘルプ (F1)	Help (F1)
+名前・タグ・デバイス名で絞り込み	Filter by name, tag or device
+ポインタを持たないデバイスも表示する	Also show devices without a pointer
+識別	Identify
+呼び出す	Summon
+設定を削除	Delete settings
+⚙ 全体設定	⚙ Global settings
+取り外してから削除してください。	Unplug it before deleting.
+接続中のデバイスの設定は削除できません。	The settings of a connected device cannot be deleted.
+「%1」の設定を削除しますか？	Delete the settings of "%1"?
+一般	General
+移動	Movement
+ウィンドウ	Window
+ディスプレイ	Displays
+外観	Appearance
+補助	Assist
+自動操作	Automation
+基本	Basics
+機能	Features
+発表・共同作業	Presenting
+メンテナンス	Maintenance
+このポインタ	This pointer
+ポインタの横や一覧に表示される名前です。	The name shown next to the pointer and in the list.
+名前	Name
+「授業用」などの目印です。一覧の絞り込みに使えます。	Labels such as "class". Use them to filter the list.
+タグ（カンマ区切り）	Tags (comma separated)
+このデバイスを MultiMouse で使う	Use this device with MultiMouse
+オフにすると、このデバイスはシステムのポインタを動かす普通のマウスに戻ります。	When off, this device is a normal mouse again and moves the system pointer.
+製品名	Product
+デバイスキー	Device key
+タッチパッド・タッチ・ペンはシステムのポインタをそのまま動かします（Windows 版と同じ）。ここでは表示と割り当てだけを設定します。	Touchpads, touch screens and pens move the system pointer (as on Windows). Here you set only their look and mapping.
+このマウスをメイン（システムのポインタ）にする	Make this mouse the main one (system pointer)
+メインのマウスはシステムのポインタを動かします。ほかのマウスは、最初に動かしたときに専用のポインタになります。変更は再起動後、またはデバイスを差し直したときに反映されます。	The main mouse moves the system pointer. Other mice get their own pointer the first time they move. Changes take effect after a restart or when the device is plugged in again.
+このポインタをハイライト	Highlight this pointer
+システムの設定（libinput）	System settings (libinput)
+ハードウェアのまま（加速なし）	Hardware (no acceleration)
+カスタム（感度と加速）	Custom (sensitivity and acceleration)
+加速カーブ	Acceleration curve
+移動の仕方	How the pointer moves
+方式	Mode
+システムの設定: デスクトップのマウス設定のまま動きます。ハードウェアのまま: マウスの1カウントが1ピクセルです。カスタム・加速カーブ: MultiMouse がこのマウスの動きを計算します。	System settings: moves as set in the desktop's mouse settings. Hardware: one count of the mouse is one pixel. Custom and curve: MultiMouse works out this mouse's movement.
+カスタム	Custom
+感度	Sensitivity
+加速	Acceleration
+速く動かしたとき、1回の報告あたりのカウントが「加速の開始」を超えた分だけ倍率が増えます。	When moved fast, the gain grows with the counts per report above "Acceleration start".
+カウント	counts
+加速の開始	Acceleration start
+0 は上限なしです。	0 means no cap.
+倍率の上限	Gain cap
+横の倍率	Horizontal scale
+縦の倍率	Vertical scale
+点をドラッグして動かします。ダブルクリックで点を追加、右クリックで削除します。	Drag points to move them. Double-click adds a point, right-click deletes one.
+縦方向は別のカーブを使う	Use a separate vertical curve
+縦方向のカーブ	Vertical curve
+初期のカーブに戻す	Reset the curve
+向き	Direction
+左右を反転	Invert horizontal
+上下を反転	Invert vertical
+ボタンの割り当て	Button mapping
+キー操作は「Ctrl+Shift+T」のように書きます。マクロは「自動操作」タブで付けた名前を書きます。	Write keys like "Ctrl+Shift+T". For a macro, write the name given on the "Automation" tab.
+ホイール	Wheel
+ホイールの向きを反転（ナチュラルスクロール）	Invert the wheel (natural scrolling)
+横ホイールの向きを反転	Invert the horizontal wheel
+libinput のマウスでは、横の向きは縦の反転と同じ設定に従います（Linux の仕様）。反転の切り替えは古い方式のスクロールにだけ効きます。	For libinput mice the horizontal direction follows the vertical inversion (a Linux rule). This switch only affects legacy scrolling.
+自動スクロールの速さ	Autoscroll speed
+マウスジェスチャー	Mouse gesture
+ボタンに「ジェスチャー」を割り当て、押したまま動かした形で操作します。動かさずに離すと普通のクリックです。	Map "Gesture" to a button and move while holding it. Releasing without moving is a normal click.
+ジェスチャーの軌跡を表示する	Show the gesture trail
+1画の長さ	Stroke length
+初期の割り当てに戻す	Reset the gestures
+操作するウィンドウ	Window to use
+標準（ポインタの下のウィンドウ）	Standard (the window under the pointer)
+決まったウィンドウの中だけ	Only inside a set window
+決まったウィンドウ: 下の条件に合うウィンドウの中にポインタを閉じ込めます。	Set window: keeps the pointer inside the window that matches the conditions below.
+アプリ（プロセス名）	Application (process name)
+例: firefox、libreoffice。空欄はどのアプリでも合います。	For example firefox or libreoffice. Empty matches any application.
+タイトルに含む文字	Title contains
+（空欄はすべて）	(empty matches all)
+ポインタをウィンドウの中に閉じ込める	Keep the pointer inside the window
+前面のウィンドウから取り込む	Take from the front window
+Linux では、タブ単位の指定と、アプリがカーソルを隠したときの表示の設定はありません。各ポインタが本物のポインタなので、カーソルを隠すアプリではそのウィンドウの上だけで隠れます。	Linux has no tab level targets and no setting for when an application hides the cursor. Every pointer is a real pointer, so an application that hides the cursor hides it only over its own window.
+5 秒以内に対象のウィンドウを前面にしてください。	Bring the window to the front within 5 seconds.
+対応させるモニター	Monitor to map to
+モニター	Monitor
+画面全体	Whole screen
+ペン・タッチ・絶対座標のデバイスの範囲を1台のモニターに合わせます。	Maps a pen, touch or absolute device to one monitor.
+使えるモニター	Monitors to use
+チェックしたモニターの中だけを動きます。何もチェックしないとすべてのモニターを使います。	The pointer moves only on the checked monitors. With none checked it uses all of them.
+画面の端	Screen edges
+端での動き	At the edges
+反対側へ回り込む	Wrap to the other side
+止まる（普通）	Stop (normal)
+モニターの境目で引っかかる	Stick at monitor borders
+境目を越えるのに必要な押し込み	Push needed to cross a border
+この X サーバーはポインタの壁（XFixes 5）に対応していないため、モニターの制限と引っかかりは使えません。	This X server has no pointer barriers (XFixes 5), so monitor limits and sticky borders are not available.
+ メイン	 main
+ポインタの見た目	Pointer look
+Linux ではシステムのカーソルはそのまま表示され、その横に各ポインタの色の印を重ねて表示します（ポインタが2つ以上あるとき）。	On Linux the system cursor stays as it is, and a mark in each pointer's colour is shown next to it (when there are two or more pointers).
+カーソルの横に色の丸	Coloured dot beside the cursor
+印の形	Mark shape
+矢印	Arrow
+円	Circle
+十字	Cross
+点	Dot
+色	Colour
+縁の色	Outline colour
+大きさ	Size
+不透明度	Opacity
+名前を常に表示する	Always show the name
+筆圧で大きさを変える	Size by pressure
+最も軽いときの大きさ	Size at the lightest touch
+最も強いときの大きさ	Size at the strongest press
+消しゴム側は消しゴムの形で表示する	Show the eraser end as an eraser
+消しゴムの色	Eraser colour
+ウィンドウの合成（コンポジット）が無効のため、印は小さな色の丸だけになります。	Window compositing is off, so the marks are only small coloured dots.
+ハイライト	Highlight
+光の輪	Halo
+形	Shape
+輪	Ring
+半径	Radius
+線の太さ	Line width
+常にハイライトする	Always highlight
+クリックしたときに波紋を表示する	Show ripples on clicks
+しばらく止まったあと動かしたときに光らせる	Flash when moved after resting
+止まっているとみなす時間	Resting time
+アニメーションの長さ	Animation length
+共同作業	Collaboration
+見るだけ（クリック・スクロールしない）	View only (no clicks or scrolling)
+指し示すためだけのポインタです。このマウスの動きは MultiMouse が伝えます。	A pointer for pointing only. MultiMouse moves it for this mouse.
+優先ポインタ（先生用）	Priority pointer (for teachers)
+このポインタを使っている間は、ほかのポインタのクリックを止めます。	While this pointer is in use, the other pointers cannot click.
+自動で隠す	Auto-hide
+0 は隠しません。	0 never hides it.
+動かさない時間	Idle time
+滞留クリック	Dwell click
+止めるとクリックする	Click when the pointer rests
+クリックまでの時間	Time before the click
+止まっているとみなす範囲	Resting radius
+クリック音	Click sound
+なし	None
+クリック	Click
+チック	Tick
+音	Sound
+ファイル…	File...
+ベル	Bell
+ポン	Pop
+ファイルを選ぶ…	Choose a file...
+音声ファイル	Sound files
+音のファイル	Sound file
+音量	Volume
+試しに鳴らす	Play
+paplay・pw-play・aplay のどれも見つからないため、音は鳴りません。	None of paplay, pw-play or aplay was found, so no sound plays.
+キーボードのペアリング（実験的）	Keyboard pairing (experimental)
+ペアにするキーボード	Paired keyboard
+そのキーボードの入力は、このポインタの下のウィンドウへ送られます。「全体設定 > デバイス」でペアリングをオンにしてください。	Keys typed on that keyboard go to the window under this pointer. Turn pairing on in "Global settings > Devices".
+「機能」で「オートクリッカーとマクロ」をオンにすると使えます。	Turn on "Auto clicker and macros" in "Features" to use this.
+オートクリッカー	Auto clicker
+クリックするボタン	Button to click
+1回のクリック	One click is
+シングル	Single
+ダブル	Double
+トリプル	Triple
+間隔	Interval
+間隔のばらつき	Interval variation
+押している時間	Hold time
+0 は止めるまで続けます。	0 runs until stopped.
+回数	Count
+決まった位置をクリックする	Click at a fixed position
+X	X
+Y	Y
+マウスを動かしたら止める	Stop when the mouse moves
+オン/オフのホットキー	On/off hotkey
+開始 / 停止	Start / stop
+マクロ	Macros
+ボタンを押したら実行中のマクロを止める	A button press stops a running macro
+精密移動の速さ	Precision speed
+「押している間ゆっくり動かす」ボタンを押している間の速さです。	The speed while a "Slow movement while held" button is held.
+（名前なし）	(no name)
+削除	Delete
+追加	Add
+そのマウスが接続されていないか、まだ一度も動かしていません。	That mouse is not connected or has not moved yet.
+マクロ %1	Macro %1
+マクロの名前	Macro name
+マクロの追加	Add macro
+「%1」を削除しますか？	Delete "%1"?
+0 は止めるまで繰り返します。	0 repeats until stopped.
+回	times
+繰り返し	Repeat
+200% で待ち時間が半分になります。	At 200% the waits are halved.
+速さ	Speed
+実行 / 停止のホットキー	Run / stop hotkey
+問題ありません。	No problems.
+手順を挿入…	Insert step...
+実行 / 停止	Run / stop
+記録	Record
+書き方: click / double / down / up [left|right|middle|back|forward]、move x y、moveby dx dy、center、return、wheel n、hwheel n、keys Ctrl+C、text 文字、wait 500（2s、100-300 も可）、repeat n … end、# はコメント。	Steps: click / double / down / up [left|right|middle|back|forward], move x y, moveby dx dy, center, return, wheel n, hwheel n, keys Ctrl+C, text words, wait 500 (or 2s, 100-300), repeat n ... end, # starts a comment.
+記録を始めました。	Recording started.
+そのマウスでクリック・移動・ホイールを操作してください。%1 かトレイのメニューで記録を終えます。	Click, move and scroll with that mouse. %1 or the tray menu ends the recording.
+動作	Behaviour
+マルチポインタを有効にする	Enable multiple pointers
+ログイン時に起動する	Start at login
+起動時は設定画面を開かない（トレイだけ）	Start in the tray only
+システムに合わせる	Follow the system
+表示言語	Language
+変更は MultiMouse の再起動後に反映されます。	Takes effect after MultiMouse restarts.
+すべてのポインタの名前を常に表示する	Always show the names of all pointers
+ホットキー	Hotkeys
+他のアプリが使っているため登録できなかったホットキー: %1	Hotkeys used by another application (not registered): %1
+Linux で使えないもの	Not available on Linux
+ロック画面・ログイン画面でのポインタ表示、補助サービス、管理者の画面での操作、タブ単位の操作、録画での非表示、ポインタごとのダブルクリック速度・スクロール量・軌跡、状態ごとのカーソル画像、指ごとのタッチポインタは、X Window System の仕組みでは実現できないためありません。Wayland のセッションでは動作しません。	Pointers on the lock and login screens, the helper service, administrator windows, tab level targets, hiding from screen capture, per-pointer double-click speed, scroll lines and trails, cursor images per state and a touch pointer per finger are not possible with the X Window System. MultiMouse does not run in a Wayland session.
+詳しく（ヘルプ）	Details (help)
+設定画面	Settings window
+システム	System
+ダーク	Dark
+テーマ	Theme
+ライト	Light
+文字の大きさ	Text size
+次にページを開いたときに反映されます。	Takes effect the next time a page opens.
+行の間隔	Row spacing
+使わない機能をオフにすると、その設定項目も隠れます。	Turning off a feature you do not use also hides its settings.
+Linux（X11）では使えません。	Not available on Linux (X11).
+ページを更新	Refresh the page
+すべてのポインタを今のカーソルの周りに集めます。	Brings all pointers around the current cursor.
+画面への書き込み	Screen annotation
+左ボタンで描く、右ボタンで消す、中ボタンで全部消す。Esc キーかホットキーで終わります。	Draw with the left button, erase with the right, clear all with the middle. Esc or the hotkey ends it.
+書き込みモードを終えても描いた線を残す	Keep the drawing after annotation ends
+明るい部分の半径	Radius of the bright area
+周りの暗さ	Dimming
+倍率	Zoom
+優先ポインタ	Priority pointer
+ほかのポインタのクリックを止める / 戻す	Stop / allow the other pointers' clicks
+優先ポインタを使ったあと止めておく時間	Hold time after the priority pointer is used
+すべてのオートクリック・マクロ・記録を止める	Stop every auto click, macro and recording
+ウィンドウの合成（コンポジット）が無効のため、書き込みとスポットライトは使えません。	Window compositing is off, so annotation and the spotlight are not available.
+メインのマウス	Main mouse
+最初に動かしたマウス	The first mouse moved
+システムのポインタを動かすマウス	Mouse that moves the system pointer
+変更は再起動後、またはデバイスを差し直したときに反映されます。	Takes effect after a restart or when the device is plugged in again.
+ペン優先	Pen priority
+ペンを使っている間、マウスのポインタを薄くする	Fade the mouse pointers while the pen is used
+薄くしたときの不透明度	Faded opacity
+ペンを使っている間、マウスのクリックを止める	Stop mouse clicks while the pen is used
+ペンを使っている間、タッチを無視する（手のひら対策）	Ignore touch while the pen is used (palm rejection)
+ペン・タッチの位置に印を表示する	Show marks at pen and touch positions
+ゲームパッドをポインタとして使う	Use gamepads as pointers
+左スティックで移動、右スティックでスクロール、A 左・B 右・X 中・LB 戻る・RB 進む。	Left stick moves, right stick scrolls; A left, B right, X middle, LB back, RB forward.
+スティックの遊び	Stick dead zone
+キーボードをポインタと組にする	Pair keyboards with pointers
+組にしたキーボードの入力は、そのポインタの下のウィンドウへ送られます。組み合わせは各ポインタの「補助」で選びます。	Keys typed on a paired keyboard go to the window under its pointer. Choose the pairs on each pointer's "Assist" page.
+デバイステスト	Device test
+デバイステストを開く	Open the device test
+「機能」で「プロファイル」をオンにすると使えます。	Turn on "Profiles" in "Features" to use this.
+プロファイル	Profiles
+ポインタの設定と動作の設定一式に名前を付けて保存し、切り替えられます。	Save the whole set of pointer and behaviour settings under a name and switch between them.
+プロファイルの保存	Save profile
+プロファイルの名前	Profile name
+「%1」を今の設定で上書きしますか？	Overwrite "%1" with the current settings?
+上書き	Overwrite
+今の設定を保存…	Save current settings...
+切り替え	Switch
+アプリ別の自動切り替え	Per application profiles
+前面のアプリに合わせてプロファイルを切り替える	Switch profiles to match the front application
+（そのまま）	(keep as is)
+どれにも合わないとき	When no rule matches
+規則を削除	Delete rule
+規則を追加	Add rule
+セルをダブルクリックして編集します。プロセス名は「firefox」のように書きます（ps や「システムモニター」で確認できます）。	Double-click a cell to edit it. Write process names like "firefox" (ps or the system monitor shows them).
+バージョン	Version
+MultiMouse for Linux %1	MultiMouse for Linux %1
+更新	Updates
+新しいバージョン %1 があります。	Version %1 is available.
+更新する	Update
+確認できませんでした: %1	Could not check: %1
+最新のバージョンです。	This is the latest version.
+確認しています…	Checking...
+更新できませんでした: %1	Could not update: %1
+このフォルダーには書き込めません。	This folder cannot be written to.
+新しい版を取得して install.sh を実行し直してください。	Get the new version and run install.sh again.
+更新しました。MultiMouse を再起動しますか？	Updated. Restart MultiMouse now?
+ダウンロードしています…	Downloading...
+今すぐ確認	Check now
+起動時と数時間ごとに確認する	Check at start and every few hours
+（公開リポジトリなら不要）	(not needed for a public repository)
+GitHub のトークン	GitHub token
+非公開のリポジトリから更新するときだけ使います。設定ファイルとは別に、本人だけが読めるファイルに保存します。	Only used to update from a private repository. Saved apart from the settings, in a file only you can read.
+設定のバックアップ	Settings backup
+自動バックアップを残す数	Automatic backups to keep
+起動時に変更があれば保存します。0 は保存しません。	Saved at start when the settings changed. 0 saves none.
+バックアップから復元…	Restore from a backup...
+今すぐバックアップ	Back up now
+書き出し…	Export...
+読み込み…	Import...
+診断レポート	Diagnostic report
+診断レポートを保存…	Save diagnostic report...
+トラブルの解決	Troubleshooting
+入力デバイスを元に戻して再適用	Reset the input devices and apply again
+ポインタが動かなくなったときは、端末で「multimouse --restore」を実行すると元に戻ります。	If a pointer stops working, run "multimouse --restore" in a terminal to put everything back.
+バックアップしました。	Backed up.
+バックアップできませんでした。	Could not back up.
+バックアップはまだありません。	No backups yet.
+バックアップから復元	Restore from a backup
+復元	Restore
+読み込めませんでした: %1	Could not read it: %1
+設定の書き出し	Export settings
+保存できませんでした: %1	Could not save: %1
+設定の読み込み	Import settings
+今の設定は自動でバックアップされます。	The current settings are backed up first.
+今の設定を読み込んだ設定で置き換えますか？	Replace the current settings with the imported ones?
+診断レポートの保存	Save diagnostic report
+保存しました。	Saved.
+入力デバイスを元に戻し、設定を適用し直しました。	The input devices were reset and the settings applied again.
