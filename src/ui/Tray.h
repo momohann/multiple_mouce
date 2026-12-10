@@ -87,7 +87,7 @@ struct TrayMenuModel {
     std::wstring updateVersion;  // a newer version is published ("" = none)
 };
 
-// Generated at runtime (no binary resources needed). `active` selects the colour.
+// Generated at runtime (no binary resources needed). `active` selects the color.
 HICON makeAppIcon(bool active, int size);
 
 class Tray {

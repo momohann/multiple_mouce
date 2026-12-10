@@ -463,6 +463,16 @@ bool MainWindow::applyConfigFile(const std::wstring& path) {
         MessageBoxW(hwnd_, tr(L"MultiMouse の設定ファイルではないか、壊れています。"), L"MultiMouse", MB_ICONWARNING);
         return false;
     }
+    // A file of the Linux version: its devices have other names there, so its pointer
+    // settings find no device here. Reading one is a beta feature (off by default).
+    const bool otherOs = settingsPlatform(r.value) == "linux";
+    if (otherOs && !snapshot_.global.crossOsImport) {
+        MessageBoxW(hwnd_,
+                    tr(L"これは Linux 版の設定ファイルです。\n他の OS の設定ファイルの読み込みはベータ機能で、今はオフです。"
+                       L"使うときは「メンテナンス」ページの「（ベータ）他の OS の設定ファイルも読み込む」をオンにしてください。"),
+                    L"MultiMouse", MB_ICONINFORMATION);
+        return false;
+    }
     AppConfig fresh = configFromJson(r.value);
     // Macros in a file from someone else can type into other programs: say so first.
     size_t macros = 0, typing = 0;
@@ -479,6 +489,11 @@ bool MainWindow::applyConfigFile(const std::wstring& path) {
     }
     std::wstring question =
         trf(L"今の設定を次のファイルの内容に置き換えます。\n%1\n\n今の設定は先にバックアップします。続けますか？", {path});
+    if (otherOs) {
+        question += L"\n\n";
+        question += tr(L"（ベータ）Linux 版の設定ファイルです。全体の設定は引き継がれますが、ポインタごとの設定は"
+                       L"機器の名前が OS ごとに違うため、この PC のマウスには当てはまりません。");
+    }
     if (macros > 0) {
         question += L"\n\n";
         question += trf(L"このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。"
@@ -654,7 +669,9 @@ struct Fetch {
     bool gitHub = false;
 };
 
-Fetch fetchFor(const std::string& url, const std::wstring& token) {
+// `commit`: read the file at that commit of the branch (see gitHubHeadUrl), "" = the
+// branch as it is.
+Fetch fetchFor(const std::string& url, const std::wstring& token, const std::string& commit = {}) {
     GitHubBranch b = publishedBranch();
     Fetch f;
     std::string path = validGitHubBranch(b) ? (url.empty() ? std::string("version.json") : gitHubPathInBranch(url, b))
@@ -664,6 +681,7 @@ Fetch fetchFor(const std::string& url, const std::wstring& token) {
         return f;
     }
     f.gitHub = true;
+    if (!commit.empty()) b.branch = commit;
     if (token.empty()) {
         f.url = widen(gitHubRawUrl(b, path));
         return f;
@@ -672,6 +690,20 @@ Fetch fetchFor(const std::string& url, const std::wstring& token) {
     f.headers = {L"Accept: application/vnd.github.raw", L"X-GitHub-Api-Version: 2022-11-28",
                  L"Authorization: Bearer " + token};
     return f;
+}
+
+// The branch's newest commit, so that version.json and the files it lists are read
+// from the same moment. "" when it cannot be found out (no network, the API's limit
+// for the hour reached ...): then the branch is read as it is.
+std::string headCommit(const std::wstring& token) {
+    GitHubBranch b = publishedBranch();
+    if (!validGitHubBranch(b)) return {};
+    std::vector<std::wstring> headers = {L"Accept: application/vnd.github.sha", L"X-GitHub-Api-Version: 2022-11-28"};
+    if (!token.empty()) headers.push_back(L"Authorization: Bearer " + token);
+    std::string body;
+    std::wstring err;
+    if (!maintenance::httpsGet(widen(gitHubHeadUrl(b)), body, err, 4096, headers, nullptr)) return {};
+    return parseCommitId(body);
 }
 
 bool fetch(const Fetch& f, std::string& out, std::wstring& error, size_t maxBytes) {
@@ -718,12 +750,15 @@ void MainWindow::checkForUpdates(bool interactive) {
     if (updateStatus_) setText(updateStatus_, tr(L"確認しています…"));
     int64_t now = static_cast<int64_t>(std::time(nullptr));
     editGlobal([&](GlobalSettings& g) { g.updateLastCheck = now; });
-    Fetch f = fetchFor(url, maintenance::unprotectSecret(snapshot_.global.updateToken));
+    const std::wstring token = maintenance::unprotectSecret(snapshot_.global.updateToken);
     HWND ui = hwnd_;
-    worker_.post([ui, f, interactive] {
+    worker_.post([ui, url, token, interactive] {
         auto* r = new UpdateResult;
         r->stage = UpdateResult::Checked;
         r->interactive = interactive;
+        // In the published branch: everything is read at its newest commit.
+        if (fetchFor(url, token).gitHub) r->commit = headCommit(token);
+        Fetch f = fetchFor(url, token, r->commit);
         std::string body;
         std::wstring err;
         if (fetch(f, body, err, 1u << 20)) {
@@ -775,6 +810,13 @@ void MainWindow::setUpdateAvailable(const std::string& version) {
 void MainWindow::announceUpdate() {
     if (updateAvailable_.empty() || updateAvailable_ == updateAnnounced_) return;
     if (updateAvailable_ == snapshot_.global.updateSkipVersion) return;
+    // Not in the middle of a game, a presentation or a full screen video: the
+    // notification waits for a later moment (the update timer asks again).
+    QUERY_USER_NOTIFICATION_STATE state{};
+    if (SUCCEEDED(SHQueryUserNotificationState(&state)) && state != QUNS_ACCEPTS_NOTIFICATIONS &&
+        state != QUNS_QUIET_TIME) {
+        return;
+    }
     updateAnnounced_ = updateAvailable_;
     tray_.balloon(trf(L"MultiMouse %1 があります", {widen(updateAvailable_)}),
                   trf(L"%1 に新しいバージョンが公開されています（今は %2）。ここをクリックすると更新します。",
@@ -837,12 +879,12 @@ void MainWindow::onUpdateResult(UpdateResult* raw) {
         UpdateResult req = *r;
         req.portable = isPortableCopy();
         const std::wstring token = maintenance::unprotectSecret(snapshot_.global.updateToken);
-        Fetch f = fetchFor(req.url, token);
+        Fetch f = fetchFor(req.url, token, req.commit);
         // A portable copy also takes the files next to the program (the English table).
         std::vector<std::pair<UpdateFile, Fetch>> extra;
         if (req.portable) {
             for (const UpdateFile& u : req.files) {
-                if (portableUpdateFile(u.path)) extra.emplace_back(u, fetchFor(u.url, token));
+                if (portableUpdateFile(u.path)) extra.emplace_back(u, fetchFor(u.url, token, req.commit));
             }
         }
         HWND ui = hwnd_;

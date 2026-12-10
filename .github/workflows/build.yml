@@ -138,15 +138,16 @@ jobs:
 
   # The GitHub release v<version>, with the very files the download branches serve (no new build):
   # MultiMouse-Setup.exe, MultiMouse-portable.zip, MultiMouse-Cleanup.zip and SHA256SUMS.txt.
-  # Runs for a push whose commit message contains "[release]" (after publish-exe when the message
-  # also has "[publish-exe]"), or by hand (Run workflow > release). Run again for the same version,
-  # it replaces the files and the notes.
+  # Runs for a push to main whose commit message contains "[release]" (the merge of the development
+  # branch; after publish-exe when the message also has "[publish-exe]"), or by hand (Run workflow >
+  # release). Run again for the same version, it replaces the files and the notes.
   release:
     needs: [windows-msvc, publish-exe]
     if: >-
       always() && needs.windows-msvc.result == 'success' &&
       (needs.publish-exe.result == 'success' || needs.publish-exe.result == 'skipped') &&
-      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        contains(github.event.head_commit.message, '[release]')) ||
        (github.event_name == 'workflow_dispatch' && inputs.release))
     runs-on: ubuntu-latest
     permissions:

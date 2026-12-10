@@ -175,6 +175,24 @@ std::string gitHubRawUrl(const GitHubBranch& b, std::string_view path) {
     return "https://raw.githubusercontent.com/" + b.repo + "/" + encodePath(b.branch) + "/" + encodePath(path);
 }
 
+std::string gitHubHeadUrl(const GitHubBranch& b) {
+    return "https://api.github.com/repos/" + b.repo + "/commits/" + encodePath(b.branch);
+}
+
+std::string parseCommitId(std::string_view body) {
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!body.empty() && space(body.front())) body.remove_prefix(1);
+    while (!body.empty() && space(body.back())) body.remove_suffix(1);
+    if (body.size() != 40) return {};
+    std::string out;
+    for (char c : body) {
+        if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
+        out += c;
+    }
+    return out;
+}
+
 std::string gitHubPathInBranch(std::string_view url, const GitHubBranch& b) {
     if (!validGitHubBranch(b)) return {};
     constexpr std::string_view kHttps = "https://";

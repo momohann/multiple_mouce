@@ -9,7 +9,7 @@ void GestureTracker::begin(PointD p) {
     anchor_ = p;
     last_ = p;
     strokes_.clear();
-    travelled_ = 0.0;
+    traveled_ = 0.0;
     path_.clear();
     path_.push_back(p);
 }
@@ -18,7 +18,7 @@ bool GestureTracker::add(PointD p, double minStroke) {
     if (!active_) return false;
     double sx = p.x - last_.x;
     double sy = p.y - last_.y;
-    travelled_ += std::sqrt(sx * sx + sy * sy);
+    traveled_ += std::sqrt(sx * sx + sy * sy);
     last_ = p;
     if (path_.size() < kMaxPath) path_.push_back(p);
     else path_.back() = p;

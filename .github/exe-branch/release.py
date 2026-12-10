@@ -64,31 +64,22 @@ def changes(source, version):
 
 
 def notes(source, version, commit):
-    blob = f"https://github.com/{REPO}/blob/"
+    """An overview only: the README has the details (changes(): the version must be in the changelog)."""
+    changes(source, version)
+    blob = f"https://github.com/{REPO}/blob/main/"
     return "\n".join([
-        f"MultiMouse {version}（Windows 10 1809 以降 / Windows 11、64 ビット）。",
-        "",
-        "## ダウンロード",
+        f"MultiMouse {version}。複数のマウス・ペン・タッチを、それぞれ独立したポインタとして同時に使える "
+        "Windows 用ソフトウェア（Windows 10 1809 以降 / Windows 11、64 ビット）。",
         "",
         "| ファイル | 内容 |",
         "|---|---|",
-        "| `MultiMouse-Setup.exe` | 標準版（推奨）。インストールして使う。「インストールされているアプリ」から変更・削除できる |",
+        "| `MultiMouse-Setup.exe` | 標準版（推奨）。インストールして使う |",
         "| `MultiMouse-portable.zip` | ポータブル版。インストールせず、展開したフォルダーで使う |",
         "| `MultiMouse-Cleanup.zip` | 後片付けツール。MultiMouse を先に削除してしまったときに使う |",
         "| `SHA256SUMS.txt` | 上の 3 つの SHA-256 |",
         "",
-        "署名がないため、SmartScreen の警告が出ることがある。「詳細情報」→「実行」で起動できる。",
-        f"使い方は [ヘルプ]({blob}main/help/help-ja.md)（English: [help]({blob}main/help/help-en.md)）を参照。",
-        "同じファイルは配布ブランチ "
-        f"[`claude/win64-exe`](https://github.com/{REPO}/tree/claude/win64-exe) と "
-        f"[`claude/win64-portable`](https://github.com/{REPO}/tree/claude/win64-portable) にもある"
-        f"（ビルド元のコミット `{commit}`）。",
-        "",
-        f"## {version} の変更点",
-        "",
-        changes(source, version),
-        "",
-        f"これまでの変更は [変更履歴]({blob}main/docs/CHANGELOG.md) を参照。",
+        f"詳しくは [README]({blob}README.md) を参照（変更点は [変更履歴]({blob}docs/CHANGELOG.md)、"
+        f"ビルド元のコミット `{commit}`）。",
         "",
     ])
 

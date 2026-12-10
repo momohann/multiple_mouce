@@ -94,7 +94,7 @@ int scaled(HWND h, int v) {
 constexpr UINT_PTR kBorderId = 0x4D4D01;
 constexpr UINT_PTR kTabId = 0x4D4D02;
 
-// A one-line edit box: its text is centred vertically (Windows puts it at the top).
+// A one-line edit box: its text is centered vertically (Windows puts it at the top).
 bool singleLineEdit(HWND h) {
     return className(h) == WC_EDITW && !(GetWindowLongW(h, GWL_STYLE) & (ES_MULTILINE | WS_VSCROLL | WS_HSCROLL));
 }
@@ -118,7 +118,7 @@ void paintBorder(HWND h) {
     RECT r;
     GetWindowRect(h, &r);
     if (singleLineEdit(h)) {
-        // The room above and below the text belongs to the frame: the box's colour.
+        // The room above and below the text belongs to the frame: the box's color.
         RECT client;
         GetClientRect(h, &client);
         MapWindowPoints(h, nullptr, reinterpret_cast<POINT*>(&client), 2);

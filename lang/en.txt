@@ -124,7 +124,7 @@ Windowsの実カーソルを隠す（推奨）	Hide the real Windows cursor (rec
 ホバーの保持時間	Hover hold time
 同時に動かしたとき、直前に動かしたポインタがこの時間だけホバーを保持します。	When pointers move at the same time, the one moved last keeps the hover for this long.
 別のポインタ同士の素早いクリックをダブルクリックにしない	Don't turn quick clicks by different pointers into a double-click
-デバイスのない入力（タッチパッド・リモート操作・他ソフト）を専用ポインタにする	Give input without a device (touchpad, remote control, other software) its own pointer
+タッチパッドとデバイスのない入力（リモート操作・他ソフト）をそれぞれ専用ポインタにする	Give the touchpad and input without a device (remote control, other software) pointers of their own
 ペン・タッチの接触ごとにポインタを表示する	Show a pointer for each pen or touch contact
 Windowsの起動時に開始する	Start with Windows
 起動時は設定画面を開かずにトレイに常駐する	Start in the tray without opening the settings window
@@ -716,7 +716,7 @@ repeat と end の間に手順がありません。	There are no steps between r
 ボタンを押したままにする / 離す	Hold a button down / release it
 画面の位置へ移動 (X Y)	Move to a screen position (X Y)
 今の位置から移動 (X Y)	Move from the current position (X Y)
-画面の中央へ	To the centre of the screen
+画面の中央へ	To the center of the screen
 始めた位置へ戻る	Back to where it started
 ホイール（上へ 3）	Wheel (up 3)
 ホイール（下へ 3）	Wheel (down 3)
@@ -778,7 +778,7 @@ repeat と end の間に手順がありません。	There are no steps between r
 暗い（ダークモード）	Dark (dark mode)
 Windows の設定に合わせる	Follow Windows
 テーマ	Theme
-設定画面の色を選びます。「Windows の設定に合わせる」は、Windows の個人用設定にあるアプリのモード（ライト / ダーク）に従います。ハイコントラストのときは Windows の配色を使います。	Chooses the colours of the settings window. "Follow Windows" uses the app mode (light / dark) in Windows' personalisation settings. With high contrast on, Windows' colours are used.
+設定画面の色を選びます。「Windows の設定に合わせる」は、Windows の個人用設定にあるアプリのモード（ライト / ダーク）に従います。ハイコントラストのときは Windows の配色を使います。	Chooses the colors of the settings window. "Follow Windows" uses the app mode (light / dark) in Windows' personalisation settings. With high contrast on, Windows' colors are used.
 文字と画面の大きさ	Text and control size
 文字と、ボタン・入力欄・一覧をまとめて大きく（小さく）します。文字だけがはみ出すことはありません。ページが画面に入りきらないときは、ホイールやスクロールバーで動かせます。	Makes the text, buttons, boxes and lists larger (or smaller) together, so text never overflows its box. When a page does not fit, scroll it with the wheel or the scroll bar.
 行の間隔（余白）	Row spacing
@@ -805,3 +805,7 @@ MultiMouse の使い方（ユーザーヘルプ）を開きます。	Opens the M
 MultiMouse - ヘルプ	MultiMouse - Help
 ヘルプ内を検索 (Ctrl+F)	Search the help (Ctrl+F)
 ヘルプを開けませんでした。同じ内容は README.md にもあります。	The help could not be opened. The same content is in README.md.
+これは Linux 版の設定ファイルです。\n他の OS の設定ファイルの読み込みはベータ機能で、今はオフです。使うときは「メンテナンス」ページの「（ベータ）他の OS の設定ファイルも読み込む」をオンにしてください。	This is a settings file of the Linux version.\nReading settings files of another system is a beta feature and is off. To use it, turn on "(Beta) Also read settings files of other systems" on the Maintenance page.
+（ベータ）Linux 版の設定ファイルです。全体の設定は引き継がれますが、ポインタごとの設定は機器の名前が OS ごとに違うため、この PC のマウスには当てはまりません。	(Beta) This is a settings file of the Linux version. The general settings carry over, but the per-pointer settings do not apply to the mice of this PC, because each system names devices differently.
+（ベータ）他の OS の設定ファイルも読み込む	(Beta) Also read settings files of other systems
+Linux 版で書き出した設定を読み込めるようにします。ポインタごとの設定は引き継がれません。	Lets you load settings exported by the Linux version. Per-pointer settings do not carry over.

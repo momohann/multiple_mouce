@@ -63,7 +63,7 @@ void DeviceTestWindow::show(HWND owner) {
         wc.lpfnWndProc = proc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = nullptr;  // WM_ERASEBKGND: the colour of the theme
+        wc.hbrBackground = nullptr;  // WM_ERASEBKGND: the color of the theme
         wc.lpszClassName = kClass;
         wc.hIcon = makeAppIcon(true, GetSystemMetrics(SM_CXICON));
         wc.hIconSm = makeAppIcon(true, GetSystemMetrics(SM_CXSMICON));
@@ -124,7 +124,7 @@ void DeviceTestWindow::build() {
                 kCloseId);
 }
 
-// The colours of the settings window (light, dark or high contrast; ui/Theme).
+// The colors of the settings window (light, dark or high contrast; ui/Theme).
 void DeviceTestWindow::applyTheme() {
     if (!hwnd_) return;
     theme::titleBar(hwnd_);

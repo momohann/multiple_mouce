@@ -298,7 +298,7 @@ TEST(settings_roundtrip) {
 }
 
 TEST(settings_defaults_like_windows) {
-    // Only the colour differs from Windows: Windows pointer shapes, no name, no ripple.
+    // Only the color differs from Windows: Windows pointer shapes, no name, no ripple.
     PointerSettings p = makeDefaultPointer(0, DeviceKind::Mouse, "m");
     CHECK(p.appearance.shape == CursorShape::Windows);
     CHECK(!p.appearance.showLabel);
@@ -426,6 +426,24 @@ TEST(accel_modes) {
     p.pointerSpeed = 20;
     CHECK(computeMotion(30, 0, p).x / 30.0 > fast);
 
+    // The Windows 8+ formula: gain = (Y/X) * dpi / (3.5 * 120) * slider / 10.
+    // MarkC's linear curve for 100 % scaling (X 12.8 -> Y 56) moves exactly 1:1.
+    MotionParams mk;
+    mk.movement.mode = MovementMode::Windows;
+    mk.enhancePrecision = true;
+    mk.pointerSpeed = 10;
+    mk.curve.pts = {{{0, 0}, {12.8, 56}, {25.6, 112}, {38.4, 168}, {51.2, 224}}};
+    CHECK_NEAR(computeMotion(1, 0, mk).x, 1.0, 1e-9);
+    CHECK_NEAR(computeMotion(57, -20, mk).y, -20.0, 1e-9);
+    mk.screenDpi = 144;  // 150 % scaling: Windows moves 1.5 times as many pixels
+    CHECK_NEAR(computeMotion(10, 0, mk).x, 15.0, 1e-9);
+    // Default curve, magnitude 7 (X = 2): between (1.25, 4.140625) and (3.86, 18.984375).
+    WindowsCurve wc = WindowsCurve::defaults();
+    double y2 = 4.140625 + (2.0 - 1.25) * (18.984375 - 4.140625) / (0x3DC29 / 65536.0 - 1.25);
+    CHECK_NEAR(windowsEppGain(7, 10, wc), y2 / 2.0 * 96.0 / 420.0, 1e-9);
+    CHECK_NEAR(windowsEppGain(7, 20, wc), 2.0 * windowsEppGain(7, 10, wc), 1e-12);
+    CHECK_NEAR(windowsMagnitude(3, -4), 4 + 1.5, 1e-12);
+
     p.movement.mode = MovementMode::Custom;
     p.movement.sensitivity = 2.0;
     p.movement.acceleration = 0.0;
@@ -437,6 +455,35 @@ TEST(accel_modes) {
     p.movement.accelCap = 3.0;
     d = computeMotion(100, 0, p);
     CHECK_NEAR(d.x, 100 * 3.0 * 2.0, 1e-9);
+}
+
+TEST(settings_platform) {
+    // Written files say where they come from; older ones are told by their device keys.
+    AppConfig c;
+    c.pointers["usb:046d:c52b"] = PointerSettings{};
+    json::Value w = toJson(c);
+    CHECK(w["platform"].asString() == "windows");
+    CHECK(settingsPlatform(w) == "windows");
+    CHECK(!configFromJson(w).global.crossOsImport);  // beta: off by default
+    json::ParseResult linux = json::parse(R"({"version":3,"platform":"linux","global":{},"pointers":{}})");
+    CHECK(linux.ok && settingsPlatform(linux.value) == "linux");
+    json::ParseResult old = json::parse(R"({"version":3,"global":{},"pointers":{"linux:Logitech USB Receiver":{}}})");
+    CHECK(old.ok && settingsPlatform(old.value) == "linux");
+    json::ParseResult none = json::parse(R"({"version":3,"global":{}})");
+    CHECK(none.ok && settingsPlatform(none.value).empty());
+}
+
+TEST(hit_test_roles) {
+    // DefWindowProc's WM_SETCURSOR: borders resize, other non-client parts show the arrow.
+    CursorRole r = CursorRole::Text;
+    CHECK(hitTestRole(10, r) && r == CursorRole::SizeWE);    // HTLEFT
+    CHECK(hitTestRole(15, r) && r == CursorRole::SizeNS);    // HTBOTTOM
+    CHECK(hitTestRole(17, r) && r == CursorRole::SizeNWSE);  // HTBOTTOMRIGHT
+    CHECK(hitTestRole(16, r) && r == CursorRole::SizeNESW);  // HTBOTTOMLEFT
+    CHECK(hitTestRole(2, r) && r == CursorRole::Normal);     // HTCAPTION
+    CHECK(hitTestRole(-2, r) && r == CursorRole::Normal);    // HTERROR
+    CHECK(!hitTestRole(1, r));                                // HTCLIENT: the class / application
+    CHECK(!hitTestRole(-1, r));                               // HTTRANSPARENT
 }
 
 TEST(accel_curve_registry) {
@@ -455,6 +502,17 @@ TEST(accel_curve_registry) {
     for (size_t i = 0; i < 5; ++i) {
         CHECK_NEAR(c.pts[i].x, def.pts[i].x, 1e-6);
         CHECK_NEAR(c.pts[i].y, def.pts[i].y, 1e-6);
+    }
+    // The Windows defaults, byte for byte (HKCU\Control Panel\Mouse).
+    const unsigned char winX[40] = {0, 0, 0, 0, 0, 0, 0, 0, 0x15, 0x6e, 0, 0, 0, 0, 0, 0, 0, 0x40, 0x01, 0, 0, 0, 0, 0,
+                                    0x29, 0xdc, 0x03, 0, 0, 0, 0, 0, 0, 0, 0x28, 0, 0, 0, 0, 0};
+    const unsigned char winY[40] = {0, 0, 0, 0, 0, 0, 0, 0, 0xfd, 0x11, 0x01, 0, 0, 0, 0, 0, 0, 0x24, 0x04, 0, 0, 0, 0, 0,
+                                    0, 0xfc, 0x12, 0, 0, 0, 0, 0, 0, 0xc0, 0xbb, 0x01, 0, 0, 0, 0};
+    WindowsCurve reg = WindowsCurve::fromRegistry(std::vector<unsigned char>(winX, winX + 40),
+                                                  std::vector<unsigned char>(winY, winY + 40));
+    for (size_t i = 0; i < 5; ++i) {
+        CHECK_NEAR(reg.pts[i].x, def.pts[i].x, 1e-12);
+        CHECK_NEAR(reg.pts[i].y, def.pts[i].y, 1e-12);
     }
     // Malformed => defaults.
     WindowsCurve bad = WindowsCurve::fromRegistry({1, 2, 3}, ys);
@@ -662,7 +720,7 @@ TEST(gestures) {
     for (int i = 1; i <= 10; ++i) g.add({100.0, 100.0 + i * 5}, 20);  // down 50
     for (int i = 1; i <= 10; ++i) g.add({100.0 + i * 5, 150.0}, 20);  // right 50
     CHECK(g.strokes() == "DR");
-    CHECK(g.travelled() > 99.0 && g.travelled() < 101.0);
+    CHECK(g.traveled() > 99.0 && g.traveled() < 101.0);
     g.begin({0, 0});
     g.add({5, 3}, 20);
     CHECK(g.strokes().empty());  // too short
@@ -796,6 +854,18 @@ TEST(github_branch_urls) {
     CHECK(gitHubRawUrl(b, "MultiMouse-Setup.exe") ==
           "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe");
     CHECK(gitHubContentsUrl(b, "a b.json").find("contents/a%20b.json?") != std::string::npos);
+    // Reading at a commit: the branch's newest commit id first, then files at that id.
+    CHECK(gitHubHeadUrl(b) == "https://api.github.com/repos/momohann/multiple_mouce/commits/claude/win64-exe");
+    const std::string sha = "0123456789abcdef0123456789ABCDEF01234567";
+    CHECK(parseCommitId(sha + "\n") == "0123456789abcdef0123456789abcdef01234567");
+    CHECK(parseCommitId("  " + sha) == "0123456789abcdef0123456789abcdef01234567");
+    CHECK(parseCommitId(sha.substr(1)).empty());
+    CHECK(parseCommitId("{\"message\":\"API rate limit exceeded\"}").empty());
+    CHECK(parseCommitId(sha.substr(0, 39) + "g").empty());
+    GitHubBranch at{b.repo, parseCommitId(sha)};
+    CHECK(validGitHubBranch(at));
+    CHECK(gitHubRawUrl(at, "version.json") ==
+          "https://raw.githubusercontent.com/momohann/multiple_mouce/0123456789abcdef0123456789abcdef01234567/version.json");
     // The portable version also fetches lang/en.txt: the folder separator stays.
     CHECK(gitHubContentsUrl(b, "lang/en.txt").find("contents/lang/en.txt?") != std::string::npos);
     // The manifest's download URL points into the same branch: read it through the API.

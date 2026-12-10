@@ -94,6 +94,12 @@ struct Pointer {
     PointD shapeSamplePos;      // position at the previous look at the real cursor
     CursorRole pendingRole = CursorRole::Normal;  // a change not yet steady (still pointer)
     uint64_t pendingRoleTick = 0;                 // since when; 0 = none
+    // Shape by Windows' own rules away from the real cursor (see queryStandardShapes).
+    bool standardRole = false;  // role came from those rules, not from an estimate
+    PointD shapeQueryPos;       // where the window was last asked (WM_NCHITTEST)
+    uint32_t shapeQuerySeq = 0; // answer belongs to the latest question only
+    uint64_t shapeQueryTick = 0;  // question still unanswered since (0 = none)
+    bool shapeQueried = false;
     PointD pressPos;            // where the primary button went down
     bool dragging = false;      // primary button held and moved beyond the drag distance
 
@@ -210,6 +216,10 @@ public:
     std::unique_ptr<DeviceRuntime> makeDevice(RawDeviceInfo info);
     DeviceRuntime* deviceFor(HANDLE h);
     DeviceRuntime* syntheticDevice();
+    // The touch pad that input without a device belongs to (its own reports came just
+    // before), or nullptr.
+    DeviceRuntime* touchpadInput(const RAWMOUSE& m, uint64_t now);
+    void onTouchpadReport(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts, uint64_t now);
     DeviceRuntime* nativePenDevice();
     std::string groupConfigKey(const DeviceRuntime& d) const;
     void attachSoftwareDevice(DeviceRuntime& d);
@@ -310,6 +320,9 @@ public:
     void setRole(Pointer& p, CursorRole r, HWND over);
     void sampleCursorShape();
     void expireRoles();
+    void queryStandardShapes();
+    void stopShapeQueries();
+    void onStandardShape(uint32_t pointerId, uint32_t seq, HWND hwnd, LRESULT hitTest);
     bool identifying() const { return identifyUntil_ != 0; }
     void setIdentify(bool on);
 
@@ -441,6 +454,7 @@ public:
     RectI virtualScreen_;
     SystemMouseGuard guard_;
     WindowsCurve curve_ = WindowsCurve::defaults();
+    double systemDpi_ = 96.0;  // the DPI Windows' pointer ballistics use (display scaling)
     Injector injector_;
 
     std::map<HANDLE, std::unique_ptr<DeviceRuntime>> devices_;
@@ -492,6 +506,9 @@ public:
     uint64_t lastTypingTick_ = 0;   // last key pressed into a text field (caret shown)
     uint64_t lastPenTick_ = 0;      // last pen input (parsed HID pen or the native pen)
     uint64_t lastForeignTick_ = 0;  // last mouse input without a device (software, touchpad)
+    HANDLE touchpad_ = nullptr;     // the touch pad that reported last
+    uint64_t touchpadTick_ = 0;     // ... when
+    bool touchpadTouched_ = false;  // ... a finger is on it
     uint64_t lastForeignMoveTick_ = 0;  // ... that moved the cursor ("software as a pointer")
     uint64_t lastPenIntentTick_ = 0;    // the pen moved (more than a tremble) or pressed
     PointD penIntentAt_{-1e9, -1e9};
@@ -614,5 +631,9 @@ enum : UINT_PTR {
     kTimerMacro = 11,    // 10 ms while an auto clicker / macro runs
 };
 inline constexpr uint64_t kIdentifyMs = 5000;
+// Input without a device this soon after the touch pad's last report (the finger lifted)
+// is still the pad's: a tap's click, and the scrolling that goes on after a flick.
+inline constexpr uint64_t kTouchpadAfterMs = 500;
+inline constexpr uint64_t kTouchpadWheelMs = 2000;
 
 }  // namespace mm

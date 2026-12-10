@@ -137,6 +137,34 @@ const char* toString(CursorRole r) {
     int i = static_cast<int>(r);
     return i >= 0 && i < kCursorRoleCount ? kRoles[i].json : "normal";
 }
+bool hitTestRole(int hitTest, CursorRole& out) {
+    switch (hitTest) {
+        case 1:   // HTCLIENT
+        case -1:  // HTTRANSPARENT: a window below answers
+            return false;
+        case 10:  // HTLEFT
+        case 11:  // HTRIGHT
+            out = CursorRole::SizeWE;
+            return true;
+        case 12:  // HTTOP
+        case 15:  // HTBOTTOM
+            out = CursorRole::SizeNS;
+            return true;
+        case 13:  // HTTOPLEFT
+        case 17:  // HTBOTTOMRIGHT
+        case 4:   // HTGROWBOX (HTSIZE)
+            out = CursorRole::SizeNWSE;
+            return true;
+        case 14:  // HTTOPRIGHT
+        case 16:  // HTBOTTOMLEFT
+            out = CursorRole::SizeNESW;
+            return true;
+        default:  // caption, menus, buttons, scroll bars, border, HTERROR, HTNOWHERE
+            out = CursorRole::Normal;
+            return true;
+    }
+}
+
 bool cursorRoleFromString(const std::string& s, CursorRole& out) {
     for (const auto& r : kRoles) {
         if (s == r.json) {
@@ -167,7 +195,7 @@ InteractionMode interactionModeFromString(const std::string& s) {
     return enumFromString(s, kInteractionModes, InteractionMode::Hybrid);
 }
 
-// ---------------------------------------------------------------- colours
+// ---------------------------------------------------------------- colors
 
 std::string colorToHex(const Color& c) {
     char buf[16];
@@ -216,7 +244,7 @@ Color paletteColor(int index) {
         {0, 200, 200, 255},   // cyan
         {255, 96, 176, 255},  // pink
         {140, 100, 60, 255},  // brown
-        {120, 120, 120, 255}, // grey
+        {120, 120, 120, 255}, // gray
         {160, 220, 40, 255},  // lime
     };
     constexpr int n = static_cast<int>(sizeof(kPalette) / sizeof(kPalette[0]));
@@ -922,6 +950,7 @@ json::Value toJson(const GlobalSettings& g) {
     gv.set("updateLatestVersion", g.updateLatestVersion);
     gv.set("updateSkipVersion", g.updateSkipVersion);
     gv.set("backupKeep", g.backupKeep);
+    gv.set("crossOsImport", g.crossOsImport);
 
     gv.set("uiTheme", g.uiTheme);
     gv.set("uiScale", g.uiScale);
@@ -997,6 +1026,7 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     g.updateLatestVersion = gv["updateLatestVersion"].asString();
     g.updateSkipVersion = gv["updateSkipVersion"].asString();
     g.backupKeep = std::clamp(inum(gv, "backupKeep", 10), 0, 100);
+    g.crossOsImport = boolean(gv, "crossOsImport", false);
 
     std::string theme = gv["uiTheme"].asString("light");
     g.uiTheme = (theme == "dark" || theme == "system") ? theme : "light";
@@ -1010,9 +1040,21 @@ GlobalSettings globalFromJson(const json::Value& gv) {
     return g;
 }
 
+std::string settingsPlatform(const json::Value& root) {
+    std::string p = root["platform"].asString();
+    if (p == "windows" || p == "linux") return p;
+    bool any = false;
+    for (const auto& [key, v] : root["pointers"].asObject()) {
+        if (key.rfind("linux:", 0) == 0) return "linux";
+        any = true;
+    }
+    return any ? "windows" : "";
+}
+
 json::Value toJson(const AppConfig& c) {
     json::Value root = json::Value::object();
     root.set("version", c.version);
+    root.set("platform", kSettingsPlatform);
     root.set("global", toJson(c.global));
 
     json::Value pv = json::Value::object();

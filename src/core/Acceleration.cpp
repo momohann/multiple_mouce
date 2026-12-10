@@ -7,12 +7,12 @@
 namespace mm {
 
 namespace {
-// Windows assumes a 400 counts/inch mouse polled at 125 Hz when converting a
-// per-report magnitude into "inches per second" for the EPP curve.
-constexpr double kCountsToCurveX = 125.0 / 400.0;
-// Normalizes the curve gain so that the well known "MarkC" linear curve
-// (X 12.8 -> Y 3.5) yields 1:1 movement at the default slider position.
-constexpr double kCurveNormalization = 12.8 / 3.5;
+// Windows divides the per-report magnitude by 3.5 to get the curve's X, and turns
+// the curve's Y into pixels with screen DPI / 120 (Windows 8 and later; 150 on
+// Windows 7). With these, the well known "MarkC" curve for 100 % scaling
+// (X 12.8 -> Y 56) moves 1:1 at the default slider position.
+constexpr double kCountsPerCurveX = 3.5;
+constexpr double kCurveYPerInch = 120.0;
 }  // namespace
 
 WindowsCurve WindowsCurve::defaults() {
@@ -20,7 +20,7 @@ WindowsCurve WindowsCurve::defaults() {
     WindowsCurve c;
     c.pts = {{{0.0, 0.0},
               {0x6E15 / 65536.0, 0x111FD / 65536.0},
-              {0x14000 / 65536.0, 0x40024 / 65536.0},
+              {0x14000 / 65536.0, 0x42400 / 65536.0},
               {0x3DC29 / 65536.0, 0x12FC00 / 65536.0},
               {0x280000 / 65536.0, 0x1BBC000 / 65536.0}}};
     return c;
@@ -70,19 +70,21 @@ double windowsMagnitude(double dx, double dy) {
     return std::max(ax, ay) + std::min(ax, ay) / 2.0;
 }
 
-double windowsEppGain(double magnitude, int speed, const WindowsCurve& curve) {
-    double x = magnitude * kCountsToCurveX;
-    double slope;
+double windowsEppGain(double magnitude, int speed, const WindowsCurve& curve, double screenDpi) {
+    double x = magnitude / kCountsPerCurveX;
+    double ratio;  // Y / X of the curve at this speed
     if (x <= 1e-9) {
         // Slope of the first segment for tiny movements.
         const auto& a = curve.pts[0];
         const auto& b = curve.pts[1];
-        slope = (b.x - a.x) > 0 ? (b.y - a.y) / (b.x - a.x) : 1.0;
+        ratio = (b.x - a.x) > 0 ? (b.y - a.y) / (b.x - a.x) : 1.0;
     } else {
-        slope = curve.evaluate(x) / x;
+        ratio = curve.evaluate(x) / x;
     }
+    if (!(screenDpi > 0)) screenDpi = 96.0;
+    // With EPP on, the slider scales linearly (10 = 1.0); the table is for EPP off.
     double sliderFactor = std::clamp(speed, 1, 20) / 10.0;
-    return slope / kCurveNormalization * sliderFactor;
+    return ratio * screenDpi / (kCountsPerCurveX * kCurveYPerInch) * sliderFactor;
 }
 
 double evaluateSpeedCurve(const std::vector<SpeedPoint>& pts, double in) {
@@ -111,7 +113,7 @@ PointD computeMotion(int dx, int dy, const MotionParams& p) {
             break;
         case MovementMode::Windows: {
             double gain = p.enhancePrecision
-                              ? windowsEppGain(windowsMagnitude(fx, fy), p.pointerSpeed, p.curve)
+                              ? windowsEppGain(windowsMagnitude(fx, fy), p.pointerSpeed, p.curve, p.screenDpi)
                               : windowsSliderMultiplier(p.pointerSpeed);
             out = {fx * gain, fy * gain};
             break;

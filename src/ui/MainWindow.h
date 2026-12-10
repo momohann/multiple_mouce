@@ -63,6 +63,7 @@ struct UpdateResult {
     bool ok = false;
     std::wstring error;
     std::string version, url, sha256, notes;
+    std::string commit;             // the branch's commit everything is read at ("" = the branch)
     std::vector<UpdateFile> files;  // Checked: other files of a portable copy
     bool portable = false;          // this copy has no installation: it replaces its own files
     std::wstring file;              // Downloaded: the verified setup program (portable: MultiMouse.exe)
@@ -216,7 +217,7 @@ private:
     void updateSecureStatus();
     void runSecureCommand(bool enable);
     LRESULT onCtlColor(HDC dc, HWND ctrl);
-    LRESULT onListCustomDraw(LPARAM lp);  // device list: grey for absent devices, green "in use"
+    LRESULT onListCustomDraw(LPARAM lp);  // device list: gray for absent devices, green "in use"
     const Row* currentRow() const;
     void applyFeatureVisibility();
     HWND scoped(HWND h);
@@ -312,9 +313,9 @@ private:
     HWND button(HWND page, const wchar_t* text, int x, int y, int w, int h = 26);
     HWND swatch(HWND page, int x, int y, std::function<Color()> color);
     HWND header(HWND page, const wchar_t* text, int x, int y, int w);
-    // Explanations and hints: grey, so the settings themselves stand out.
+    // Explanations and hints: gray, so the settings themselves stand out.
     HWND note(HWND page, const wchar_t* text, int x, int y, int w, int h = 20);
-    // Section heading look: bold, accent colour, a rule underneath.
+    // Section heading look: bold, accent color, a rule underneath.
     void markHeader(HWND page, HWND label);
     void themeList(HWND list);  // Explorer look (clear selection and hover)
 
@@ -420,8 +421,8 @@ private:
     std::map<HWND, std::function<void()>> actions_;
     std::map<HWND, std::function<Color()>> swatches_;
     std::map<COLORREF, HBRUSH> brushes_;
-    std::set<HWND> headers_;  // section headings (accent colour)
-    std::set<HWND> notes_;    // explanations (grey)
+    std::set<HWND> headers_;  // section headings (accent color)
+    std::set<HWND> notes_;    // explanations (gray)
     std::set<HWND> rules_;    // thin lines under headings
     struct SliderItem {
         HWND hwnd;

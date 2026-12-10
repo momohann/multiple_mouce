@@ -1,4 +1,4 @@
-// Behaviour at the edges of the displays a pointer may use (platform independent).
+// Behavior at the edges of the displays a pointer may use (platform independent).
 #pragma once
 
 #include <cstdint>

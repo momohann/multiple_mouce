@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MultiMouse VERSION 0.5.2 LANGUAGES CXX)
+project(MultiMouse VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -177,7 +177,7 @@ if(WIN32 AND MM_BUILD_APP)
     set_source_files_properties(res/setup.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/setup.manifest;${CMAKE_CURRENT_SOURCE_DIR}/res/setup.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/setup_payload.rc" PROPERTIES
-        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/dist/README-setup.md;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
+        OBJECT_DEPENDS "${MM_BIN_DIR}/MultiMouse.exe;${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt;${CMAKE_CURRENT_SOURCE_DIR}/dist/README-setup.md;${CMAKE_CURRENT_SOURCE_DIR}/LICENSE;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat;${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1;${CMAKE_CURRENT_SOURCE_DIR}/src/setup/PayloadIds.h")
     if(MSVC)
         target_compile_options(MultiMouseSetup PRIVATE /W4 /utf-8 /permissive- /EHsc /guard:cf)
         target_link_options(MultiMouseSetup PRIVATE /MANIFEST:NO ${MM_MSVC_HARDENING})
@@ -197,6 +197,7 @@ if(WIN32 AND MM_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:MultiMouse>" "${MM_PORTABLE_STAGE}/MultiMouse/MultiMouse.exe"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt" "${MM_PORTABLE_STAGE}/MultiMouse/lang/en.txt"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/README-portable.md" "${MM_PORTABLE_STAGE}/MultiMouse/README.md"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${MM_PORTABLE_STAGE}/MultiMouse/LICENSE.txt"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1" "${MM_PORTABLE_STAGE}/MultiMouse/tools/"
         COMMAND ${CMAKE_COMMAND} -E rm -f "${MM_PORTABLE_ZIP}"
@@ -204,6 +205,7 @@ if(WIN32 AND MM_BUILD_APP)
         DEPENDS MultiMouse
                 "${CMAKE_CURRENT_SOURCE_DIR}/lang/en.txt"
                 "${CMAKE_CURRENT_SOURCE_DIR}/dist/README-portable.md"
+                "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.bat"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/MultiMouse-Cleanup.ps1"
         COMMENT "Packing MultiMouse-portable.zip"
