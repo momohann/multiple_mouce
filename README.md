@@ -4,8 +4,8 @@
 
 > **使い方と機能の詳細は [ヘルプ](https://github.com/momohann/multiple_mouce/blob/claude/win64-exe/docs/help-ja.md)**（English: [help-en.md](https://github.com/momohann/multiple_mouce/blob/claude/win64-exe/docs/help-en.md)）を参照。インストール後は、アプリの「ヘルプ (F1)」でも開ける。
 
-- バージョン: 0.5.2
-- ソース: `claude/inspiring-newton-pzpxeh` のコミット `4781a50`
+- バージョン: 0.6.0
+- ソース: `claude/inspiring-newton-pzpxeh` のコミット `0d4d1a0`
 - ビルド: GitHub Actions の Visual Studio (MSVC, x64)、Release、静的リンク、CFG・CET・ASLR・DEP 有効
 
 ## 目次
@@ -26,6 +26,7 @@
 | `version.json` | 自動更新用の情報 |
 | `SHA256SUMS.txt` | 各ファイルのハッシュ値 |
 | `docs/` | ヘルプと変更履歴 |
+| `LICENSE.txt` | ライセンス（MIT） |
 
 ## 動作環境
 
@@ -34,8 +35,8 @@
 
 ## インストール
 
-> [!IMPORTANT]
-> 実機の Windows での動作検証は未実施である。試す前に「[困ったとき](#困ったとき)」の操作を確認しておくこと。
+> [!NOTE]
+> 実機の Windows で動作を確認している。思いどおりに動かないときに備えて、「[困ったとき](#困ったとき)」の操作を先に確認しておくとよい。
 
 1. `MultiMouse-Setup.exe` を実行する。
 2. インストールの種類を選ぶ。

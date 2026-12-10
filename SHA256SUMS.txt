@@ -1,2 +1,2 @@
-37e677a6256fa61d6971e90ed9e55867d8ac8e32e3ba86e736193ac994b03bd4  MultiMouse-Setup.exe
+3fad4cdb13ec0f4dda1fb493f3963c948d234aea831d966621f8f546fb7cf56c  MultiMouse-Setup.exe
 4f658714adadb7ee73c4267dec6f8c76186680779205e1b9ffbdf1b36a654d89  MultiMouse-Cleanup.zip

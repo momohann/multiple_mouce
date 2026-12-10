@@ -1,6 +1,6 @@
 {
-  "version": "0.5.2",
+  "version": "0.6.0",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-exe/MultiMouse-Setup.exe",
-  "sha256": "37e677a6256fa61d6971e90ed9e55867d8ac8e32e3ba86e736193ac994b03bd4",
+  "sha256": "3fad4cdb13ec0f4dda1fb493f3963c948d234aea831d966621f8f546fb7cf56c",
   "notes": "ヘルプの改訂（Windows Defender に検出されたときの手順を収録、ポータブル版の更新・削除の説明を修正）"
 }
