@@ -70,6 +70,7 @@ XIScrollClass = 3
 XITouchClass = 8
 XIDirectTouch = 1
 XIModeAbsolute = 1
+PRESSURE_LABEL = "Abs Pressure"  # the valuator label X drivers give a pen's pressure axis
 
 XI_DeviceChanged = 1
 XI_KeyPress = 2
@@ -375,6 +376,7 @@ class DeviceInfo:
     touch: bool = False  # direct touch (touch screen)
     keys: bool = False
     axis_max: dict = field(default_factory=dict)  # valuator number -> maximum (pressure ...)
+    pressure_axis: int = -1  # valuator labelled "Abs Pressure" (-1: none reported)
 
     @property
     def is_master(self) -> bool:
@@ -453,6 +455,7 @@ class Display:
         if not self.dpy:
             raise XError("cannot open the X display")
         self.errors: list[tuple[int, int, int]] = []
+        self._labels: dict[int, str] = {}
         self._handler = ErrorHandler(self._on_error)
         self._handler_ptr = ctypes.cast(self._handler, c_void_p).value
         self._depth = 0
@@ -533,6 +536,13 @@ class Display:
             self._atoms[name] = xlib.XInternAtom(self.dpy, name.encode(), 1 if only_if_exists else 0)
         return self._atoms[name]
 
+    def _label(self, atom: int) -> str:
+        # valuator labels repeat across devices: ask the server once per atom
+        name = self._labels.get(atom)
+        if name is None:
+            name = self._labels[atom] = self.atom_name(atom)
+        return name
+
     def atom_name(self, atom: int) -> str:
         if not atom:
             return ""
@@ -569,6 +579,8 @@ class Display:
                         if v.number in (0, 1) and v.mode == XIModeAbsolute:
                             axes_abs += 1
                         di.axis_max[v.number] = v.max
+                        if v.label and di.pressure_axis < 0 and self._label(v.label) == PRESSURE_LABEL:
+                            di.pressure_axis = v.number
                     elif c.type == XITouchClass:
                         t = cast(d.classes[k], POINTER(XITouchClassInfo)).contents
                         di.touch = t.mode == XIDirectTouch
@@ -1057,6 +1069,15 @@ class Display:
     def active_window(self) -> int:
         v = self.window_prop(self.root, "_NET_ACTIVE_WINDOW")
         return v[0] if v else 0
+
+    def active_window_fullscreen(self) -> bool:
+        """The active window fills the screen (a game, a presentation, a video)."""
+        w = self.active_window()
+        if not w:
+            return False
+        state = self.window_prop(w, "_NET_WM_STATE") or []
+        full = self.atom("_NET_WM_STATE_FULLSCREEN", True)
+        return bool(full) and isinstance(state, list) and full in state
 
     def client_windows(self) -> list[int]:
         v = self.window_prop(self.root, "_NET_CLIENT_LIST")

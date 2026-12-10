@@ -39,8 +39,7 @@ class Contents(unittest.TestCase):
             for rel in self.files:
                 mode = names["MultiMouse/" + rel].external_attr >> 16
                 self.assertEqual(mode & 0o777, 0o755 if rel in make_dist.EXECUTABLE else 0o644, rel)
-                with open(os.path.join(ROOT, rel), "rb") as f:
-                    self.assertEqual(z.read("MultiMouse/" + rel), f.read(), rel)
+                self.assertEqual(z.read("MultiMouse/" + rel), make_dist.file_data(rel), rel)
 
     def test_kit_payload(self):
         head = self.kit[:4096].decode("utf-8", "replace")
@@ -53,16 +52,40 @@ class Contents(unittest.TestCase):
 
     def test_notes(self):
         n = make_dist.notes()
-        for text in (make_dist.KIT, make_dist.ZIP, "## %s の変更点" % VERSION, make_dist.changes()):
+        for text in (make_dist.KIT, make_dist.ZIP, "README.md", "docs/CHANGELOG.md", VERSION):
             self.assertIn(text, n)
+        self.assertLess(len(n.splitlines()), 15)  # an overview: the README has the details
+        self.assertTrue(make_dist.changes())  # docs/CHANGELOG.md has a section for this version
         self.assertEqual(make_dist.tag(), "linux-v" + VERSION)
 
-    def test_readme_points_at_this_release(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn("/releases/tag/linux-v%s" % VERSION, text)
-        for name in (make_dist.KIT, make_dist.ZIP):
-            self.assertIn("/releases/download/linux-v%s/%s" % (VERSION, name), text)
+    def test_license_goes_with_every_download(self):
+        self.assertIn("LICENSE", self.files)
+        with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
+            self.assertTrue(f.read().startswith("MIT License"))
+
+    def test_distribution_branch(self):
+        from multimouse import maintenance
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "branch")
+            files = make_dist.branch(out, source="0123456789abcdef")
+            extra = {make_dist.KIT, make_dist.ZIP, "SHA256SUMS.txt", "docs/CHANGELOG.md"}
+            self.assertEqual(set(files), set(self.files) | extra)
+            # the updater reads the program at the branch root: version.json lists exactly those files
+            with open(os.path.join(out, "version.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["files"], maintenance.manifest(out))
+            with open(os.path.join(out, make_dist.KIT), "rb") as f:
+                self.assertEqual(f.read(), self.kit)
+            with open(os.path.join(out, "README.md"), encoding="utf-8") as f:
+                readme = f.read()
+            self.assertNotIn("@VERSION@", readme)
+            self.assertNotIn("<!-- build -->", readme)
+            self.assertIn("`main-linux` のコミット `0123456`", readme)
+            self.assertIn("(%s)" % make_dist.KIT, readme)
+            self.assertIn("(%s)" % make_dist.ZIP, readme)
+            self.assertTrue(os.access(os.path.join(out, "install.sh"), os.X_OK))
+            with self.assertRaises(FileExistsError):
+                make_dist.branch(out)  # never over existing files
 
 
 class Kit(unittest.TestCase):
@@ -99,6 +122,50 @@ class Kit(unittest.TestCase):
         self.assertFalse(os.path.exists(launcher))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".local", "share", "multimouse")))
         self.assertEqual(self.leftovers(), [])
+
+    def _stubs(self):
+        """A system where the GTK packages are missing until a (stub) apt-get installs them."""
+        bin_dir = os.path.join(self.tmp.name, "stubs")
+        os.makedirs(bin_dir)
+        flag = os.path.join(self.tmp.name, "installed")
+        log = os.path.join(self.tmp.name, "apt.log")
+        stubs = {
+            "apt-get": '#!/bin/sh\necho "$@" >> "%s"\ntouch "%s"\n' % (log, flag),
+            "id": "#!/bin/sh\necho 0\n",  # as root: never a real sudo in a test
+            "python3": '#!/bin/sh\ncase "$*" in *deps.main*) [ -f "%s" ] || { echo "PyGObject + GTK 3"; exit 1; } ;; '
+                       'esac\nexec "%s" "$@"\n' % (flag, sys.executable),
+        }
+        for name, text in stubs.items():
+            path = os.path.join(bin_dir, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+        self.env["PATH"] = bin_dir + os.pathsep + self.env["PATH"]
+        self.env["PYTHON"] = os.path.join(bin_dir, "python3")
+        return log
+
+    def test_missing_packages_are_installed(self):
+        log = self._stubs()
+        r = self.run_kit("--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(log) as f:
+            calls = f.read().split("\n")
+        self.assertTrue(calls[0].startswith("install -y --no-install-recommends python3 python3-gi python3-gi-cairo"),
+                        calls)
+        self.assertTrue(os.path.exists(os.path.join(self.home, ".local", "share", "multimouse", "multimouse.py")))
+
+    def test_packages_are_not_installed_without_asking(self):
+        log = self._stubs()
+        r = subprocess.run(["sh", self.path], env=self.env, cwd=self.tmp.name, capture_output=True, text=True,
+                           timeout=120, stdin=subprocess.DEVNULL)  # no terminal to ask in
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--yes", r.stdout)
+        self.assertIn("sudo apt install", r.stdout)
+        self.assertFalse(os.path.exists(log))
+        r = self.run_kit("--no-deps")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(log))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local", "share", "multimouse")))
 
     def test_extract(self):
         dest = os.path.join(self.tmp.name, "out")

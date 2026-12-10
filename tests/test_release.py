@@ -2,6 +2,7 @@
 
 import ctypes
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -40,9 +41,11 @@ class Versions(unittest.TestCase):
     def test_version_json_lists_the_program(self):
         files = make_version.build()["files"]
         self.assertEqual(make_version.build()["version"], VERSION)
-        for rel in ("multimouse.py", "install.sh", "README.md", "multimouse/app.py", "lang/en.txt",
-                    "help/help-ja.md", "help/help-en.md"):
+        for rel in ("multimouse.py", "install.sh", "multimouse/app.py", "multimouse/icons/multimouse-48.png",
+                    "lang/en.txt", "help/help-ja.md", "help/help-en.md"):
             self.assertIn(rel, files)
+        # the source and the distribution branch have different READMEs: never compared by the updater
+        self.assertNotIn("README.md", files)
         self.assertFalse([r for r in files if "__pycache__" in r or r.endswith(".pyc")])
         for rel in files:
             self.assertTrue(maintenance._safe_rel(rel), rel)
@@ -74,7 +77,7 @@ class Install(unittest.TestCase):
     def run_install(self, served, files):
         info = {"version": "9.9.9", "files": files}
         with mock.patch.object(maintenance, "APP_ROOT", self.app), \
-                mock.patch.object(maintenance, "_fetch", lambda rel, cfg: served[rel]):
+                mock.patch.object(maintenance, "_fetch", lambda rel, cfg, **kw: served[rel]):
             maintenance.install(self.cfg, info)
 
     def read(self, rel):
@@ -104,9 +107,37 @@ class Install(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "outside")))
 
     def test_check_rejects_bad_json(self):
-        with mock.patch.object(maintenance, "_fetch", lambda rel, cfg, limit=0: b'{"version": 1}'):
+        with mock.patch.object(maintenance, "_fetch", lambda rel, cfg, limit=0, ref="": b'{"version": 1}'), \
+                mock.patch.object(maintenance, "head_commit", lambda cfg: ""):
             with self.assertRaises(ValueError):
                 maintenance.check(self.cfg)
+
+    def test_files_are_read_at_the_checked_commit(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        asked = []
+
+        def fetch(rel, cfg, limit=0, ref=""):
+            asked.append((rel, ref))
+            if rel == "version.json":
+                return json.dumps({"version": "9.9.9", "files": {"multimouse/x.py": hashlib.sha256(b"new\n").hexdigest()}}).encode()
+            return b"new\n"
+        with mock.patch.object(maintenance, "_fetch", fetch), \
+                mock.patch.object(maintenance, "head_commit", lambda cfg: sha), \
+                mock.patch.object(maintenance, "APP_ROOT", self.app):
+            info = maintenance.check(self.cfg)
+            maintenance.install(self.cfg, info)
+        self.assertEqual(asked, [("version.json", sha), ("multimouse/x.py", sha)])
+        self.assertEqual(self.read("multimouse/x.py"), "new\n")
+
+    def test_commit_ids(self):
+        sha = "0123456789abcdef0123456789ABCDEF01234567"
+        self.assertEqual(maintenance.parse_commit((sha + "\n").encode()), sha.lower())
+        self.assertEqual(maintenance.parse_commit(b'{"message": "API rate limit exceeded"}'), "")
+        self.assertEqual(maintenance.parse_commit(sha[1:]), "")
+        self.assertEqual(maintenance._url("version.json", ref=sha.lower()),
+                         "https://raw.githubusercontent.com/momohann/multiple_mouce/%s/version.json" % sha.lower())
+        self.assertEqual(maintenance.head_url(),
+                         "https://api.github.com/repos/momohann/multiple_mouce/commits/claude/linux")
 
     def test_plain_http_is_refused(self):
         cfg = config.default_config()

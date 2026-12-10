@@ -6,6 +6,7 @@ import logging
 import logging.handlers
 import os
 import platform
+import re
 import sys
 import time
 import urllib.error
@@ -13,7 +14,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from . import VERSION, config
+from . import VERSION, appicon, config
 
 UPDATE_REPO = "momohann/multiple_mouce"
 UPDATE_BRANCH = "claude/linux"  # the Linux release branch: version.json and the program at its root
@@ -76,7 +77,7 @@ def set_autostart(on, minimized=True):
     cmd = cmd.replace("\\", "\\\\").replace("%", "%%")
     text = "\n".join([
         "[Desktop Entry]", "Type=Application", "Name=MultiMouse", "Comment=One pointer per mouse",
-        "Exec=" + cmd, "Icon=input-mouse", "Terminal=false", "X-GNOME-Autostart-enabled=true", ""])
+        "Exec=" + cmd, "Icon=" + (appicon.path(256) or "input-mouse"), "Terminal=false", "X-GNOME-Autostart-enabled=true", ""])
     config.atomic_write(path, text)
 
 
@@ -155,23 +156,55 @@ def newer(a, b):
     return version_tuple(a) > version_tuple(b)
 
 
-def _url(path, url_override=""):
+def _url(path, url_override="", ref=""):
     if url_override:
         base = url_override.rsplit("/", 1)[0]
         return base + "/" + urllib.parse.quote(path)
     return "https://raw.githubusercontent.com/%s/%s/%s" % (
-        UPDATE_REPO, urllib.parse.quote(UPDATE_BRANCH), urllib.parse.quote(path))
+        UPDATE_REPO, urllib.parse.quote(ref or UPDATE_BRANCH), urllib.parse.quote(path))
 
 
-def _fetch(path, cfg, limit=8 * 1024 * 1024):
+def head_url():
+    """The GitHub API answer for this URL (Accept: application/vnd.github.sha) is the
+    id of the branch's newest commit."""
+    return "https://api.github.com/repos/%s/commits/%s" % (UPDATE_REPO, urllib.parse.quote(UPDATE_BRANCH))
+
+
+def parse_commit(body):
+    """The commit id in such an answer, in lower case; "" for anything else."""
+    text = body.decode("ascii", "replace").strip() if isinstance(body, bytes) else str(body).strip()
+    return text.lower() if re.fullmatch(r"[0-9a-fA-F]{40}", text) else ""
+
+
+def head_commit(cfg):
+    """The branch's newest commit, so that version.json and the files it lists are read
+    from the same moment (GitHub's caches of a branch can mix a new version.json with
+    old files for a few minutes after it changes). "" when it cannot be found out: the
+    branch is then read as it is."""
+    if cfg["global"]["updateUrl"]:
+        return ""
+    headers = {"Accept": "application/vnd.github.sha", "User-Agent": "MultiMouse-Linux/" + VERSION}
+    token = read_token()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        with _OPENER.open(urllib.request.Request(head_url(), headers=headers), timeout=20) as r:
+            return parse_commit(r.read(4096))
+    except Exception as e:  # no network, the API's limit for the hour, ...
+        log.info("newest commit unknown: %s", e)
+        return ""
+
+
+def _fetch(path, cfg, limit=8 * 1024 * 1024, ref=""):
+    """A file of the published branch, at commit `ref` ("" = the branch as it is)."""
     token = read_token()
     override = cfg["global"]["updateUrl"]
     if token and not override:
         url = "https://api.github.com/repos/%s/contents/%s?ref=%s" % (
-            UPDATE_REPO, urllib.parse.quote(path), urllib.parse.quote(UPDATE_BRANCH, safe=""))
+            UPDATE_REPO, urllib.parse.quote(path), urllib.parse.quote(ref or UPDATE_BRANCH, safe=""))
         headers = {"Accept": "application/vnd.github.raw", "Authorization": "Bearer " + token}
     else:
-        url = override if (override and path == "version.json") else _url(path, override)
+        url = override if (override and path == "version.json") else _url(path, override, ref)
         headers = {}
     if not url.startswith("https://"):
         raise ValueError("update URL must use https")
@@ -200,15 +233,20 @@ _OPENER = urllib.request.build_opener(_SafeRedirect)
 
 def check(cfg):
     """version.json of the published Linux version: {"version", "notes", "files": {path: sha256}}."""
-    info = json.loads(_fetch("version.json", cfg, 1024 * 1024).decode("utf-8"))
+    commit = head_commit(cfg)
+    info = json.loads(_fetch("version.json", cfg, 1024 * 1024, ref=commit).decode("utf-8"))
     if not isinstance(info, dict) or not isinstance(info.get("version"), str) \
             or not isinstance(info.get("files"), dict):
         raise ValueError("version.json is not valid")
+    info["_commit"] = commit  # the files are read at the same commit
     return info
 
 
 TOP_FILES = ("multimouse.py", "install.sh", "README.md")
 TOP_DIRS = ("multimouse", "lang", "help")
+# What version.json lists and the updater replaces. README.md is not among them: the source and the
+# distribution branch each have their own, and a download holds the distribution branch's.
+PROGRAM_FILES = ("multimouse.py", "install.sh")
 
 
 def _safe_rel(path):
@@ -229,7 +267,7 @@ def install(cfg, info):
     for rel, digest in info["files"].items():
         if not _safe_rel(rel) or not isinstance(digest, str):
             raise ValueError("bad file entry: %r" % rel)
-        data = _fetch(rel, cfg)
+        data = _fetch(rel, cfg, ref=info.get("_commit", ""))
         if hashlib.sha256(data).hexdigest() != digest.lower():
             raise ValueError("checksum mismatch: " + rel)
         staged[rel] = data
@@ -259,7 +297,7 @@ def manifest(root=APP_ROOT):
                 rel = os.path.relpath(full, root).replace(os.sep, "/")
                 with open(full, "rb") as f:
                     files[rel] = hashlib.sha256(f.read()).hexdigest()
-    for fn in TOP_FILES:
+    for fn in PROGRAM_FILES:
         full = os.path.join(root, fn)
         if os.path.exists(full):
             with open(full, "rb") as f:

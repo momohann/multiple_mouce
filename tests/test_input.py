@@ -19,7 +19,7 @@ class Gestures(unittest.TestCase):
         for i in range(1, 11):
             g.add(100 + i * 5, 150, 20)
         self.assertEqual(g.strokes, "DR")
-        self.assertAlmostEqual(g.travelled, 100, delta=1)
+        self.assertAlmostEqual(g.traveled, 100, delta=1)
         g.begin(0, 0)
         g.add(5, 3, 20)
         self.assertEqual(g.strokes, "")
@@ -189,3 +189,118 @@ class Devices(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PenPressure(unittest.TestCase):
+    """The pressure valuator is found by the label the driver gives it, as Windows reads the HID pressure usage."""
+
+    def _engine(self, axes):
+        from types import SimpleNamespace
+        from multimouse.engine import Engine
+        eng = Engine.__new__(Engine)
+        d = info(12, "Wacom Pen stylus", absolute=True)
+        d.axis_max = {k: v for k, (v, _) in axes.items()}
+        d.pressure_axis = next((k for k, (_, label) in axes.items() if label == "Abs Pressure"), -1)
+        eng.slave_info = {12: d}
+        eng.pen_until = 0
+        eng.events = []
+        eng._emit = lambda name, *a: eng.events.append(name)
+        p = SimpleNamespace(kind="pen", dev="pen", slaves=[12], pressure=0.0, eraser=False, last_input=0,
+                            last_move=0, dirty=False)
+        return eng, p
+
+    def test_labelled_axis(self):
+        # a tablet whose pressure is the fifth valuator (tilt comes first)
+        eng, p = self._engine({0: (100, "Abs X"), 1: (100, "Abs Y"), 2: (127, "Abs Tilt X"),
+                               3: (127, "Abs Tilt Y"), 4: (2047, "Abs Pressure")})
+        self.assertEqual(eng._pressure_axis(p), 4)
+        eng._on_absolute(p, type("E", (), {"values": {2: 127.0, 4: 1023.5}, "device": 12})())
+        self.assertAlmostEqual(p.pressure, 0.5)
+        self.assertEqual(eng.events, ["pen"])
+
+    def test_unlabelled_axis_falls_back_to_the_third(self):
+        eng, p = self._engine({0: (100, ""), 1: (100, ""), 2: (1000, "")})
+        self.assertEqual(eng._pressure_axis(p), 2)
+        eng._on_absolute(p, type("E", (), {"values": {2: 250.0}, "device": 12})())
+        self.assertAlmostEqual(p.pressure, 0.25)
+
+
+class Gamepad(unittest.TestCase):
+    """Controllers are read from evdev, as Windows reads XInput, and keep the Windows button layout."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sys = os.path.join(self.tmp.name, "sys")
+        self.dev = os.path.join(self.tmp.name, "dev")
+        os.makedirs(self.dev)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def bitmap(bits):
+        from multimouse.gamepad import LONG_BITS
+        words = [0] * (max(bits) // LONG_BITS + 1)
+        for b in bits:
+            words[b // LONG_BITS] |= 1 << (b % LONG_BITS)
+        return " ".join("%x" % w for w in reversed(words))
+
+    def node(self, n, name, keys, axes, js=None, readable=True):
+        base = os.path.join(self.sys, "event%d" % n, "device")
+        os.makedirs(os.path.join(base, "capabilities"))
+        for fname, text in (("name", name), ("capabilities/key", self.bitmap(keys)),
+                            ("capabilities/abs", self.bitmap(axes) if axes else "0")):
+            with open(os.path.join(base, fname), "w") as f:
+                f.write(text + "\n")
+        if js is not None:
+            os.makedirs(os.path.join(base, "js%d" % js))
+            open(os.path.join(self.dev, "js%d" % js), "wb").close()
+        if readable:
+            open(os.path.join(self.dev, "event%d" % n), "wb").close()
+
+    def write(self, path, events):
+        from multimouse import gamepad
+        with open(path, "ab") as f:
+            for e in events:
+                f.write(gamepad.EV_EVENT.pack(0, 0, *e) if len(e) == 3 else gamepad.JS_EVENT.pack(*e))
+
+    def test_evdev_pad_with_the_windows_layout(self):
+        from multimouse import gamepad
+        self.node(3, "USB Optical Mouse", {0x110, 0x111}, set())
+        self.node(7, "Microsoft X-Box 360 pad", {0x130, 0x131, 0x133, 0x134, 0x136, 0x137}, {0, 1, 3, 4}, js=0)
+        pads = gamepad.Gamepads(self.sys, self.dev)
+        self.assertTrue(pads.probe())
+        self.assertEqual([p.key for p in pads.pads.values()], ["gamepad:1"])
+        pad = next(iter(pads.pads.values()))
+        self.assertTrue(pad.evdev)
+        self.assertEqual(pad.name, "Microsoft X-Box 360 pad")
+        pad.ranges[gamepad.ABS_X] = (0.0, 32767.5)
+        pad.ranges[gamepad.ABS_RY] = (128.0, 127.5)  # a pad reporting 0..255
+        self.write(pad.path, [(gamepad.EV_ABS, gamepad.ABS_X, 32767), (gamepad.EV_ABS, gamepad.ABS_RY, 0),
+                              (gamepad.EV_KEY, 0x130, 1), (gamepad.EV_KEY, 0x133, 1), (gamepad.EV_KEY, 0x130, 2),
+                              (gamepad.EV_KEY, 0x137, 1), (gamepad.EV_KEY, 0x130, 0)])
+        presses = pads.read()
+        self.assertEqual([(i, d) for _, i, d in presses], [(0, True), (2, True), (4, True), (0, False)])
+        self.assertAlmostEqual(pad.stick(gamepad.AXIS_LX, 20), 1.0, places=3)
+        self.assertLess(pad.stick(gamepad.AXIS_RY, 20), -0.99)
+        self.assertFalse(pads.probe())
+        pads.close()
+
+    def test_joystick_interface_when_evdev_cannot_be_read(self):
+        from multimouse import gamepad
+        self.node(4, "Generic pad", {0x130, 0x131}, {0, 1}, js=1, readable=False)
+        pads = gamepad.Gamepads(self.sys, self.dev)
+        self.assertTrue(pads.probe())
+        pad = next(iter(pads.pads.values()))
+        self.assertFalse(pad.evdev)
+        self.assertEqual(pad.path, os.path.join(self.dev, "js1"))
+        self.write(pad.path, [(0, 1, gamepad.JS_BUTTON | gamepad.JS_INIT, 0), (0, -32767, gamepad.JS_AXIS, 0),
+                              (0, 1, gamepad.JS_BUTTON, 1)])
+        presses = pads.read()
+        self.assertEqual([(i, d) for _, i, d in presses], [(1, True)])  # the state at open is not a press
+        self.assertAlmostEqual(pad.stick(gamepad.AXIS_LX, 0), -1.0)
+        os.remove(os.path.join(self.sys, "event4", "device", "name"))
+        import shutil
+        shutil.rmtree(os.path.join(self.sys, "event4"))
+        self.assertTrue(pads.probe())  # unplugged
+        self.assertEqual(pads.pads, {})

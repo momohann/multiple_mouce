@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds the downloads of a Linux release (used by the release job of .github/workflows/linux.yml).
 
-    python3 tools/make_dist.py [--out DIR]          (default DIR: dist)
+    python3 tools/make_dist.py [--out DIR]                       (default DIR: out)
+    python3 tools/make_dist.py --branch DIR [--source COMMIT]    the files of the distribution branch
 
 DIR/MultiMouse-Linux-Setup.sh      the download kit: one file that installs MultiMouse for the current
                                    user when run with "sh MultiMouse-Linux-Setup.sh" (also --check,
@@ -9,9 +10,13 @@ DIR/MultiMouse-Linux-Setup.sh      the download kit: one file that installs Mult
 DIR/MultiMouse-Linux-portable.zip  the program in a folder MultiMouse/: run ./multimouse.py there without
                                    installing, or ./install.sh to install it
 DIR/SHA256SUMS.txt                 the SHA-256 of both
-DIR/notes.md                       the release notes (downloads and this version's changes)
+DIR/notes.md                       the release notes (an overview; the details are in the README)
 
-Both hold the same files: those version.json lists (what the updater replaces) and version.json.
+Both hold the same files: those version.json lists (what the updater replaces), version.json and LICENSE.
+
+--branch writes the whole distribution branch (claude/linux): the same program files at its root (the
+updater reads them there), the download kit, the zip, SHA256SUMS.txt, README.md (from dist/README.md),
+LICENSE and docs/CHANGELOG.md.
 """
 
 import argparse
@@ -29,7 +34,8 @@ sys.path.insert(0, ROOT)
 from multimouse import VERSION, maintenance  # noqa: E402
 
 REPO = "momohann/multiple_mouce"
-BRANCH = "claude/linux"
+BRANCH = "claude/linux"  # the distribution branch (the updater reads it)
+SOURCE_BRANCH = "main-linux"
 KIT = "MultiMouse-Linux-Setup.sh"
 ZIP = "MultiMouse-Linux-portable.zip"
 FOLDER = "MultiMouse"
@@ -41,8 +47,18 @@ def tag():
 
 
 def program_files(root=ROOT):
-    """Paths (relative, "/") of the files a download holds, sorted."""
-    return sorted(set(maintenance.manifest(root)) | {"version.json"})
+    """Paths (relative, "/") of the files a download holds, sorted: the program (version.json lists it),
+    version.json, LICENSE and README.md (the distribution branch's, see file_data)."""
+    extra = {"version.json", "README.md"} | ({"LICENSE"} if os.path.exists(os.path.join(root, "LICENSE")) else set())
+    return sorted(set(maintenance.manifest(root)) | extra)
+
+
+def file_data(rel, root=ROOT):
+    """The bytes a download holds for rel: README.md is the distribution branch's README."""
+    if rel == "README.md":
+        return dist_readme(root).encode("utf-8")
+    with open(os.path.join(root, rel), "rb") as f:
+        return f.read()
 
 
 def _mode(rel):
@@ -81,15 +97,17 @@ def payload(root=ROOT):
         for d in _dirs(files):
             add(FOLDER + "/" + d)
         for rel in files:
-            with open(os.path.join(root, rel), "rb") as f:
-                add(FOLDER + "/" + rel, f.read(), _mode(rel))
+            add(FOLDER + "/" + rel, file_data(rel, root), _mode(rel))
     return buf.getvalue()
 
 
 KIT_HEADER = r"""#!/bin/sh
-# MultiMouse for Linux @VERSION@: download kit. Installs MultiMouse for the current user (root is never needed).
+# MultiMouse for Linux @VERSION@: download kit. Installs MultiMouse for the current user; only missing
+# system packages are installed with the package manager, after asking (administrator password).
 #
 #   sh @KIT@                          install, or update an installed copy
+#   sh @KIT@ --yes                    the same, installing missing packages without asking first
+#   sh @KIT@ --no-deps                the same, never installing packages
 #   sh @KIT@ --check                  only check that the required packages are present
 #   sh @KIT@ --uninstall [--purge]    remove MultiMouse (--purge: its settings too)
 #   sh @KIT@ --extract DIR            only unpack the program into DIR/MultiMouse
@@ -176,8 +194,7 @@ def portable_zip(root=ROOT):
         for d in _dirs(files):
             add(FOLDER + "/" + d + "/")
         for rel in files:
-            with open(os.path.join(root, rel), "rb") as f:
-                add(FOLDER + "/" + rel, f.read(), _mode(rel))
+            add(FOLDER + "/" + rel, file_data(rel, root), _mode(rel))
     return buf.getvalue()
 
 
@@ -199,30 +216,55 @@ def changes(root=ROOT):
 
 
 def notes(root=ROOT):
+    """The release notes: an overview only; the README has the details."""
     blob = "https://github.com/%s/blob/%s/" % (REPO, BRANCH)
     return "\n".join([
-        "MultiMouse for Linux %s（X11）。Windows 版 %s と同じ設定ファイルと機能を持つ。" % (VERSION, VERSION),
-        "",
-        "> [!IMPORTANT]",
-        "> 実機での動作検証は未実施である（仮想の X サーバーでのみ確認）。",
-        "",
-        "## ダウンロード",
+        "MultiMouse for Linux %s。複数のマウスを、それぞれ独立したポインタとして同時に使える Linux（X11）用"
+        "ソフトウェア。Windows 版 %s と同じ設定ファイルと機能を持つ。" % (VERSION, VERSION),
         "",
         "| ファイル | 内容 |",
         "|---|---|",
-        "| `%s` | ダウンロードキット（推奨）。`sh %s` で、自分のユーザーにインストールする |" % (KIT, KIT),
-        "| `%s` | zip 形式。展開した `MultiMouse` フォルダーで `./multimouse.py` を実行すると、"
-        "インストールせずに使える。`./install.sh` でインストールもできる |" % ZIP,
+        "| `%s` | ダウンロードキット（推奨）。`sh %s` で自分のユーザーにインストールする |" % (KIT, KIT),
+        "| `%s` | zip 形式。展開したフォルダーで、インストールせずに使える |" % ZIP,
         "| `SHA256SUMS.txt` | 上の 2 つの SHA-256 |",
         "",
-        "必要なパッケージと使い方は [README](%sREADME.md) と [ヘルプ](%shelp/help-ja.md)"
-        "（English: [help](%shelp/help-en.md)）を参照。" % (blob, blob, blob),
-        "",
-        "## %s の変更点" % VERSION,
-        "",
-        changes(root),
+        "詳しくは [README](%sREADME.md) を参照（変更点は [変更履歴](%sdocs/CHANGELOG.md)）。" % (blob, blob),
         "",
     ])
+
+
+def dist_readme(root=ROOT, source=""):
+    """README.md of the distribution branch: dist/README.md with this version and its source."""
+    with open(os.path.join(root, "dist", "README.md"), encoding="utf-8") as f:
+        text = f.read()
+    if "<!-- build -->" not in text:
+        raise ValueError("dist/README.md lacks the <!-- build --> line")
+    lines = ["- バージョン: %s" % VERSION]
+    if source:
+        lines.append("- ソース: `%s` のコミット `%s`" % (SOURCE_BRANCH, source[:7]))
+    return text.replace("@VERSION@", VERSION).replace("<!-- build -->", "\n".join(lines), 1)
+
+
+def branch(out, root=ROOT, source=""):
+    """Writes the files of the distribution branch into out (an empty or missing folder)."""
+    if os.path.isdir(out) and os.listdir(out):
+        raise FileExistsError(out + " is not empty")
+    for rel in program_files(root):
+        dest = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(file_data(rel, root))
+        os.chmod(dest, _mode(rel))
+    build(out, root)
+    os.remove(os.path.join(out, "notes.md"))
+    with open(os.path.join(out, "README.md"), "w", encoding="utf-8") as f:
+        f.write(dist_readme(root, source))
+    os.makedirs(os.path.join(out, "docs"), exist_ok=True)
+    with open(os.path.join(root, "docs", "CHANGELOG.md"), "rb") as f, \
+            open(os.path.join(out, "docs", "CHANGELOG.md"), "wb") as g:
+        g.write(f.read())
+    return sorted(os.path.relpath(os.path.join(d, n), out).replace(os.sep, "/")
+                  for d, _, names in os.walk(out) for n in names)
 
 
 def build(out, root=ROOT):
@@ -242,8 +284,14 @@ def build(out, root=ROOT):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "out"))
+    ap.add_argument("--branch", metavar="DIR", help="write the distribution branch into DIR instead")
+    ap.add_argument("--source", default="", help="the source commit, named in the branch's README")
     a = ap.parse_args(argv)
+    if a.branch:
+        for rel in branch(a.branch, source=a.source):
+            print(rel)
+        return 0
     for path in build(a.out):
         print(path)
     print("tag", tag())

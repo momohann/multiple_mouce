@@ -3,7 +3,7 @@ ripples, gesture trails, the autoscroll anchor, dwell progress, the spotlight,
 the magnifier and screen annotation.
 
 One transparent, click-through window covers the screen (it needs a compositing
-window manager). Without a compositor only a small coloured mark per pointer is
+window manager). Without a compositor only a small colored mark per pointer is
 shown (shaped windows) and the screen-wide effects are not available.
 """
 
@@ -31,6 +31,7 @@ def rgba(hexstr, default=(255, 64, 64, 255)):
     return c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, c[3] / 255.0
 
 
+MAGNIFIER_REST_MS = 100  # how often the magnifier reads the screen again while its pointer rests
 ARROW = [(0, 0), (0, 17), (4, 13), (7, 20), (10, 19), (7, 12), (12, 12)]
 
 
@@ -53,7 +54,7 @@ class Overlay:
         self.identify_until = 0.0
         self.spotlight = False
         self.annotating = False
-        self.strokes = []        # [(colour, width, [(x, y) ...])]
+        self.strokes = []        # [(color, width, [(x, y) ...])]
         self.current = {}        # key -> stroke being drawn
         self.magnifier = None
         self.dirty = []
@@ -67,7 +68,9 @@ class Overlay:
         if self.composited:
             self._make_window()
         screen.connect("composited-changed", self._composited_changed)
-        self.timer = GLib.timeout_add(16, self._frame)
+        self.fast = True
+        self.quiet_frames = 0
+        self.timer = GLib.timeout_add(self.FRAME_MS, self._frame)
         self.raise_timer = GLib.timeout_add(400, self._raise)
 
     # ------------------------------------------------------------------ windows
@@ -138,13 +141,16 @@ class Overlay:
 
     # ------------------------------------------------------------------ engine events
     def pointer_moved(self, p):
+        self.wake()
         self._invalidate_pointer(p)
 
     def flash(self, p, duration=None):
+        self.wake()
         h = p.cfg["highlight"]
         self.effects.append(Effect("flash", p.key, now(), duration or h["durationMs"]))
 
     def ripple(self, p, idx):
+        self.wake()
         h = p.cfg["highlight"]
         self.effects.append(Effect("ripple", p.key, now(), h["durationMs"], idx))
 
@@ -153,10 +159,12 @@ class Overlay:
             self.flash(p, 1200)
 
     def identify(self, seconds=3.0):
+        self.wake()
         self.identify_until = now() + seconds * 1000
         self.full_redraw = True
 
     def gesture(self, p, path, strokes):
+        self.wake()
         if path is None:
             self.trails.pop(p.key, None)
         else:
@@ -164,6 +172,7 @@ class Overlay:
         self.full_redraw = True
 
     def autoscroll(self, p, anchor):
+        self.wake()
         if anchor is None:
             self.anchors.pop(p.key, None)
         else:
@@ -180,6 +189,7 @@ class Overlay:
         return self.win is not None
 
     def toggle_spotlight(self):
+        self.wake()
         if not self.win:
             return False
         self.spotlight = not self.spotlight
@@ -187,6 +197,7 @@ class Overlay:
         return True
 
     def set_annotating(self, on):
+        self.wake()
         if on and not self.win:
             return False
         self.annotating = on
@@ -212,6 +223,7 @@ class Overlay:
         self.full_redraw = True
 
     def toggle_magnifier(self):
+        self.wake()
         if self.magnifier:
             self.magnifier.destroy()
             self.magnifier = None
@@ -232,14 +244,42 @@ class Overlay:
 
     def _wants_mark(self, p, several):
         a = p.cfg["appearance"]
-        if p.kind in ("touchpad",):
-            return False
         if p.kind in ("pen", "touchscreen"):
             return self.engine.g["showDigitizerPointers"] and now() - p.last_move < 1500
         return several or a["shape"] != "windows" or a["showLabel"] or self.engine.g["alwaysShowNames"]
 
     def _invalidate_pointer(self, p):
         pass  # the frame timer redraws what moved
+
+    FRAME_MS = 16       # while something moves or animates
+    IDLE_FRAME_MS = 250  # nothing changes: rarely (the Windows version stops its timer)
+
+    def wake(self):
+        """Something may change on the screen: draw at the quick pace again."""
+        self.quiet_frames = 0
+        if not self.fast:
+            GLib.source_remove(self.timer)
+            self.fast = True
+            self.timer = GLib.timeout_add(self.FRAME_MS, self._frame)
+
+    def _pace(self, busy):
+        """Called at the end of each frame; returns the timer's keep-going value."""
+        self.quiet_frames = 0 if busy else self.quiet_frames + 1
+        if self.fast and self.quiet_frames > 60:
+            self.fast = False
+            self.timer = GLib.timeout_add(self.IDLE_FRAME_MS, self._frame)
+            return False
+        if not self.fast and busy:
+            self.wake()
+            return False
+        return True
+
+    def _busy(self, rects):
+        t = now()
+        if self.full_redraw or self.spotlight or self.effects or self.trails or self.anchors or self.magnifier \
+                or self.annotating or t < self.identify_until or rects != self.last_rects:
+            return True
+        return any(p.buttons or (p.dwell and not p.dwell[3]) for p in self._visible_pointers())
 
     def _frame(self):
         t = now()
@@ -264,11 +304,15 @@ class Overlay:
                 if 2 in p.buttons and self.strokes:
                     self.clear_annotation()
         if not self.win:
+            rects = self._item_rects()
+            busy = self._busy(rects)
+            self.last_rects = rects
             self._update_badges()
             if self.magnifier:
                 self.magnifier.update()
-            return True
+            return self._pace(busy)
         rects = self._item_rects()
+        busy = self._busy(rects)
         if self.full_redraw or self.spotlight or self.effects or self.trails or self.strokes and self.annotating:
             self.win.queue_draw()
             self.full_redraw = False
@@ -278,7 +322,7 @@ class Overlay:
         self.last_rects = rects
         if self.magnifier:
             self.magnifier.update()
-        return True
+        return self._pace(busy)
 
     def _item_rects(self):
         out = []
@@ -297,7 +341,7 @@ class Overlay:
         e = self.engine
         t = now()
         pointers = self._visible_pointers()
-        several = len([p for p in pointers if p.kind not in ("pen", "touchscreen", "touchpad")]) >= 2
+        several = len([p for p in pointers if p.kind not in ("pen", "touchscreen")]) >= 2
         if self.spotlight:
             self._draw_spotlight(cr, pointers)
         for st in self.strokes:
@@ -415,7 +459,7 @@ class Overlay:
             cr.set_line_width(1)
             cr.stroke()
         else:
-            # "windows": the system pointer stays; a coloured badge shows whose it is
+            # "windows": the system pointer stays; a colored badge shows whose it is
             bx, by = x + 15 * size, y + 20 * size
             cr.set_source_rgba(fill[0], fill[1], fill[2], opacity)
             cr.arc(bx, by, 6 * size, 0, 2 * math.pi)
@@ -520,8 +564,6 @@ class Overlay:
         root = self.screen.get_root_window()
         cr.rectangle(0, 0, root.get_width(), root.get_height())
         for p in pointers:
-            if p.kind in ("touchpad",):
-                continue
             cr.new_sub_path()
             cr.arc(p.x, p.y, radius, 0, 2 * math.pi)
         cr.set_source_rgba(0, 0, 0, dim)
@@ -539,7 +581,7 @@ class Overlay:
     # ------------------------------------------------------------------ without a compositor
     def _update_badges(self):
         pointers = self._visible_pointers()
-        several = len([p for p in pointers if p.kind not in ("pen", "touchscreen", "touchpad")]) >= 2
+        several = len([p for p in pointers if p.kind not in ("pen", "touchscreen")]) >= 2
         want = {p.key: p for p in pointers if self._wants_mark(p, several)}
         for key in list(self.badges):
             if key not in want:
@@ -594,7 +636,10 @@ class Magnifier(Gtk.Window):
         self.overlay = overlay
         self.set_app_paintable(True)
         self.set_accept_focus(False)
-        self.pixbuf = None
+        self.pixbuf = None  # the captured area, unscaled: cairo enlarges it while drawing
+        self.zoom = 1.0
+        self.last = None  # (x, y, size, zoom) of the last capture
+        self.last_at = 0.0
         self.connect("draw", self._draw)
         self.connect("realize", lambda *_: self.input_shape_combine_region(cairo.Region()))
         self.size = 0
@@ -602,7 +647,7 @@ class Magnifier(Gtk.Window):
         self.show_all()
 
     def _pointer(self):
-        ps = [p for p in self.overlay._visible_pointers() if p.kind not in ("touchpad",)]
+        ps = self.overlay._visible_pointers()
         return max(ps, key=lambda p: p.last_move, default=None)
 
     def update(self):
@@ -627,15 +672,25 @@ class Magnifier(Gtk.Window):
         lx = min(max(0, lx), max(0, sw - size))  # a lens wider than either side stays on screen
         ly = int(min(max(0, p.y - size / 2), sh - size))
         self.move(lx, ly)
+        # A moving pointer is followed every frame; while it rests the area is read
+        # again ten times a second, enough for a playing video or a blinking caret.
+        key = (sx, sy, size, zoom)
+        t = now()
+        if key == self.last and t - self.last_at < MAGNIFIER_REST_MS:
+            return
         pb = Gdk.pixbuf_get_from_window(root, sx, sy, src, src)
         if pb:
-            self.pixbuf = pb.scale_simple(size, size, 1)  # GdkPixbuf.InterpType.TILES
+            self.pixbuf, self.zoom, self.last, self.last_at = pb, size / float(src), key, t
             self.queue_draw()
 
     def _draw(self, widget, cr):
         if self.pixbuf:
+            cr.save()
+            cr.scale(self.zoom, self.zoom)
             Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+            cr.get_source().set_filter(cairo.FILTER_GOOD)
             cr.paint()
+            cr.restore()
         cr.set_source_rgba(0.1, 0.1, 0.1, 1)
         cr.set_line_width(3)
         cr.rectangle(1.5, 1.5, self.size - 3, self.size - 3)

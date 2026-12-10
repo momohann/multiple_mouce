@@ -1,13 +1,20 @@
 name: linux
 
-# MultiMouse for Linux (this branch): Python with GTK 3, tested on a virtual X server.
+# MultiMouse for Linux: the source is on main-linux, the downloads on claude/linux (made here).
+# Python with GTK 3, tested on a virtual X server.
 on:
   push:
+    branches: [main-linux]
   pull_request:
+    branches: [main-linux]
   workflow_dispatch:
     inputs:
+      publish:
+        description: "Update the distribution branch claude/linux"
+        type: boolean
+        default: false
       release:
-        description: "Make the GitHub release linux-v<version> (download kit and zip)"
+        description: "Make the GitHub release linux-v<version> from claude/linux"
         type: boolean
         default: false
 
@@ -38,15 +45,56 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24 +extension RANDR"
           /usr/bin/python3 -m unittest discover -s tests -t . -v
 
-  # The GitHub release linux-v<version>: the download kit (MultiMouse-Linux-Setup.sh), the zip
-  # (MultiMouse-Linux-portable.zip) and SHA256SUMS.txt, made by tools/make_dist.py after the tests.
-  # Runs for a push whose commit message contains "[release]", or by hand (Run workflow > release).
-  # Run again for the same version, it replaces the files and the notes.
-  release:
+  # The distribution branch claude/linux: the program at its root (installed copies read their
+  # updates there), the download kit, the zip, SHA256SUMS.txt, README.md, LICENSE and the changelog.
+  # Runs after the tests for a push whose commit message contains "[publish-linux]", or by hand.
+  publish:
     needs: linux-x11
     if: >-
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-linux]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-linux
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the branch's files
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python3 tools/make_dist.py --branch "$RUNNER_TEMP/branch" --source "$GITHUB_SHA"
+      - name: Commit them to claude/linux
+        run: |
+          version=$(python3 -c 'import sys; sys.path.insert(0, "tools"); import make_dist; print(make_dist.VERSION)')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin claude/linux; then
+            git worktree add --detach "$RUNNER_TEMP/pub" FETCH_HEAD
+          else
+            git worktree add --detach "$RUNNER_TEMP/pub" HEAD
+            git -C "$RUNNER_TEMP/pub" checkout --orphan dist
+          fi
+          cd "$RUNNER_TEMP/pub"
+          git rm -rq --ignore-unmatch . && git clean -fdxq
+          cp -a "$RUNNER_TEMP/branch/." .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "claude/linux already holds these files"
+            exit 0
+          fi
+          git commit -qm "MultiMouse for Linux $version (from main-linux ${GITHUB_SHA::7})"
+          git push origin HEAD:refs/heads/claude/linux
+
+  # The GitHub release linux-v<version>, from the files on claude/linux (not built again): the
+  # download kit, the zip and SHA256SUMS.txt. Runs for "[release]" in the commit message, or by
+  # hand; with "[publish-linux]" too, after the branch is updated. Run again for the same
+  # version, it replaces the files and the notes.
+  release:
+    needs: [linux-x11, publish]
+    if: >-
+      always() && needs.linux-x11.result == 'success' && needs.publish.result != 'failure' && (
       (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.release)
+      (github.event_name == 'workflow_dispatch' && inputs.release))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -55,19 +103,33 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - name: Build the downloads
-        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python3 tools/make_dist.py --out dist
+      - name: Take the downloads from claude/linux
+        run: |
+          git fetch --depth=1 origin claude/linux
+          mkdir -p out
+          for f in MultiMouse-Linux-Setup.sh MultiMouse-Linux-portable.zip SHA256SUMS.txt version.json; do
+            git show "FETCH_HEAD:$f" > "out/$f"
+          done
+          version=$(python3 -c 'import sys; sys.path.insert(0, "tools"); import make_dist; print(make_dist.VERSION)')
+          published=$(python3 -c 'import json; print(json.load(open("out/version.json"))["version"])')
+          if [ "$version" != "$published" ]; then
+            echo "claude/linux holds $published, the source is $version: publish first ([publish-linux])" >&2
+            exit 1
+          fi
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          python3 -c 'import sys; sys.path.insert(0, "tools"); import make_dist; print(make_dist.notes())' > out/notes.md
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(python3 -c 'import sys; sys.path.insert(0, "tools"); import make_dist; print(make_dist.tag())')
           version=${tag#linux-v}
-          files="dist/MultiMouse-Linux-Setup.sh dist/MultiMouse-Linux-portable.zip dist/SHA256SUMS.txt"
+          target=$(git rev-parse FETCH_HEAD)
+          files="out/MultiMouse-Linux-Setup.sh out/MultiMouse-Linux-portable.zip out/SHA256SUMS.txt"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "MultiMouse for Linux $version" --notes-file dist/notes.md
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "MultiMouse for Linux $version" --notes-file out/notes.md
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber $files
           else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title "MultiMouse for Linux $version" --notes-file dist/notes.md $files
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$target" --latest=false \
+              --title "MultiMouse for Linux $version" --notes-file out/notes.md $files
           fi

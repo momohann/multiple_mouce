@@ -1,11 +1,13 @@
 """The tray icon and its menu (AppIndicator where the desktop has it, else a status icon)."""
 
+import os
+
 import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
-from . import config  # noqa: E402
+from . import appicon, config  # noqa: E402
 from .i18n import T  # noqa: E402
 
 try:
@@ -18,8 +20,23 @@ except (ValueError, ImportError):
     except (ValueError, ImportError):
         AppIndicator = None
 
-ICON_ON = "input-mouse"
-ICON_OFF = "input-mouse-symbolic"
+# The Windows version's icon (gray while off); the theme's mouse icon if the files are missing.
+# AppIndicator takes icon names and the folder to find them in; the older tray takes files.
+HAVE_ICONS = bool(appicon.path(appicon.TRAY_SIZE)) and bool(appicon.path(appicon.TRAY_SIZE, on=False))
+ICON_ON = appicon.path(appicon.TRAY_SIZE) if HAVE_ICONS else "input-mouse"
+ICON_OFF = appicon.path(appicon.TRAY_SIZE, on=False) if HAVE_ICONS else "input-mouse-symbolic"
+
+
+def _indicator_icon(icon):
+    """The name AppIndicator looks up in appicon.DIR (the file name without .png), or a theme name."""
+    return os.path.splitext(os.path.basename(icon))[0] if icon.startswith("/") else icon
+
+
+def _set_status_icon(status, icon):
+    if icon.startswith("/"):
+        status.set_from_file(icon)
+    else:
+        status.set_from_icon_name(icon)
 
 
 class Tray:
@@ -29,12 +46,17 @@ class Tray:
         self.indicator = None
         self.status = None
         if AppIndicator is not None:
-            self.indicator = AppIndicator.Indicator.new("multimouse", ICON_ON,
-                                                        AppIndicator.IndicatorCategory.APPLICATION_STATUS)
+            category = AppIndicator.IndicatorCategory.APPLICATION_STATUS
+            if HAVE_ICONS:
+                self.indicator = AppIndicator.Indicator.new_with_path("multimouse", _indicator_icon(ICON_ON), category,
+                                                                      appicon.DIR)
+            else:
+                self.indicator = AppIndicator.Indicator.new("multimouse", ICON_ON, category)
             self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
             self.indicator.set_title("MultiMouse")
         else:
-            self.status = Gtk.StatusIcon.new_from_icon_name(ICON_ON)
+            self.status = Gtk.StatusIcon()
+            _set_status_icon(self.status, ICON_ON)
             self.status.set_title("MultiMouse")
             self.status.connect("activate", lambda *_: app.show_settings())
             self.status.connect("popup-menu", self._status_popup)
@@ -112,7 +134,7 @@ class Tray:
         self.menu.show_all()
         if self.indicator:
             self.indicator.set_menu(self.menu)
-            self.indicator.set_icon_full(ICON_ON if on else ICON_OFF, "MultiMouse")
+            self.indicator.set_icon_full(_indicator_icon(ICON_ON if on else ICON_OFF), "MultiMouse")
         if self.status:
-            self.status.set_from_icon_name(ICON_ON if on else ICON_OFF)
+            _set_status_icon(self.status, ICON_ON if on else ICON_OFF)
             self.status.set_tooltip_text(title)

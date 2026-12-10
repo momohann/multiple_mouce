@@ -1,4 +1,4 @@
-"""Settings: defaults, normalisation, movement math, profiles and storage."""
+"""Settings: defaults, normalization, movement math, profiles and storage."""
 
 import json
 import math
@@ -36,7 +36,7 @@ class Defaults(unittest.TestCase):
         self.assertNotEqual(config.palette_hex(0), config.palette_hex(1))
 
 
-class Normalise(unittest.TestCase):
+class Normalize(unittest.TestCase):
     def test_bad_values_fall_back(self):
         p = config.normalize_pointer({
             "kind": "toaster", "movement": {"mode": "warp", "sensitivity": 1e9, "curveX": "x"},
@@ -209,3 +209,32 @@ class Storage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Platform(unittest.TestCase):
+    """Settings files say which system wrote them; reading another system's is a beta."""
+
+    def test_written_files_say_linux(self):
+        cfg = config.normalize_config({})
+        self.assertEqual(json.loads(config.dumps(cfg))["platform"], "linux")
+        self.assertFalse(cfg["global"]["crossOsImport"])
+
+    def test_platform_of_files(self):
+        self.assertEqual(config.settings_platform({"platform": "windows", "pointers": {}}), "windows")
+        self.assertEqual(config.settings_platform({"pointers": {"linux:Logitech USB Receiver": {}}}), "linux")
+        self.assertEqual(config.settings_platform({"pointers": {"usb:046d:c52b": {}}}), "windows")
+        self.assertEqual(config.settings_platform({"global": {}}), "")
+        self.assertEqual(config.settings_platform([]), "")
+
+    def test_macro_counts(self):
+        cfg = config.normalize_config({"pointers": {"linux:a": {"macro": {"macros": [
+            {"name": "a", "script": "click left"}, {"name": "b", "script": "keys Ctrl+C"},
+            {"name": "c", "script": "text hello"}]}}}})
+        self.assertEqual(config.macro_counts(cfg), (3, 2))
+
+
+class TouchpadPointer(unittest.TestCase):
+    def test_touchpad_has_a_pointer_of_its_own(self):
+        from multimouse import engine
+        self.assertNotIn("touchpad", engine.NATIVE_KINDS)
+        self.assertEqual(set(engine.NATIVE_KINDS), {"touchscreen", "pen"})

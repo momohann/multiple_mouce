@@ -6,7 +6,6 @@
 
 # multimouse/app.py
 X11 の画面に接続できません（DISPLAY が設定されていません）。	Cannot connect to an X11 display (DISPLAY is not set).
-Wayland のセッションでは動作しません。ログイン画面で「Xorg」「X11」のセッションを選んでください。	MultiMouse does not run in a Wayland session. Choose an "Xorg" or "X11" session on the login screen.
 次のものが見つからないため、開始できません: %1\n入れ方は「install.sh --check」で確認できます。	MultiMouse cannot start because these were not found: %1\nRun "install.sh --check" to see how to install them.
 入力デバイスを元の状態に戻しました。	The input devices are back to how they were.
 MultiMouse を開始できませんでした: %1	MultiMouse could not start: %1
@@ -148,7 +147,7 @@ MultiMouse - ヘルプ	MultiMouse - Help
 待つ	Wait
 押す / 離す	Press / release
 文字を入力	Type text
-画面の中央へ	To the centre of the monitor
+画面の中央へ	To the center of the monitor
 相対移動	Move by
 移動（画面の位置）	Move (screen position)
 メニューをポインタの位置に開く	Open the menu at the pointer
@@ -194,7 +193,7 @@ MultiMouse - ポインタ設定	MultiMouse - Pointer settings
 オフにすると、このデバイスはシステムのポインタを動かす普通のマウスに戻ります。	When off, this device is a normal mouse again and moves the system pointer.
 製品名	Product
 デバイスキー	Device key
-タッチパッド・タッチ・ペンはシステムのポインタをそのまま動かします（Windows 版と同じ）。ここでは表示と割り当てだけを設定します。	Touchpads, touch screens and pens move the system pointer (as on Windows). Here you set only their look and mapping.
+タッチ・ペンはシステムのポインタをそのまま動かします（Windows 版と同じ）。ここでは表示と割り当てだけを設定します。	Touch screens and pens move the system pointer (as on Windows). Here you set only their look and mapping.
 このマウスをメイン（システムのポインタ）にする	Make this mouse the main one (system pointer)
 メインのマウスはシステムのポインタを動かします。ほかのマウスは、最初に動かしたときに専用のポインタになります。変更は再起動後、またはデバイスを差し直したときに反映されます。	The main mouse moves the system pointer. Other mice get their own pointer the first time they move. Changes take effect after a restart or when the device is plugged in again.
 このポインタをハイライト	Highlight this pointer
@@ -261,15 +260,15 @@ Linux では、タブ単位の指定と、アプリがカーソルを隠した�
 この X サーバーはポインタの壁（XFixes 5）に対応していないため、モニターの制限と引っかかりは使えません。	This X server has no pointer barriers (XFixes 5), so monitor limits and sticky borders are not available.
  メイン	 main
 ポインタの見た目	Pointer look
-Linux ではシステムのカーソルはそのまま表示され、その横に各ポインタの色の印を重ねて表示します（ポインタが2つ以上あるとき）。	On Linux the system cursor stays as it is, and a mark in each pointer's colour is shown next to it (when there are two or more pointers).
-カーソルの横に色の丸	Coloured dot beside the cursor
+Linux ではシステムのカーソルはそのまま表示され、その横に各ポインタの色の印を重ねて表示します（ポインタが2つ以上あるとき）。	On Linux the system cursor stays as it is, and a mark in each pointer's color is shown next to it (when there are two or more pointers).
+カーソルの横に色の丸	Colored dot beside the cursor
 印の形	Mark shape
 矢印	Arrow
 円	Circle
 十字	Cross
 点	Dot
-色	Colour
-縁の色	Outline colour
+色	Color
+縁の色	Outline color
 大きさ	Size
 不透明度	Opacity
 名前を常に表示する	Always show the name
@@ -277,8 +276,8 @@ Linux ではシステムのカーソルはそのまま表示され、その横�
 最も軽いときの大きさ	Size at the lightest touch
 最も強いときの大きさ	Size at the strongest press
 消しゴム側は消しゴムの形で表示する	Show the eraser end as an eraser
-消しゴムの色	Eraser colour
-ウィンドウの合成（コンポジット）が無効のため、印は小さな色の丸だけになります。	Window compositing is off, so the marks are only small coloured dots.
+消しゴムの色	Eraser color
+ウィンドウの合成（コンポジット）が無効のため、印は小さな色の丸だけになります。	Window compositing is off, so the marks are only small colored dots.
 ハイライト	Highlight
 光の輪	Halo
 形	Shape
@@ -362,7 +361,7 @@ Y	Y
 書き方: click / double / down / up [left|right|middle|back|forward]、move x y、moveby dx dy、center、return、wheel n、hwheel n、keys Ctrl+C、text 文字、wait 500（2s、100-300 も可）、repeat n … end、# はコメント。	Steps: click / double / down / up [left|right|middle|back|forward], move x y, moveby dx dy, center, return, wheel n, hwheel n, keys Ctrl+C, text words, wait 500 (or 2s, 100-300), repeat n ... end, # starts a comment.
 記録を始めました。	Recording started.
 そのマウスでクリック・移動・ホイールを操作してください。%1 かトレイのメニューで記録を終えます。	Click, move and scroll with that mouse. %1 or the tray menu ends the recording.
-動作	Behaviour
+動作	Behavior
 マルチポインタを有効にする	Enable multiple pointers
 ログイン時に起動する	Start at login
 起動時は設定画面を開かない（トレイだけ）	Start in the tray only
@@ -417,7 +416,7 @@ Linux（X11）では使えません。	Not available on Linux (X11).
 デバイステストを開く	Open the device test
 「機能」で「プロファイル」をオンにすると使えます。	Turn on "Profiles" in "Features" to use this.
 プロファイル	Profiles
-ポインタの設定と動作の設定一式に名前を付けて保存し、切り替えられます。	Save the whole set of pointer and behaviour settings under a name and switch between them.
+ポインタの設定と動作の設定一式に名前を付けて保存し、切り替えられます。	Save the whole set of pointer and behavior settings under a name and switch between them.
 プロファイルの保存	Save profile
 プロファイルの名前	Profile name
 「%1」を今の設定で上書きしますか？	Overwrite "%1" with the current settings?
@@ -475,3 +474,12 @@ GitHub のトークン	GitHub token
 診断レポートの保存	Save diagnostic report
 保存しました。	Saved.
 入力デバイスを元に戻し、設定を適用し直しました。	The input devices were reset and the settings applied again.
+これは Windows 版の設定ファイルです。	This is a settings file of the Windows version.
+他の OS の設定ファイルの読み込みはベータ機能で、今はオフです。使うときは「メンテナンス」ページの「（ベータ）他の OS の設定ファイルも読み込む」をオンにしてください。	Reading settings files of another system is a beta feature and is off. To use it, turn on "(Beta) Also read settings files of other systems" on the Maintenance page.
+（ベータ）Windows 版の設定ファイルです。全体の設定は引き継がれますが、ポインタごとの設定は機器の名前が OS ごとに違うため、この PC のマウスには当てはまりません。	(Beta) This is a settings file of the Windows version. The general settings carry over, but the per-pointer settings do not apply to the mice of this PC, because each system names devices differently.
+このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。他の人から受け取ったファイルなら、読み込んだ後に「自動操作」ページで手順を確認してください。	This file contains %1 macros; %2 of them send key presses or type text. If you received the file from someone else, check their steps on the Automation page after loading it.
+（ベータ）他の OS の設定ファイルも読み込む	(Beta) Also read settings files of other systems
+Windows 版で書き出した設定を読み込めるようにします。ポインタごとの設定は引き継がれません。	Lets you load settings exported by the Windows version. Per-pointer settings do not carry over.
+Wayland のセッションでは動作しません。X11（Xorg）のセッションでログインし直してください。\nUbuntu 24.04: ログイン画面の歯車から「Ubuntu on Xorg」を選ぶ。\nUbuntu 25.10 以降: 標準のデスクトップ（GNOME）は X11 で動かないため、Xfce などを入れて（sudo apt install xubuntu-desktop）ログイン画面で選ぶ。\n詳しくはヘルプの「動作環境」を参照。	MultiMouse does not run in a Wayland session. Log in again with an X11 (Xorg) session.\nUbuntu 24.04: choose "Ubuntu on Xorg" with the gear on the login screen.\nUbuntu 25.10 or later: the standard desktop (GNOME) has no X11 session; install Xfce or similar (sudo apt install xubuntu-desktop) and choose it on the login screen.\nSee "Requirements" in the help for details.
+注意: 表示中は画面を読み取り続けるため、古い PC では動きが重くなることがあります。	Note: while shown, the magnifier keeps reading the screen, which can slow down an older PC.
+注意: ゲームの操作中もポインタが動きます。ゲームで使うときはオフにしてください。systemd を使わないディストリビューションでは、コントローラーを読むために input グループへの参加が必要なことがあります。	Note: the pointer also moves while you play a game. Turn this off when gaming. On distributions without systemd, reading a controller may need membership of the input group.

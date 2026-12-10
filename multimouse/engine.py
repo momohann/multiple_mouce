@@ -19,7 +19,9 @@ X_BUTTON = [1, 3, 2, 8, 9]
 INDEX_OF_X = {1: 0, 3: 1, 2: 2, 8: 3, 9: 4}
 ACTION_BUTTON = {"left": 1, "right": 3, "middle": 2, "back": 8, "forward": 9}
 WHEEL_UP, WHEEL_DOWN, WHEEL_LEFT, WHEEL_RIGHT = 4, 5, 6, 7
-NATIVE_KINDS = ("touchpad", "touchscreen", "pen")  # stay with the system pointer, like on Windows
+# Stay with the system pointer, like on Windows. A touch pad moves a pointer of its own,
+# like a mouse (as on Windows since 0.6.0).
+NATIVE_KINDS = ("touchscreen", "pen")
 MASTER_PREFIX = "MultiMouse:"
 MASTER_GRACE_MS = 10 * 60 * 1000  # a master outlives its unplugged mouse this long
 PEN_ACTIVE_MS = 1000
@@ -640,6 +642,7 @@ class Engine:
                 ev = self.x.next_event()
                 if ev is None:
                     continue
+                self.last_event = now_ms()
                 k = ev.kind
                 if k == "raw_motion":
                     p = self.by_slave.get(ev.device)
@@ -775,15 +778,24 @@ class Engine:
         t = now_ms()
         if p.kind == "pen":
             self.pen_until = t + PEN_ACTIVE_MS
-            mx = (p.dev and self._axis_max(p, 2)) or 65535.0
-            if 2 in ev.values and mx > 0:
-                p.pressure = max(0.0, min(1.0, ev.values[2] / mx))
+            axis = self._pressure_axis(p)
+            mx = (p.dev and self._axis_max(p, axis)) or 65535.0
+            if axis in ev.values and mx > 0:
+                p.pressure = max(0.0, min(1.0, ev.values[axis] / mx))
             p.eraser = "eraser" in self._slave_name(ev.device).lower()
             self._emit("pen", p)
         if p.last_input == 0:
             p.last_input = t
         p.last_move = t
         p.dirty = True
+
+    def _pressure_axis(self, p):
+        # the valuator the driver labels "Abs Pressure"; the third valuator when none is labelled
+        for s in p.slaves:
+            d = self.slave_info.get(s)
+            if d and getattr(d, "pressure_axis", -1) >= 0:
+                return d.pressure_axis
+        return 2
 
     def _axis_max(self, p, axis):
         # from the list kept by rescan: a pen sends hundreds of events a second
@@ -953,7 +965,7 @@ class Engine:
         p.gesture = None
         self._emit("gesture", p, None, strokes)
         if not strokes:
-            if tr.travelled < 8:
+            if tr.traveled < 8:
                 # no gesture: the button's own click
                 self._fake(p, X_BUTTON[idx], True)
                 self._fake(p, X_BUTTON[idx], False)
@@ -1313,8 +1325,24 @@ class Engine:
         self._emit("hidden", p, False)
 
     # ------------------------------------------------------------------ timer
+    IDLE_AFTER_MS = 1000
+
+    def idle(self):
+        """Nothing for tick() to do often: no input for a second, no automation, no
+        gamepad, no button held, no autoscroll, gesture or dwell. The application then
+        calls tick() rarely, as the Windows version stops its timers when idle."""
+        t = now_ms()
+        if self.rescan_due or self.recording or t - getattr(self, "last_event", 0) < self.IDLE_AFTER_MS:
+            return False
+        if self.enabled and self.feature("gamepad") and self.g["gamepadEnabled"]:
+            return False
+        for p in self.pointers.values():
+            if p.player or p.dirty or p.buttons or p.autoscroll or p.gesture or (p.dwell and not p.dwell[3]):
+                return False
+        return True
+
     def tick(self):
-        """Called about every 15 ms: positions, timers, automation."""
+        """Called about every 15 ms (every half second when idle): positions, timers, automation."""
         if not self.x:
             return
         t = now_ms()
