@@ -39,6 +39,7 @@
 | ポータブル版 | インストールせず、展開したフォルダーで使う | [`claude/win64-portable`](https://github.com/momohann/multiple_mouce/tree/claude/win64-portable) の `MultiMouse-portable.zip` |
 
 どちらも機能は同じで、新しいバージョンが出ると同じ版のまま更新できる。
+同じファイルは [Releases](https://github.com/momohann/multiple_mouce/releases)（`v0.5.2` など）からも入手できる。
 
 ### 2. 起動する
 
@@ -135,6 +136,14 @@ GitHub Actions では、MSVC ビルド、ユニットテスト、インストー
 | `claude/win64-portable` | ポータブル版（展開済みのファイルと zip） |
 
 どちらにも `version.json`（自動更新用）、`SHA256SUMS.txt`、ヘルプ、変更履歴を置く。更新の説明文は `.github/exe-branch/update-notes.txt` で書く。
+
+### リリース
+
+コミットメッセージに `[release]` を含めてプッシュすると、GitHub Actions が配布ブランチのファイル（再ビルドはしない）で GitHub のリリース `v<版>` を作る。
+
+- 添付するもの: `MultiMouse-Setup.exe`、`MultiMouse-portable.zip`、`MultiMouse-Cleanup.zip`、`SHA256SUMS.txt`
+- 説明文: `docs/CHANGELOG.md` のその版の節から作る（`.github/exe-branch/release.py`）
+- `[publish-exe]` と同時に使うと、配布ブランチを更新した後に作る。同じ版で再び実行すると、ファイルと説明文を置き換える
 
 ### 設計資料
 

@@ -9,6 +9,10 @@ on:
         description: "Publish the setup to claude/win64-exe and the portable version to claude/win64-portable"
         type: boolean
         default: false
+      release:
+        description: "Make the GitHub release v<version> from the files on the download branches"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -131,3 +135,58 @@ jobs:
               git push origin "HEAD:${branch}"
             )
           done
+
+  # The GitHub release v<version>, with the very files the download branches serve (no new build):
+  # MultiMouse-Setup.exe, MultiMouse-portable.zip, MultiMouse-Cleanup.zip and SHA256SUMS.txt.
+  # Runs for a push whose commit message contains "[release]" (after publish-exe when the message
+  # also has "[publish-exe]"), or by hand (Run workflow > release). Run again for the same version,
+  # it replaces the files and the notes.
+  release:
+    needs: [windows-msvc, publish-exe]
+    if: >-
+      always() && needs.windows-msvc.result == 'success' &&
+      (needs.publish-exe.result == 'success' || needs.publish-exe.result == 'skipped') &&
+      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.release))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-windows
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/win64-exe
+          path: exe
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/win64-portable
+          path: portable
+      - name: Collect the files from the download branches
+        id: files
+        shell: bash  # -o pipefail: a failure of release.py fails the step
+        run: >-
+          python3 source/.github/exe-branch/release.py --source source --exe exe --portable portable --out release
+          | tee -a "$GITHUB_OUTPUT"
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.files.outputs.version }}
+          BUILD: ${{ steps.files.outputs.commit }}
+        run: |
+          [ -n "$VERSION" ] && [ -n "$BUILD" ] || { echo "release.py gave no version"; exit 1; }
+          tag="v$VERSION"
+          title="MultiMouse $VERSION (Windows)"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release/notes.md
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber release/assets/*
+          else
+            target=$(git -C source rev-parse "$BUILD^{commit}")
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$target" --latest \
+              --title "$title" --notes-file release/notes.md release/assets/*
+          fi
