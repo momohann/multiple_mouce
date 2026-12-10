@@ -1,12 +1,12 @@
 {
-  "version": "0.5.2",
+  "version": "0.6.0",
   "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-portable/MultiMouse.exe",
-  "sha256": "f13229684debbcdb411318dff559d2d8194ce9a83e124809ccba2c6977a202da",
+  "sha256": "9c6d1c1b2504e844eef47a969f824f1bf9439920dbf8262b1376a09e530f0476",
   "files": [
     {
       "path": "lang/en.txt",
       "url": "https://raw.githubusercontent.com/momohann/multiple_mouce/claude/win64-portable/lang/en.txt",
-      "sha256": "c5c3f738e60e143aad1d5d1c4b4f2145f1d8fc93b79eac295d9241c414fffcfc"
+      "sha256": "52c0777af2be0539af7e51fc6d31d6f63af6b6d27842256d91b0caadcf650c5d"
     }
   ],
   "notes": "ヘルプの改訂（Windows Defender に検出されたときの手順を収録、ポータブル版の更新・削除の説明を修正）"

@@ -4,8 +4,8 @@
 
 > **使い方と機能の詳細は [ヘルプ](https://github.com/momohann/multiple_mouce/blob/claude/win64-portable/docs/help-ja.md)**（English: [help-en.md](https://github.com/momohann/multiple_mouce/blob/claude/win64-portable/docs/help-en.md)）を参照。起動後は、アプリの「ヘルプ (F1)」でも開ける。
 
-- バージョン: 0.5.2
-- ソース: `claude/inspiring-newton-pzpxeh` のコミット `4781a50`
+- バージョン: 0.6.0
+- ソース: `claude/inspiring-newton-pzpxeh` のコミット `0d4d1a0`
 - ビルド: GitHub Actions の Visual Studio (MSVC, x64)、Release、静的リンク、CFG・CET・ASLR・DEP 有効
 
 ## 目次
@@ -23,13 +23,14 @@
 
 | ファイル | 内容 |
 |---|---|
-| [`MultiMouse-portable.zip`](MultiMouse-portable.zip) | 下記の本体・英語ファイル・後片付けツール一式 |
+| [`MultiMouse-portable.zip`](MultiMouse-portable.zip) | 下記の本体・英語ファイル・後片付けツール・ライセンス一式 |
 | `MultiMouse.exe` | 本体（全機能入り） |
 | `lang/en.txt` | 英語の表示用ファイル |
 | `tools/` | 後片付けツール。MultiMouse を先に削除してしまったときに使う |
 | `version.json` | 自動更新用の情報 |
 | `SHA256SUMS.txt` | 各ファイルのハッシュ値 |
 | `docs/` | ヘルプと変更履歴 |
+| `LICENSE.txt` | ライセンス（MIT） |
 
 ## 動作環境
 
@@ -38,8 +39,8 @@
 
 ## 使い始める
 
-> [!IMPORTANT]
-> 実機の Windows での動作検証は未実施である。試す前に「[困ったとき](#困ったとき)」の操作を確認しておくこと。
+> [!NOTE]
+> 実機の Windows で動作を確認している。思いどおりに動かないときに備えて、「[困ったとき](#困ったとき)」の操作を先に確認しておくとよい。
 
 1. `MultiMouse-portable.zip` を、自分だけが書き込めるフォルダー（例: `%LOCALAPPDATA%\MultiMouse-portable`）に展開する。
 2. `MultiMouse\MultiMouse.exe` を実行する。
