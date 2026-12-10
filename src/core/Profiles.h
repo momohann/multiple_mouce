@@ -3,7 +3,7 @@
 // The live settings (AppConfig::global / pointers) are what everything uses. The
 // active profile mirrors them: switching stores the live settings into the profile
 // that was active and loads the new one. A profile holds every pointer's settings
-// and the behaviour part of the global settings; application-level settings
+// and the behavior part of the global settings; application-level settings
 // (hotkeys, autostart, language, features, updates, profiles themselves) are shared
 // by all profiles.
 #pragma once

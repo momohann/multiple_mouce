@@ -78,7 +78,7 @@ void HelpWindow::show(HWND owner, const std::string& topicId, const std::wstring
         wc.lpfnWndProc = proc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = nullptr;  // WM_ERASEBKGND: the colour of the theme
+        wc.hbrBackground = nullptr;  // WM_ERASEBKGND: the color of the theme
         wc.lpszClassName = kClass;
         wc.hIcon = makeAppIcon(true, GetSystemMetrics(SM_CXICON));
         wc.hIconSm = makeAppIcon(true, GetSystemMetrics(SM_CXSMICON));

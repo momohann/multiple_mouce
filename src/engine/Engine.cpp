@@ -167,6 +167,7 @@ void Engine::Impl::threadMain(HANDLE ready) {
     monitors_ = enumerateMonitors();
     virtualScreen_ = virtualScreenRect();
     curve_ = readSystemMouseCurve();
+    systemDpi_ = GetDpiForSystem();
     guard_.refresh();
     publishSystemValues();
     injector_.init();
@@ -401,6 +402,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 case kTimerShape:
                     if (active_ && !yielding_ && sampleHiddenCursor()) refreshHiddenByApp();
                     sampleCursorShape();
+                    queryStandardShapes();
                     break;
                 case kTimerYield:
                     checkElevated();
@@ -435,6 +437,7 @@ LRESULT Engine::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY:
+            stopShapeQueries();
             KillTimer(hwnd_, kTimerSlow);
             KillTimer(hwnd_, kTimerTopmost);
             KillTimer(hwnd_, kTimerAnim);
@@ -462,7 +465,7 @@ std::unique_ptr<DeviceRuntime> Engine::Impl::makeDevice(RawDeviceInfo info) {
     auto d = std::make_unique<DeviceRuntime>();
     d->info = std::move(info);
     d->group = d->info.group.empty() ? d->info.identity.key : d->info.group;
-    if (isDigitizer(d->info.kind)) {
+    if (isDigitizer(d->info.kind) || d->info.kind == DeviceKind::Touchpad) {
         d->digitizer = std::make_unique<HidDigitizerParser>();
         if (!d->digitizer->init(d->info.handle)) {
             d->digitizer.reset();
@@ -578,12 +581,40 @@ DeviceRuntime* Engine::Impl::syntheticDevice() {
     if (!synthetic_) {
         synthetic_ = std::make_unique<DeviceRuntime>();
         synthetic_->info.kind = DeviceKind::Synthetic;
-        synthetic_->info.product = "合成入力 (タッチパッド・リモート操作・他ソフトの入力)";
+        synthetic_->info.product = "合成入力 (リモート操作・他ソフトの入力)";
         synthetic_->info.identity.key = kSyntheticDeviceKey;
         synthetic_->configKey = kSyntheticDeviceKey;
         publishStatuses();
     }
     return synthetic_.get();
+}
+
+void Engine::Impl::onTouchpadReport(DeviceRuntime& d, const std::vector<DigitizerContact>& contacts, uint64_t now) {
+    touchpad_ = d.info.handle;
+    touchpadTick_ = now;
+    // Without readable contacts every report counts as a finger on the pad.
+    touchpadTouched_ = !d.digitizer || std::any_of(contacts.begin(), contacts.end(),
+                                                   [](const DigitizerContact& c) { return c.tip; });
+    if (d.reportsLogged < 3) {
+        ++d.reportsLogged;
+        logf("touch pad report from %s: %zu contacts, touched=%d", d.info.product.c_str(), contacts.size(),
+             touchpadTouched_);
+    }
+}
+
+DeviceRuntime* Engine::Impl::touchpadInput(const RAWMOUSE& m, uint64_t now) {
+    if (!touchpad_ || touchpadTick_ == 0 || now < touchpadTick_) return nullptr;
+    // Windows sends a tap's click just after the finger lifts, and goes on scrolling
+    // for a moment after a flick (the wheel): both still belong to the pad.
+    const bool wheel = (m.usButtonFlags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)) != 0;
+    const uint64_t after = wheel ? kTouchpadWheelMs : kTouchpadAfterMs;
+    if (!touchpadTouched_ && now - touchpadTick_ > after) return nullptr;
+    auto it = devices_.find(touchpad_);
+    if (it == devices_.end()) {
+        touchpad_ = nullptr;
+        return nullptr;
+    }
+    return it->second.get();
 }
 
 DeviceRuntime* Engine::Impl::nativePenDevice() {
@@ -690,6 +721,7 @@ void Engine::Impl::removeDevice(HANDLE h) {
             detachPointer(*p);
         }
     }
+    if (touchpad_ == h) touchpad_ = nullptr;
     devices_.erase(it);
     publishStatuses();
 }
@@ -731,6 +763,16 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
                 if (m.ulExtraInformation == input_hook::kInjectedTag) break;  // our own
                 if (input_hook::isPenOrTouchPromoted(m.ulExtraInformation)) break;
                 uint64_t now = nowMs();
+                // A precision touch pad: Windows turns its contacts into this input. It
+                // moves the pad's own pointer (the hook holds it back from the real
+                // cursor while software input is a pointer of its own).
+                if (config_.global.syntheticAsPointer) {
+                    if (DeviceRuntime* pad = touchpadInput(m, now)) {
+                        lastForeignTick_ = now;
+                        onMouse(*pad, m);
+                        break;
+                    }
+                }
                 if (fromPenDriver(m, now)) {
                     // The pen's side buttons are the pen, not another pointer - unless a
                     // mouse was used after the pen (its software re-sending a button).
@@ -763,12 +805,20 @@ void Engine::Impl::onRawInput(HRAWINPUT h) {
             bool live = active_ && !yielding_;
             if (!live && !testing) break;
             DeviceRuntime* d = deviceFor(ri->header.hDevice);
-            if (!d || !d->digitizer) break;
+            if (!d) break;
             const RAWHID& hid = ri->data.hid;
             std::vector<DigitizerContact> contacts;
-            for (DWORD i = 0; i < hid.dwCount; ++i) {
-                d->digitizer->parse(hid.bRawData + static_cast<size_t>(i) * hid.dwSizeHid, hid.dwSizeHid, contacts);
+            if (d->digitizer) {
+                for (DWORD i = 0; i < hid.dwCount; ++i) {
+                    d->digitizer->parse(hid.bRawData + static_cast<size_t>(i) * hid.dwSizeHid, hid.dwSizeHid,
+                                        contacts);
+                }
             }
+            if (d->info.kind == DeviceKind::Touchpad) {
+                if (live) onTouchpadReport(*d, contacts, nowMs());
+                break;
+            }
+            if (!d->digitizer) break;
             if (testing) testDigitizer(*d, contacts);
             if (live) onDigitizer(*d, contacts);
             break;
@@ -877,6 +927,7 @@ void Engine::Impl::onSystemSettingsChanged() {
     guard_.refresh();
     publishSystemValues();
     curve_ = readSystemMouseCurve();
+    systemDpi_ = GetDpiForSystem();
     for (auto& [id, p] : pointers_) applySettings(*p, p->settings);
 }
 
@@ -990,7 +1041,11 @@ void Engine::Impl::updateActive() {
 bool Engine::Impl::allMiceDisabled() const {
     bool anyMouse = false;
     for (const auto& [h, d] : devices_) {
-        if (d->info.kind != DeviceKind::Mouse || d->info.motion == 0 || d->info.software || isPenMouseCollection(*d)) continue;
+        const bool pad = d->info.kind == DeviceKind::Touchpad;
+        if ((!pad && (d->info.kind != DeviceKind::Mouse || d->info.motion == 0)) || d->info.software ||
+            isPenMouseCollection(*d)) {
+            continue;
+        }
         anyMouse = true;
         auto it = config_.pointers.find(groupConfigKey(*d));
         if (it == config_.pointers.end() || it->second.enabled) return false;

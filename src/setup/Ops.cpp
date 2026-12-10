@@ -51,6 +51,7 @@ constexpr PayloadFile kPayload[] = {
     {MM_PAYLOAD_APP, L"MultiMouse.exe", nullptr},
     {MM_PAYLOAD_ENGLISH, L"lang\\en.txt", kCompEnglish},
     {MM_PAYLOAD_README, L"README.md", nullptr},
+    {MM_PAYLOAD_LICENSE, L"LICENSE.txt", nullptr},
     {MM_PAYLOAD_CLEANUP_BAT, L"tools\\MultiMouse-Cleanup.bat", kCompCleanup},
     {MM_PAYLOAD_CLEANUP_PS1, L"tools\\MultiMouse-Cleanup.ps1", kCompCleanup},
 };

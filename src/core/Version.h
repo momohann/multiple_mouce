@@ -56,6 +56,15 @@ bool validGitHubBranch(const GitHubBranch& b);
 std::string gitHubContentsUrl(const GitHubBranch& b, std::string_view path);
 // https://raw.githubusercontent.com/<repo>/<branch>/<path> (public repositories).
 std::string gitHubRawUrl(const GitHubBranch& b, std::string_view path);
+// https://api.github.com/repos/<repo>/commits/<branch>: read with
+// "Accept: application/vnd.github.sha", the answer is the id of the branch's newest
+// commit. Files read at that commit (in place of the branch name) all come from the
+// same moment: GitHub's caches of a branch can mix a new version.json with old files
+// for a few minutes after it changes.
+std::string gitHubHeadUrl(const GitHubBranch& b);
+// The commit id in such an answer (40 hexadecimal digits, spaces around ignored), in
+// lower case; "" for anything else.
+std::string parseCommitId(std::string_view body);
 // The path of a file in that branch when `url` points into it
 // (raw.githubusercontent.com/<repo>/[refs/heads/]<branch>/<path> or
 // github.com/<repo>/raw/<branch>/<path>); "" for anything else.

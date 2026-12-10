@@ -25,7 +25,7 @@ import zipfile
 REPO = "momohann/multiple_mouce"
 BRANCH = {"setup": "claude/win64-exe", "portable": "claude/win64-portable"}
 # Files the portable branch takes from the zip (anything else in the zip is an error).
-PORTABLE_FILES = ("MultiMouse.exe", "README.md", "lang/en.txt", "tools/MultiMouse-Cleanup.bat",
+PORTABLE_FILES = ("MultiMouse.exe", "README.md", "LICENSE.txt", "lang/en.txt", "tools/MultiMouse-Cleanup.bat",
                   "tools/MultiMouse-Cleanup.ps1")
 # Copied to docs/ on both branches: source path -> name.
 DOCS = {"help/help-ja.md": "help-ja.md", "help/help-en.md": "help-en.md", "docs/CHANGELOG.md": "CHANGELOG.md"}
@@ -104,6 +104,8 @@ def main() -> int:
     lines = [f"{sha256(out / n)}  {n}\n" for n in sums if (out / n).is_file()]
     (out / "SHA256SUMS.txt").write_text("".join(lines), "utf-8")
 
+    if a.kind == "setup":  # the same name setup installs; the portable branch has it from the zip
+        shutil.copyfile(source / "LICENSE", out / "LICENSE.txt")
     (out / "docs").mkdir(exist_ok=True)
     for src, name in DOCS.items():
         shutil.copyfile(source / src, out / "docs" / name)

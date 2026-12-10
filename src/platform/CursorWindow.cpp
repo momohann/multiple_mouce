@@ -102,7 +102,7 @@ struct Glyph {
     Gdiplus::RectF bounds;                     // relative to hotspot
     CursorShape shape = CursorShape::Arrow;    // vector shape when there is no image
     const CachedImage* image = nullptr;        // image chosen for the state
-    std::unique_ptr<Gdiplus::Bitmap> windows;  // Windows cursor in the pointer colour
+    std::unique_ptr<Gdiplus::Bitmap> windows;  // Windows cursor in the pointer color
 };
 
 bool arrowLike(const Glyph& g) { return g.image || g.windows || g.shape == CursorShape::Arrow; }
@@ -130,7 +130,7 @@ Glyph measureGlyph(const CursorVisual& v, float s, float ds) {
             return g;
         }
     }
-    // 2. The Windows cursor for the state, drawn in the pointer's colours.
+    // 2. The Windows cursor for the state, drawn in the pointer's colors.
     if (a.shape == CursorShape::Windows) {
         float scale = static_cast<float>(a.size) * (a.scaleWithDpi ? ds : 1.0f);
         int px = static_cast<int>(std::lround(v.baseSize * scale));

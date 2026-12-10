@@ -1538,6 +1538,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 store_.saveIfDirty();
             } else if (wp == kUpdateTimer) {
                 autoCheckForUpdates();
+                announceUpdate();  // one held back during a full screen program
             }
             return 0;
         case WM_DPICHANGED: {

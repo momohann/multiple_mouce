@@ -19,7 +19,7 @@ public:
 
     bool active() const { return active_; }
     const std::string& strokes() const { return strokes_; }
-    double travelled() const { return travelled_; }
+    double traveled() const { return traveled_; }
     const std::vector<PointD>& path() const { return path_; }  // capped, for drawing the trail
 
     static constexpr size_t kMaxStrokes = 6;
@@ -30,7 +30,7 @@ private:
     PointD anchor_;
     PointD last_;
     std::string strokes_;
-    double travelled_ = 0.0;
+    double traveled_ = 0.0;
     std::vector<PointD> path_;
 };
 

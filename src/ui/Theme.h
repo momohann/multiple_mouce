@@ -13,7 +13,7 @@ namespace mm::ui::theme {
 
 struct Palette {
     bool dark = false;
-    bool highContrast = false;  // Windows' high contrast: system colours, nothing custom
+    bool highContrast = false;  // Windows' high contrast: system colors, nothing custom
     COLORREF bg;        // window and page background
     COLORREF surface;   // edit boxes and lists
     COLORREF text;

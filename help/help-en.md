@@ -37,7 +37,7 @@ On the first start MultiMouse asks whether to use the helper service. With it, p
 
 | Part | What it does |
 |---|---|
-| List on the left | The pointers (devices). **⚙ Global settings** at the top holds what all pointers share. Grey: not connected; green: in use. |
+| List on the left | The pointers (devices). **⚙ Global settings** at the top holds what all pointers share. Gray: not connected; green: in use. |
 | Filter box | Narrows the list by part of a name, tag or device name. |
 | Also show devices without a pointer | Also lists devices never moved and inputs merged into another one. |
 | Highlight by tag | Highlights all pointers with the same tag (for example "Group A"). |
@@ -46,7 +46,7 @@ On the first start MultiMouse asks whether to use the helper service. With it, p
 | Help | Opens this help (`F1`). |
 | Pages on the right | Switch pages with the tabs at the top (`Ctrl+Tab` / `Ctrl+Shift+Tab`). |
 
-The grey text under each setting explains it.
+The gray text under each setting explains it.
 
 # Pointer settings <!-- pointer -->
 
@@ -88,13 +88,13 @@ These pages appear when you pick a pointer in the list. They change only that po
 
 ## Appearance
 
-- **Shape**: by default "Windows pointer" (the shape and size chosen in Windows, drawn in this pointer's colour). Arrow, circle, cross and dot are also available.
-- **Colours, size, opacity**, always showing the name, enlarging on high DPI.
+- **Shape**: by default "Windows pointer" (the shape and size chosen in Windows, drawn in this pointer's color). Arrow, circle, cross and dot are also available.
+- **Colors, size, opacity**, always showing the name, enlarging on high DPI.
 - **Images per state**: `.cur` / `.ani` / `.ico` / `.png` and other images for normal, text select, busy and other states. Shapes such as text select follow what is under that pointer and do not affect other pointers.
 
 ## Highlight
 
-Colour, strength and size of rings and halos, and when they appear (always, a ripple on clicks, when moving after a pause, the `Ctrl` key). All off by default.
+Color, strength and size of rings and halos, and when they appear (always, a ripple on clicks, when moving after a pause, the `Ctrl` key). All off by default.
 
 ## Assist
 
@@ -217,7 +217,7 @@ Change it on the **Window** page of the global settings. Changes apply at once.
 
 | Setting | Meaning |
 |---|---|
-| Theme | Light / dark / follow Windows. High contrast uses the Windows colours. |
+| Theme | Light / dark / follow Windows. High contrast uses the Windows colors. |
 | Text and window size | 90–150 %. Text, buttons and boxes grow together. |
 | Row spacing | Space between settings. More is easier to read; less fits more on a page. |
 | Slider size | Size of the slider knobs. "Large" suits touch and pens. |
@@ -251,7 +251,9 @@ Right-click the MultiMouse icon in the notification area, or press `Ctrl+Alt+Shi
 - **One device, one pointer**: over USB or Bluetooth, all inputs of one mouse (its macro buttons, built-in auto clicker, keyboard functions, ...) share one pointer.
 - **USB hubs**: separate mice on the same hub get separate pointers.
 - **Several mice on one receiver** (Logitech Unifying and the like): Windows sees one device, so there is one pointer. Use one receiver per mouse.
-- A pen has a pointer while it is near the screen; a touch screen has one per finger. Inputs that cannot be told apart, such as touchpads or remote control, share one pointer.
+- A pen has a pointer while it is near the screen; a touch screen has one per finger.
+- A **touchpad** has one pointer of its own, like a mouse. Moving, tapping and two-finger scrolling follow the Windows touchpad settings and act at that pointer.
+- Inputs that cannot be told apart, such as remote control or other software, share one pointer.
 - A mouse moved to another USB port keeps its settings.
 
 # Troubleshooting <!-- trouble -->

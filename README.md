@@ -28,8 +28,8 @@
 
 ## 導入
 
-> [!IMPORTANT]
-> 実機の Windows での動作検証は未実施である。試す前に「[困ったとき](#困ったとき)」の操作を確認しておくこと。
+> [!NOTE]
+> 実機の Windows で動作を確認している。思いどおりに動かないときに備えて、「[困ったとき](#困ったとき)」の操作を先に確認しておくとよい。
 
 ### 1. 版を選ぶ
 
@@ -39,6 +39,7 @@
 | ポータブル版 | インストールせず、展開したフォルダーで使う | [`claude/win64-portable`](https://github.com/momohann/multiple_mouce/tree/claude/win64-portable) の `MultiMouse-portable.zip` |
 
 どちらも機能は同じで、新しいバージョンが出ると同じ版のまま更新できる。
+同じファイルは [Releases](https://github.com/momohann/multiple_mouce/releases)（`v0.6.0` など）からも入手できる。
 
 ### 2. 起動する
 
@@ -136,6 +137,14 @@ GitHub Actions では、MSVC ビルド、ユニットテスト、インストー
 
 どちらにも `version.json`（自動更新用）、`SHA256SUMS.txt`、ヘルプ、変更履歴を置く。更新の説明文は `.github/exe-branch/update-notes.txt` で書く。
 
+### リリース
+
+リリースは `main` で作る。開発ブランチを `main` にマージするとき、マージのコミットメッセージに `[release]` を含めると、GitHub Actions が配布ブランチのファイル（再ビルドはしない）で GitHub のリリース `v<版>` を作る。
+
+- 添付するもの: `MultiMouse-Setup.exe`、`MultiMouse-portable.zip`、`MultiMouse-Cleanup.zip`、`SHA256SUMS.txt`
+- 説明文: 概要とファイルの一覧だけを載せ、詳しくは README を案内する（`.github/exe-branch/release.py`）。その版の節が `docs/CHANGELOG.md` にないと止まる
+- 配布ブランチが同じ版になっていないと止まる。先に `[publish-exe]` で公開しておく。同じ版で再び実行すると、ファイルと説明文を置き換える
+
 ### 設計資料
 
 | 資料 | 内容 |
@@ -144,13 +153,14 @@ GitHub Actions では、MSVC ビルド、ユニットテスト、インストー
 | [docs/DESIGN.md](docs/DESIGN.md) | 設計（仕組み、スレッド、安全装置、配布） |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 変更履歴 |
 | [docs/VERIFY.md](docs/VERIFY.md) | 実機での確認項目 |
+| [docs/RECEIVER.md](docs/RECEIVER.md) | 1 つのレシーバーにつないだ複数のマウスを分ける方法の検討 |
 
 ## 現在の状態
 
-- バージョン 0.5.2。ビルドとユニットテストは CI で確認済み。
-- 実機の Windows での動作検証は未実施（確認項目は [docs/VERIFY.md](docs/VERIFY.md)）。
+- バージョン 0.6.0。ビルドとユニットテストは CI で確認済み。
+- 実機の Windows で動作を確認している（版ごとの確認項目は [docs/VERIFY.md](docs/VERIFY.md)）。
 - アプリが受け取れるマウスカーソルは 1 つしかない。このため、複数のポインタで同時にホバーやドラッグをすると、アプリによっては想定外の動作になる。その他の制限は [docs/SPEC.md](docs/SPEC.md) の「制限事項」を参照。
 
 ## ライセンス
 
-未定。
+[MIT License](LICENSE)。利用・改変・再配布は自由である。再配布するときは著作権表示とライセンスの文面を含めること。無保証である。

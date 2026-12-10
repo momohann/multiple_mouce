@@ -159,6 +159,7 @@ void Engine::Impl::applySettings(Pointer& p, const PointerSettings& s) {
     p.motion.pointerSpeed = p.mouse.pointerSpeed;
     p.motion.enhancePrecision = p.mouse.enhancePrecision;
     p.motion.curve = curve_;
+    p.motion.screenDpi = systemDpi_;
     if (targetChanged) {
         p.lastWindowSearch = 0;
         p.tabSettledTitle.clear();
@@ -1665,7 +1666,83 @@ void Engine::Impl::sampleCursorShape() {
         }
         if (now - holder->pendingRoleTick < kShapeSteadyMs) return;
     }
+    holder->standardRole = false;
     setRole(*holder, r, under);
+}
+
+namespace {
+Engine::Impl* g_shapeEngine = nullptr;  // the engine thread's, for the answers below
+
+void CALLBACK onHitTestAnswer(HWND hwnd, UINT, ULONG_PTR data, LRESULT result) {
+    if (g_shapeEngine) {
+        g_shapeEngine->onStandardShape(static_cast<uint32_t>(data & 0xFFFFFFFFu), static_cast<uint32_t>(data >> 32),
+                                       hwnd, result);
+    }
+}
+}  // namespace
+
+// Pointers away from the real cursor: the shape Windows itself would show there,
+// where Windows decides it without the application - resize arrows on a window's
+// borders, the arrow on its title bar, and in the client area the cursor of the
+// window's class (the text I-beam of an edit box). The window is asked with
+// WM_NCHITTEST as Windows does on every mouse move; the answer arrives later, so
+// a slow application never holds up the pointers. Where the application chooses
+// the cursor itself, the estimate stays (sampleCursorShape / expireRoles).
+void Engine::Impl::queryStandardShapes() {
+    if (!active_ || yielding_) return;
+    g_shapeEngine = this;
+    const uint64_t now = nowMs();
+    for (auto& [id, p] : pointers_) {
+        Pointer& q = *p;
+        if (q.digitizer || !q.window || !q.window->visible()) continue;
+        if (q.id == shapeHolder_ && (q.id == hoverOwner_ || q.id == buttonOwner_)) continue;
+        if (q.shapeQueryTick != 0 && now - q.shapeQueryTick < 500) continue;  // still waiting
+        if (q.shapeQueried && std::abs(q.pos.x - q.shapeQueryPos.x) < 1.0 && std::abs(q.pos.y - q.shapeQueryPos.y) < 1.0) {
+            continue;
+        }
+        const POINT pt{roundi(q.pos.x), roundi(q.pos.y)};
+        HWND w = WindowFromPoint(pt);
+        q.shapeQueried = true;
+        q.shapeQueryPos = q.pos;
+        if (!w || GetWindowThreadProcessId(w, nullptr) == GetCurrentThreadId()) continue;
+        ++q.shapeQuerySeq;
+        const ULONG_PTR data = (static_cast<ULONG_PTR>(q.shapeQuerySeq) << 32) | q.id;
+        const LPARAM lp = MAKELPARAM(static_cast<WORD>(pt.x), static_cast<WORD>(pt.y));
+        if (SendMessageCallbackW(w, WM_NCHITTEST, 0, lp, onHitTestAnswer, data)) q.shapeQueryTick = now;
+    }
+}
+
+void Engine::Impl::stopShapeQueries() {
+    if (g_shapeEngine == this) g_shapeEngine = nullptr;
+}
+
+void Engine::Impl::onStandardShape(uint32_t pointerId, uint32_t seq, HWND hwnd, LRESULT hitTest) {
+    Pointer* p = findPointer(pointerId);
+    if (!p || seq != p->shapeQuerySeq) return;
+    p->shapeQueryTick = 0;
+    if (!active_ || (p->id == shapeHolder_ && (p->id == hoverOwner_ || p->id == buttonOwner_))) return;
+    // Moved on meanwhile: the next question answers for the new place.
+    const double reach = 4.0 * p->dpi / 96.0;
+    if (std::abs(p->pos.x - p->shapeQueryPos.x) > reach || std::abs(p->pos.y - p->shapeQueryPos.y) > reach) return;
+    CursorRole r = CursorRole::Normal;
+    bool decided = hitTestRole(static_cast<int>(hitTest), r);
+    if (!decided && static_cast<int>(hitTest) == HTCLIENT) {
+        HCURSOR c = reinterpret_cast<HCURSOR>(GetClassLongPtrW(hwnd, GCLP_HCURSOR));
+        // None, or the application's own: unknown. Nor does the arrow tell: it is every
+        // window's default, also of those that choose their cursor themselves (a
+        // browser page) - their text and link shapes would be undone.
+        decided = cursor_images::systemRoleOf(c, r) && r != CursorRole::Normal;
+    }
+    if (!decided) {
+        // Off the place Windows' rules decided: what the application shows is unknown.
+        if (p->standardRole) {
+            p->standardRole = false;
+            setRole(*p, CursorRole::Normal, nullptr);
+        }
+        return;
+    }
+    p->standardRole = true;
+    setRole(*p, r, hwnd);
 }
 
 // Pointers away from the real cursor cannot know the shape: back to normal once
@@ -1673,7 +1750,7 @@ void Engine::Impl::sampleCursorShape() {
 // seen (a browser page is one window, with text fields and links all over it).
 void Engine::Impl::expireRoles() {
     for (auto& [id, p] : pointers_) {
-        if (p->role == CursorRole::Normal) continue;
+        if (p->role == CursorRole::Normal || p->standardRole) continue;  // standard: queryStandardShapes
         if (p->id == shapeHolder_ && (p->id == hoverOwner_ || p->id == buttonOwner_)) continue;
         const double reach = 12.0 * p->dpi / 96.0;
         HWND w = WindowFromPoint(POINT{roundi(p->pos.x), roundi(p->pos.y)});

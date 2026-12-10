@@ -53,7 +53,7 @@ void MainWindow::buildGlobalBasicPage(HWND p) {
     y += 24;
     chk(tr(L"別のポインタ同士の素早いクリックをダブルクリックにしない"),
         [](auto& g) -> auto& { return g.crossPointerDoubleClickGuard; });
-    chk(tr(L"デバイスのない入力（タッチパッド・リモート操作・他ソフト）を専用ポインタにする"),
+    chk(tr(L"タッチパッドとデバイスのない入力（リモート操作・他ソフト）をそれぞれ専用ポインタにする"),
         [](auto& g) -> auto& { return g.syntheticAsPointer; });
     chk(tr(L"ペン・タッチの接触ごとにポインタを表示する"), [](auto& g) -> auto& { return g.showDigitizerPointers; });
 
@@ -512,6 +512,11 @@ void MainWindow::buildMaintenancePage(HWND p) {
         y += 26;
         backupStatus_ = label(p, L"", 16, y, 540);
         y += 28;
+        bindCheck(G, check(p, tr(L"（ベータ）他の OS の設定ファイルも読み込む"), 16, y, 540),
+                  [](auto& g) -> auto& { return g.crossOsImport; });
+        y += 24;
+        note(p, tr(L"Linux 版で書き出した設定を読み込めるようにします。ポインタごとの設定は引き継がれません。"), 36, y, 520);
+        y += 26;
     }
     {
         FeatureScope fs(*this, {Feature::Diagnostics, Feature::DeviceTest});

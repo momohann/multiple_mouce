@@ -141,7 +141,7 @@ bool iconToImage(HICON icon, Image& out) {
                 } else if (!andBit && xorBit) {
                     out.px[i] = 0xFFFFFFFFu;  // white
                 } else {
-                    // Inverts the screen: drawn light so it takes the pointer colour,
+                    // Inverts the screen: drawn light so it takes the pointer color,
                     // tint() adds a dark outline.
                     out.px[i] = 0xFFFFFFFFu;
                     out.inverting = true;
@@ -212,7 +212,7 @@ void tint(Image& img, const Color& light, const Color& dark) {
         int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
         int mx = std::max({r, g, b});
         int mn = std::min({r, g, b});
-        if (mx > 0 && (mx - mn) * 100 / mx > 25) continue;  // coloured: keep
+        if (mx > 0 && (mx - mn) * 100 / mx > 25) continue;  // colored: keep
         double l = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
         auto mix = [l](uint8_t d, uint8_t li) {
             return static_cast<uint32_t>(std::lround(d * (1.0 - l) + li * l));
@@ -273,6 +273,18 @@ CursorRole roleOf(HCURSOR cursor) {
         if (g_shared[i] && g_shared[i] == cursor) return static_cast<CursorRole>(i);
     }
     return CursorRole::Normal;
+}
+
+bool systemRoleOf(HCURSOR cursor, CursorRole& out) {
+    if (!cursor) return false;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (int i = 0; i < kCursorRoleCount; ++i) {
+        if (g_shared[i] && g_shared[i] == cursor) {
+            out = static_cast<CursorRole>(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 int baseSize() {

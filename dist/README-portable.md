@@ -21,13 +21,14 @@
 
 | ファイル | 内容 |
 |---|---|
-| [`MultiMouse-portable.zip`](MultiMouse-portable.zip) | 下記の本体・英語ファイル・後片付けツール一式 |
+| [`MultiMouse-portable.zip`](MultiMouse-portable.zip) | 下記の本体・英語ファイル・後片付けツール・ライセンス一式 |
 | `MultiMouse.exe` | 本体（全機能入り） |
 | `lang/en.txt` | 英語の表示用ファイル |
 | `tools/` | 後片付けツール。MultiMouse を先に削除してしまったときに使う |
 | `version.json` | 自動更新用の情報 |
 | `SHA256SUMS.txt` | 各ファイルのハッシュ値 |
 | `docs/` | ヘルプと変更履歴 |
+| `LICENSE.txt` | ライセンス（MIT） |
 
 ## 動作環境
 
@@ -36,8 +37,8 @@
 
 ## 使い始める
 
-> [!IMPORTANT]
-> 実機の Windows での動作検証は未実施である。試す前に「[困ったとき](#困ったとき)」の操作を確認しておくこと。
+> [!NOTE]
+> 実機の Windows で動作を確認している。思いどおりに動かないときに備えて、「[困ったとき](#困ったとき)」の操作を先に確認しておくとよい。
 
 1. `MultiMouse-portable.zip` を、自分だけが書き込めるフォルダー（例: `%LOCALAPPDATA%\MultiMouse-portable`）に展開する。
 2. `MultiMouse\MultiMouse.exe` を実行する。

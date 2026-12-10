@@ -576,7 +576,8 @@ constexpr const wchar_t* kPortableFiles[] = {L"MultiMouse.exe",
                                              L"help\\MultiMouse-Help-en.html",
                                              L"tools\\MultiMouse-Cleanup.bat",
                                              L"tools\\MultiMouse-Cleanup.ps1",
-                                             L"README.md"};
+                                             L"README.md",
+                                             L"LICENSE.txt"};
 
 // "--remove-portable <folder> --wait-pid <pid>": run from a temporary copy that Windows
 // deletes when it exits; removes the portable copy's files once the uninstall that

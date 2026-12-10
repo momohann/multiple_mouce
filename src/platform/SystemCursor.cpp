@@ -75,7 +75,7 @@ bool isTransparent(HCURSOR c) {
         for (size_t i = 0; i < px.size() && transparent; ++i) {
             uint32_t rgb = px[i] & 0x00FFFFFF;
             if (isMask) {
-                // Monochrome: AND half must be white, XOR half black. Colour: mask white.
+                // Monochrome: AND half must be white, XOR half black. Color: mask white.
                 bool andPart = ii.hbmColor != nullptr || i < half;
                 if (andPart ? rgb != 0x00FFFFFF : rgb != 0) transparent = false;
             } else if (px[i] != 0) {

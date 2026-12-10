@@ -1,11 +1,10 @@
 // Pointer ballistics (platform independent).
 //
 // Because the app blocks the OS from moving the cursor and positions every pointer
-// itself, it has to reproduce the pointer speed behaviour on its own:
+// itself, it has to reproduce the pointer speed behavior on its own:
 //  * MovementMode::Windows  - the Windows pointer speed slider (1..20) and
 //    "Enhance pointer precision" (EPP) using the SmoothMouseX/YCurve registry
-//    curves. This is an approximation of the Windows 7+ algorithm good enough for
-//    the pointer to "feel" like the system cursor.
+//    curves, computed the way Windows 8 and later do (see windowsEppGain).
 //  * MovementMode::Hardware - counts are used 1:1 so the speed is purely decided by
 //    the DPI stored in the mouse (onboard memory) / its vendor driver.
 //  * MovementMode::Custom   - linear sensitivity with optional linear acceleration.
@@ -40,7 +39,11 @@ struct WindowsCurve {
 double windowsSliderMultiplier(int speed);
 
 // Gain (pixels per count) applied with EPP enabled at a given per-report magnitude.
-double windowsEppGain(double magnitude, int speed, const WindowsCurve& curve);
+// Windows 8 and later: the curve's X is the magnitude / 3.5, and the pointer moves
+//   Y(X) * screenDpi / 120 * slider / 10   pixels,
+// i.e. a gain of (Y / X) * screenDpi / (3.5 * 120) per count (Windows 7 used 150 in
+// place of 120). screenDpi is the system DPI: 96 at 100 % display scaling.
+double windowsEppGain(double magnitude, int speed, const WindowsCurve& curve, double screenDpi = 96.0);
 
 // Windows' cheap vector length approximation used by the EPP code.
 double windowsMagnitude(double dx, double dy);
@@ -50,6 +53,7 @@ struct MotionParams {
     int pointerSpeed = 10;
     bool enhancePrecision = true;
     WindowsCurve curve = WindowsCurve::defaults();
+    double screenDpi = 96.0;  // system DPI (display scaling): EPP depends on it as in Windows
 };
 
 // Gain of a user curve (MovementMode::Curve) at a speed: piecewise linear between

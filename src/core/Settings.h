@@ -25,10 +25,9 @@ enum class DeviceKind {
 const char* toString(DeviceKind k);
 DeviceKind deviceKindFromString(const std::string& s);
 // Digitizer kinds are tracked per contact and are interacted with natively by Windows;
-// the app only draws their pointers.
-inline bool isDigitizer(DeviceKind k) {
-    return k == DeviceKind::Touchscreen || k == DeviceKind::Pen || k == DeviceKind::Touchpad;
-}
+// the app only draws their pointers. A touch pad is not one: it moves a pointer of its
+// own, like a mouse (its contacts are not screen positions).
+inline bool isDigitizer(DeviceKind k) { return k == DeviceKind::Touchscreen || k == DeviceKind::Pen; }
 
 struct Color {
     uint8_t r = 255, g = 255, b = 255, a = 255;
@@ -43,7 +42,7 @@ bool colorFromHex(const std::string& s, Color& out);          // accepts #RGB, #
 // ---------------------------------------------------------------- per pointer
 
 enum class MovementMode {
-    Windows,   // Windows pointer speed / "enhance pointer precision" (driver behaviour)
+    Windows,   // Windows pointer speed / "enhance pointer precision" (driver behavior)
     Hardware,  // 1 device count = 1 pixel: follows the mouse's own (onboard memory) DPI
     Custom,    // custom sensitivity + acceleration
     Curve,     // acceleration curve drawn by the user (separate X / Y possible)
@@ -80,7 +79,7 @@ struct MovementSettings {
 
 // What happens at the outer edges of the allowed displays.
 enum class EdgeMode {
-    Normal,  // stop at the edge (Windows behaviour)
+    Normal,  // stop at the edge (Windows behavior)
     Wrap,    // leave on one side, come back on the opposite side
     Sticky,  // displays "hold" the pointer: crossing to another display needs a push
 };
@@ -95,7 +94,7 @@ struct EdgeSettings {
 // Which displays (monitors) a pointer may use.
 struct DisplaySettings {
     // Monitor ids (see platform/Monitors). Empty = every monitor, i.e. the standard
-    // Windows behaviour of moving across the whole desktop.
+    // Windows behavior of moving across the whole desktop.
     std::vector<std::string> monitors;
     // For absolute devices (pen tablets, touch screens, absolute mice): monitor the
     // device area is mapped to. Empty = Windows' own mapping.
@@ -105,7 +104,7 @@ struct DisplaySettings {
 
 // What a pointer looks like.
 //  * Windows: the Windows pointer scheme (the user's current one), drawn in the
-//    pointer's colour; it follows the state (text, link, resize, busy ...) like the
+//    pointer's color; it follows the state (text, link, resize, busy ...) like the
 //    real Windows cursor.
 //  * Arrow / Circle / Crosshair / Dot: simple shapes that do not change with state.
 // Images chosen per state (AppearanceSettings::images) replace either.
@@ -142,6 +141,11 @@ const char* toString(CursorRole r);
 bool cursorRoleFromString(const std::string& s, CursorRole& out);
 // Value name under HKCU\Control Panel\Cursors ("" for Drag).
 const char* registryName(CursorRole r);
+// The cursor Windows' default handling (DefWindowProc, WM_SETCURSOR) shows for a
+// WM_NCHITTEST result: resize arrows on the borders, the arrow elsewhere outside the
+// client area. False for the client area (the window class's cursor, or the
+// application's own choice) and for HTTRANSPARENT.
+bool hitTestRole(int hitTest, CursorRole& out);
 
 struct CursorImage {
     std::string path;      // PNG / BMP / GIF / CUR / ICO / ANI (first frame); empty = standard
@@ -220,7 +224,7 @@ MouseValues resolve(const WindowsMouseOverrides& o, const MouseValues& system);
 // a tab is an application tab inside it (Settings > System > Multitasking calls
 // them "アプリのタブ"). Displays (monitors) are configured in DisplaySettings.
 enum class WindowTargetMode {
-    Standard,  // Windows behaviour: the window / tab this pointer clicked last
+    Standard,  // Windows behavior: the window / tab this pointer clicked last
     Fixed,     // a window / tab chosen in the settings (matched by the rule below)
 };
 const char* toString(WindowTargetMode m);
@@ -467,6 +471,7 @@ struct GlobalSettings {
     std::string updateLatestVersion;    // version the last check found (shown until updated)
     std::string updateSkipVersion;      // no notification for this version
     int backupKeep = 10;                // automatic backups kept (0 = none)
+    bool crossOsImport = false;         // beta: read settings files of the Linux version
 
     // ---- the look of the settings window
     std::string uiTheme = "light";      // "light" | "dark" | "system" (Windows' app mode)
@@ -480,7 +485,7 @@ struct GlobalSettings {
     std::string ruleFallbackProfile;    // profile when no rule matches ("" = stay)
 };
 
-// A named set of settings (pointers + behaviour). data: {"global": {...}, "pointers": {...}}
+// A named set of settings (pointers + behavior). data: {"global": {...}, "pointers": {...}}
 struct ProfileEntry {
     std::string name;
     json::Value data;
@@ -508,6 +513,11 @@ struct AppConfig {
 
 json::Value toJson(const AppConfig& c);
 AppConfig configFromJson(const json::Value& v);  // tolerant: unknown/missing => defaults
+// The system a settings file was written on: "windows", "linux", or "" when it
+// cannot be told (no "platform" and no devices). Files without "platform" (before
+// 0.6.0) are told by their device keys: the Linux version's start with "linux:".
+std::string settingsPlatform(const json::Value& root);
+inline constexpr const char* kSettingsPlatform = "windows";  // what this version writes
 
 json::Value toJson(const GlobalSettings& g);
 GlobalSettings globalFromJson(const json::Value& v);
@@ -515,7 +525,7 @@ GlobalSettings globalFromJson(const json::Value& v);
 json::Value toJson(const PointerSettings& p);
 PointerSettings pointerFromJson(const json::Value& v);
 
-// Default settings for a newly seen pointer. `index` picks a distinct colour.
+// Default settings for a newly seen pointer. `index` picks a distinct color.
 PointerSettings makeDefaultPointer(int index, DeviceKind kind, const std::string& product);
 Color paletteColor(int index);
 

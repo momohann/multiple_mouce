@@ -237,15 +237,18 @@ std::vector<RawDeviceInfo> enumerateRawDevices() {
 
 bool registerRawInput(HWND hwnd) {
     const DWORD flags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
-    // Touch pads are deliberately not registered: their movement already arrives as
-    // mouse input, and their contact coordinates are not screen positions.
-    RAWINPUTDEVICE rid[5] = {
+    // A touch pad's movement arrives as mouse input without a device; its own reports
+    // (read only, Windows goes on handling the pad) tell that this input is the pad's.
+    RAWINPUTDEVICE rid[6] = {
         {kPageGeneric, kUsageMouse, flags, hwnd},
         {kPageGeneric, kUsageKeyboard, flags, hwnd},
         {kPageDigitizer, kUsagePen, flags, hwnd},
         {kPageDigitizer, kUsageTouchScreen, flags, hwnd},
         {kPageDigitizer, kUsageDigitizerGeneric, flags, hwnd},
+        {kPageDigitizer, kUsageTouchPad, flags, hwnd},
     };
+    if (RegisterRawInputDevices(rid, 6, sizeof(RAWINPUTDEVICE))) return true;
+    logf("RegisterRawInputDevices(all) failed: %lu; retrying without the touch pad", GetLastError());
     if (RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE))) return true;
     logf("RegisterRawInputDevices(all) failed: %lu; retrying without digitizers", GetLastError());
     // Mouse + keyboard are essential; digitizers are optional.
@@ -253,14 +256,15 @@ bool registerRawInput(HWND hwnd) {
 }
 
 void unregisterRawInput() {
-    RAWINPUTDEVICE rid[5] = {
+    RAWINPUTDEVICE rid[6] = {
         {kPageGeneric, kUsageMouse, RIDEV_REMOVE, nullptr},
         {kPageGeneric, kUsageKeyboard, RIDEV_REMOVE, nullptr},
         {kPageDigitizer, kUsagePen, RIDEV_REMOVE, nullptr},
         {kPageDigitizer, kUsageTouchScreen, RIDEV_REMOVE, nullptr},
         {kPageDigitizer, kUsageDigitizerGeneric, RIDEV_REMOVE, nullptr},
+        {kPageDigitizer, kUsageTouchPad, RIDEV_REMOVE, nullptr},
     };
-    RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE));
+    for (const RAWINPUTDEVICE& r : rid) RegisterRawInputDevices(&r, 1, sizeof(RAWINPUTDEVICE));
 }
 
 }  // namespace mm
