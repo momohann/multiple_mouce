@@ -17,7 +17,7 @@ MultiMouse gives every mouse connected to the computer its own pointer, so each 
 3. Pick a pointer in the list and set it up on the pages on the right. Changes apply and are saved at once.
 4. MultiMouse keeps running after the settings window closes. To end it, choose "Quit" in the tray menu.
 
-> MultiMouse does not run in a Wayland session. Choose an "Xorg" or "X11" session on the login screen.
+> MultiMouse does not run in a Wayland session. See "Requirements" for how to use an X11 (Xorg) session.
 
 # If something goes wrong <!-- first -->
 
@@ -46,7 +46,7 @@ MultiMouse gives every mouse connected to the computer its own pointer, so each 
 | Help | Opens this help (`F1`). |
 | Pages on the right | Switch pages with the tabs at the top (`Ctrl+PageUp` / `Ctrl+PageDown`). |
 
-The grey text below a setting explains it.
+The gray text below a setting explains it.
 
 # Pointer settings <!-- pointer -->
 
@@ -58,7 +58,7 @@ These pages appear when a pointer is selected in the list. Their settings apply 
 - **Use this device with MultiMouse**: when off, the device goes back to being a normal mouse that moves the system pointer.
 - **Device**: product name, kind and device key (the identifier the settings are tied to).
 - **Make this mouse the main one**: picks the mouse that moves the system pointer. Takes effect after a restart or when the device is plugged in again.
-- Touchpads, touch screens and pens move the system pointer, as on Windows.
+- A touchpad has a pointer of its own, like a mouse. Touch screens and pens move the system pointer, as on Windows.
 
 ## Movement
 
@@ -88,13 +88,13 @@ These pages appear when a pointer is selected in the list. Their settings apply 
 
 ## Appearance
 
-- The system cursor stays as it is, and each pointer gets a mark in its colour next to it (when there are two or more pointers).
-- **Mark shape** (coloured dot beside the cursor, arrow, circle, crosshair, dot), **colour, outline colour, size, opacity**, always show the name.
-- **Pen**: size by pressure, and the look and colour of the eraser end.
+- The system cursor stays as it is, and each pointer gets a mark in its color next to it (when there are two or more pointers).
+- **Mark shape** (colored dot beside the cursor, arrow, circle, crosshair, dot), **color, outline color, size, opacity**, always show the name.
+- **Pen**: size by pressure, and the look and color of the eraser end.
 
 ## Highlight
 
-Choose the colour, radius and width of a ring or halo, and when it shows (always, a ripple on click, when moved after resting). All are off by default.
+Choose the color, radius and width of a ring or halo, and when it shows (always, a ripple on click, when moved after resting). All are off by default.
 
 ## Assist
 
@@ -141,7 +141,7 @@ There are three ways to start: map "Auto click while held" or "Auto click on/off
 | `down left` ... `up left` | Hold down / release (drag). Released automatically when stopped. |
 | `move 500 300` | Move to that screen position (pixels) |
 | `moveby 50 0` | Move from the current position |
-| `center` / `return` | Move to the centre of the monitor / back to where the macro started |
+| `center` / `return` | Move to the center of the monitor / back to where the macro started |
 | `wheel 3` / `wheel -3` / `hwheel 2` | Turn the wheel up / down / sideways (notches) |
 | `keys Ctrl+C` | Send keys to the front window |
 | `text Hello` | Type text |
@@ -183,7 +183,7 @@ See "Settings window look".
 
 ## Features
 
-Turn features on or off. A feature that is off is hidden in the settings and does nothing. Features Linux cannot provide are grey and cannot be chosen.
+Turn features on or off. A feature that is off is hidden in the settings and does nothing. Features Linux cannot provide are gray and cannot be chosen.
 
 ## Presentation
 
@@ -240,9 +240,30 @@ Click the MultiMouse icon in the panel, or press `Ctrl+Alt+Shift+M`.
 - **One pointer per device**: the several inputs of one mouse (macro buttons, a keyboard function and so on) share one pointer.
 - **USB hubs**: separate mice on the same hub get separate pointers.
 - **Several mice on one receiver** (Logitech Unifying and the like): Linux shows each mouse as its own device, so each gets its own pointer.
-- **Main**: the first mouse moved (or the one chosen as main) moves the system pointer. Touchpads, touch screens and pens move the system pointer too.
+- **Main**: the first mouse moved (or the one chosen as main) moves the system pointer. Touch screens and pens move the system pointer too. A touchpad counts as a mouse.
 - The pointer of an unplugged mouse is removed after 10 minutes. Plugging it in before then brings back the same pointer.
 - Settings follow a mouse that is plugged into another USB port.
+
+# Requirements <!-- requirements -->
+
+| Item | Requirement |
+|---|---|
+| OS | Linux. Made mainly for Ubuntu and Debian (Fedora and Arch are expected to work) |
+| Session | X11 (Xorg). Wayland is not supported |
+| Python | 3.9 or later |
+| Packages | GTK 3 for Python and the X libraries. The installer checks them and, after asking, installs what is missing (needs the administrator password) |
+
+## Using an X11 session
+
+| System | How |
+|---|---|
+| Ubuntu 24.04 LTS | On the login screen choose your name, then "Ubuntu on Xorg" with the gear at the bottom right, and log in |
+| Ubuntu 25.10 or later (including 26.04 LTS) | The standard desktop (GNOME) has no X11 session. Install Xfce with `sudo apt install xubuntu-desktop` and choose the Xfce session on the login screen, or use Xubuntu from the start |
+| Kubuntu 25.10 or later | Install `sudo apt install plasma-session-x11` and choose the X11 session on the login screen |
+| Debian 12 and 13 (GNOME) | Choose "GNOME on Xorg" with the gear on the login screen |
+| Xubuntu, Linux Mint (Cinnamon, MATE, Xfce) | X11 by default: nothing to change |
+
+To see the type of the current session, run `echo $XDG_SESSION_TYPE` in a terminal (`x11` works).
 
 # Linux limitations <!-- linux -->
 
@@ -253,11 +274,11 @@ The Linux version uses the same settings file format and features as the Windows
 | Wayland | Not supported. An X11 (Xorg) session is needed. |
 | Pointers on the lock and login screens, helper service, administrator windows | Not available. The lock and login screens do not separate pointers. |
 | Tab level targets, settings for when an application hides the cursor | Not available. Pointers work per window. |
-| Cursor images per state, drawing the Windows pointer shape in colour | Not available. A coloured mark appears next to the system cursor. |
+| Cursor images per state, drawing the Windows pointer shape in color | Not available. A colored mark appears next to the system cursor. |
 | Per-pointer double-click speed, scroll lines and pointer trails | Not available (in X11 these are application settings). |
 | A touch pointer per finger, sending simultaneous use as touch | Not available. Touch moves the system pointer. |
 | Hiding from screen capture, real cursor owner indicator | Not available. Every pointer is a real pointer, so no owner indicator is needed. |
-| Annotation, spotlight, pointer marks | Need window compositing. Without it the marks are small coloured dots and annotation and the spotlight are unavailable. |
+| Annotation, spotlight, pointer marks | Need window compositing. Without it the marks are small colored dots and annotation and the spotlight are unavailable. |
 
 Some applications may behave oddly when several pointers are used at once, because many X11 applications assume a single pointer.
 
@@ -267,12 +288,14 @@ Some applications may behave oddly when several pointers are used at once, becau
 |---|---|
 | The mouse does not move as expected | Turn it off with `Ctrl+Alt+Shift+F12` and fix the settings, or start with `Shift` held (safe mode). |
 | A mouse stopped working or a setting stays changed | Run `multimouse --restore` in a terminal. If that does not help, log out and in again. |
-| "Does not run on Wayland" at start | Choose an X11 (Xorg) session on the login screen. |
+| "Does not run in a Wayland session" at start | Log in again with an X11 (Xorg) session. See "Requirements" for how. |
+| The installer says to install the required packages | Install them with the commands shown, or run it again in a terminal and answer "Y". |
 | "MultiMouse cannot start because these were not found" at start | Run `sh MultiMouse-Linux-Setup.sh --check` (with the zip: `./install.sh --check` in the extracted folder) and install the packages it shows. |
 | No icon in the panel | Install an AppIndicator extension (on GNOME, "AppIndicator and KStatusNotifierItem Support"), or open the menu with `Ctrl+Alt+Shift+M`. |
 | Annotation and spotlight are unavailable | Turn on window compositing in the desktop. |
 | A hotkey does nothing | "Basics" in the global settings lists keys that could not be registered. Choose another key. |
-| The gamepad does not work | Reading `/dev/input/js*` needs permission (in many systems, the `input` group). |
+| The gamepad does not work | Turn on "Use gamepads as pointers" in the global settings, Devices. On distributions without systemd, membership of the `input` group may be needed. |
+| The magnifier makes things slow | While shown, the magnifier keeps reading the screen. Make it smaller in the global settings, Presentation, or close it when done. |
 | Cause unknown | Use "Save diagnostic report..." under "Maintenance" and attach the zip to your question. |
 
 # Uninstalling <!-- uninstall -->

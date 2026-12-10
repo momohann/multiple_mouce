@@ -22,21 +22,21 @@ class Tracker:
         self.active = False
         self.strokes = ""
         self.path = []
-        self.travelled = 0.0
+        self.traveled = 0.0
 
     def begin(self, x, y):
         self.active = True
         self.anchor = (x, y)
         self.last = (x, y)
         self.strokes = ""
-        self.travelled = 0.0
+        self.traveled = 0.0
         self.path = [(x, y)]
 
     def add(self, x, y, min_stroke):
-        """True when a new stroke was recognised."""
+        """True when a new stroke was recognized."""
         if not self.active:
             return False
-        self.travelled += math.hypot(x - self.last[0], y - self.last[1])
+        self.traveled += math.hypot(x - self.last[0], y - self.last[1])
         self.last = (x, y)
         if len(self.path) < MAX_PATH:
             self.path.append((x, y))

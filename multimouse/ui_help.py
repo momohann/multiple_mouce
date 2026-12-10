@@ -5,7 +5,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
-from . import help_doc, i18n  # noqa: E402
+from . import appicon, help_doc, i18n  # noqa: E402
 from .i18n import T  # noqa: E402
 
 
@@ -14,7 +14,11 @@ class HelpWindow(Gtk.Window):
         super().__init__(title=T("MultiMouse - ヘルプ"))
         self.app = app
         self.set_default_size(900, 640)
-        self.set_icon_name("help-browser")
+        icons = appicon.window_icons()
+        if icons:
+            self.set_icon_list(icons)
+        else:
+            self.set_icon_name("help-browser")
         self.connect("destroy", lambda *_: setattr(app, "help_win", None))
         self.connect("key-press-event", self._key)
         self.topics = help_doc.load("en" if i18n.english() else "ja")

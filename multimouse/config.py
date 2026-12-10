@@ -163,6 +163,7 @@ def global_defaults():
         "updateLatestVersion": "",
         "updateSkipVersion": "",
         "backupKeep": 10,
+        "crossOsImport": False,  # beta: read settings files of the Windows version
         "uiTheme": "light",
         "uiScale": 100,
         "uiSpacing": 120,
@@ -351,10 +352,42 @@ def make_default_pointer(index, kind, product):
     return p
 
 
+PLATFORM = "linux"  # what this version writes into its settings files
+
+
+def settings_platform(root):
+    """The system a settings file was written on: "windows", "linux", or "" when it
+    cannot be told. Files without "platform" (before 0.6.0) are told by their device
+    keys: the Linux version's start with "linux:"."""
+    if not isinstance(root, dict):
+        return ""
+    p = root.get("platform")
+    if p in ("windows", "linux"):
+        return p
+    pointers = root.get("pointers") if isinstance(root.get("pointers"), dict) else {}
+    if any(isinstance(k, str) and k.startswith("linux:") for k in pointers):
+        return "linux"
+    return "windows" if pointers else ""
+
+
+def macro_counts(cfg):
+    """(macros, macros that press keys or type text) in a configuration."""
+    from . import macro
+    total = typing = 0
+    for p in cfg["pointers"].values():
+        for m in p["macro"]["macros"]:
+            total += 1
+            r = macro.parse(m.get("script", ""))
+            if any(s.op in ("keys", "text") for s in r.steps):
+                typing += 1
+    return total, typing
+
+
 def normalize_config(root):
     root = root if isinstance(root, dict) else {}
     out = dict(root)
     out["version"] = CONFIG_VERSION
+    out["platform"] = PLATFORM
     out["global"] = normalize_global(root.get("global"))
     pointers = root.get("pointers")
     out["pointers"] = {k: normalize_pointer(v) for k, v in (pointers.items() if isinstance(pointers, dict) else [])
@@ -390,7 +423,7 @@ FEATURES = [
     ("gestures", "pointer", "マウスジェスチャー", "Mouse gestures", True),
     ("scroll-invert", "pointer", "スクロールの反転", "Scroll inversion", True),
     ("autoscroll", "pointer", "自動スクロール", "Autoscroll", True),
-    ("screen-edges", "pointer", "画面端の動作", "Screen edge behaviour", True),
+    ("screen-edges", "pointer", "画面端の動作", "Screen edge behavior", True),
     ("curve-editor", "pointer", "加速カーブの編集", "Acceleration curve editor", True),
     ("gather", "pointer", "ポインタを集める・呼び出す", "Gather and summon pointers", True),
     ("view-only", "collaboration", "見るだけのポインタ", "View-only pointers", True),
@@ -478,7 +511,7 @@ def software_movement(p):
 # ---------------------------------------------------------------- profiles
 
 PROFILE_GLOBAL_KEYS = [
-    # behaviour that belongs to a profile (not maintenance, window look or the profile list)
+    # behavior that belongs to a profile (not maintenance, window look or the profile list)
     "enabled", "interaction", "hoverStickyMs", "alwaysShowNames", "showUnusedDevices",
     "disabledFeatures", "toggleHotkey", "highlightHotkey", "identifyHotkey", "menuHotkey",
     "gatherHotkey", "annotateHotkey", "spotlightHotkey", "magnifierHotkey", "lockOthersHotkey",
@@ -623,5 +656,10 @@ class Store:
 
     @staticmethod
     def read_file(path):
+        return normalize_config(Store.read_raw(path))
+
+    @staticmethod
+    def read_raw(path):
+        """The file's JSON as it is (for settings_platform), not yet checked."""
         with open(path, encoding="utf-8") as f:
-            return normalize_config(json.load(f))
+            return json.load(f)

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from . import VERSION, config, deps, i18n, maintenance
+from . import VERSION, appicon, config, deps, i18n, maintenance
 from .i18n import T
 
 log = maintenance.log
@@ -45,7 +45,7 @@ def notify(title, text):
     log.info("%s: %s", title, text)
     if shutil.which("notify-send"):
         try:
-            subprocess.Popen(["notify-send", "-a", "MultiMouse", "-i", "input-mouse", title, text],
+            subprocess.Popen(["notify-send", "-a", "MultiMouse", "-i", appicon.path(64) or "input-mouse", title, text],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
@@ -84,7 +84,10 @@ def check_session():
     if not os.environ.get("DISPLAY"):
         return T("X11 の画面に接続できません（DISPLAY が設定されていません）。")
     if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or os.environ.get("WAYLAND_DISPLAY"):
-        return T("Wayland のセッションでは動作しません。ログイン画面で「Xorg」「X11」のセッションを選んでください。")
+        return T("Wayland のセッションでは動作しません。X11（Xorg）のセッションでログインし直してください。\n"
+                 "Ubuntu 24.04: ログイン画面の歯車から「Ubuntu on Xorg」を選ぶ。\n"
+                 "Ubuntu 25.10 以降: 標準のデスクトップ（GNOME）は X11 で動かないため、Xfce などを入れて"
+                 "（sudo apt install xubuntu-desktop）ログイン画面で選ぶ。\n詳しくはヘルプの「動作環境」を参照。")
     parts = deps.missing()
     if parts:
         return T("次のものが見つからないため、開始できません: %1\n入れ方は「install.sh --check」で確認できます。",
@@ -196,7 +199,8 @@ class App:
         self.tray = Tray(self)
         GLib.io_add_watch(self.engine.fileno(), GLib.PRIORITY_HIGH, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
                           self._on_x)
-        GLib.timeout_add(15, self._tick)
+        self.tick_fast = True
+        self.tick_id = GLib.timeout_add(self.TICK_MS, self._tick)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_signal)
         self._listen()
@@ -226,9 +230,10 @@ class App:
                 self.store.backup(g["backupKeep"])
             except OSError:
                 pass
-        if not self.safe_mode and config.feature_on(g, "updates") and g["updateAutoCheck"] \
-                and time.time() - g["updateLastCheck"] > 6 * 3600:
-            self.check_update(quiet=True)
+        self._auto_update()
+        # Like the Windows version: every half hour, check when due (every 6 hours,
+        # an hour after a failed check) and announce what was held back.
+        self.GLib.timeout_add_seconds(30 * 60, self._auto_update)
         if config.feature_on(g, "app-profiles"):
             w = self.engine.x.active_window() if self.engine and self.engine.x else 0
             if w:
@@ -280,7 +285,12 @@ class App:
             log.error("X connection lost")
             self.quit()
             return False
+        if not self.engine.idle():
+            self.wake()
         return True
+
+    TICK_MS = 15        # while something happens
+    IDLE_TICK_MS = 500  # nothing to do: as the Windows version, no busy timer when idle
 
     def _tick(self):
         if self.engine and self.engine.x:
@@ -288,7 +298,23 @@ class App:
                 self.engine.tick()
             except Exception:
                 log.exception("tick")
-        return not self.quitting
+        if self.quitting:
+            return False
+        idle = bool(self.engine) and self.engine.idle()
+        if idle == self.tick_fast:  # change of pace
+            self.tick_fast = not idle
+            self.tick_id = self.GLib.timeout_add(self.TICK_MS if self.tick_fast else self.IDLE_TICK_MS, self._tick)
+            return False
+        return True
+
+    def wake(self):
+        """Input arrived: back to the quick pace at once."""
+        if not self.tick_fast and not self.quitting:
+            self.GLib.source_remove(self.tick_id)
+            self.tick_fast = True
+            self.tick_id = self.GLib.timeout_add(self.TICK_MS, self._tick)
+        if self.overlay:
+            self.overlay.wake()
 
     def _on_signal(self):
         self.quit()
@@ -394,6 +420,32 @@ class App:
         self.devtest_win.present()
 
     # ------------------------------------------------------------------ update
+    AUTO_CHECK_SECONDS = 6 * 3600  # GitHub allows 60 unauthenticated API calls an hour
+
+    def _auto_update(self):
+        g = self.cfg["global"]
+        if not self.safe_mode and config.feature_on(g, "updates") and g["updateAutoCheck"]:
+            last = g["updateLastCheck"]
+            if not (0 <= time.time() - last < self.AUTO_CHECK_SECONDS):
+                self.check_update(quiet=True)
+            else:
+                self._announce_update()
+        return True
+
+    def _announce_update(self):
+        """Once per version and run, none for a version the user chose to skip, and not
+        while a program fills the screen (a game, a presentation): then later."""
+        g = self.cfg["global"]
+        latest = g["updateLatestVersion"]
+        if not latest or not maintenance.newer(latest, VERSION) or latest == g["updateSkipVersion"]:
+            return
+        if latest == getattr(self, "announced", "") or not config.feature_on(g, "updates"):
+            return
+        if self.engine and self.engine.x and self.engine.x.active_window_fullscreen():
+            return
+        self.announced = latest
+        notify("MultiMouse", T("新しいバージョン %1 があります。設定の「メンテナンス」から更新できます。", latest))
+
     def check_update(self, quiet=False, done=None):
         g = self.cfg["global"]
 
@@ -412,6 +464,10 @@ class App:
         g = self.cfg["global"]
         if err is not None:
             log.warning("update check failed: %s", err)
+            if quiet:
+                # Offline at the start, for instance: try again in about an hour, quietly.
+                g["updateLastCheck"] = maintenance.now_unix() - self.AUTO_CHECK_SECONDS + 3600
+                self.schedule_save()
             if done:
                 done(None, err)
             return False
@@ -419,8 +475,8 @@ class App:
         latest = info["version"]
         g["updateLatestVersion"] = latest if maintenance.newer(latest, VERSION) else ""
         self.schedule_save()
-        if maintenance.newer(latest, VERSION) and latest != g["updateSkipVersion"] and quiet:
-            notify("MultiMouse", T("新しいバージョン %1 があります。設定の「メンテナンス」から更新できます。", latest))
+        if quiet:
+            self._announce_update()
         if self.tray:
             self.tray.rebuild()
         if done:
@@ -469,7 +525,8 @@ class App:
             self.settings_win.refresh_pointers()
 
     def moved(self, p):
-        pass
+        if self.overlay:
+            self.overlay.wake()
 
     def flash(self, p):
         if self.overlay:

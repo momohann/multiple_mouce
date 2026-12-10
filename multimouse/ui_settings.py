@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from . import VERSION, config, gesture, i18n, macro, maintenance, sound  # noqa: E402
+from . import VERSION, appicon, config, gesture, i18n, macro, maintenance, sound  # noqa: E402
 from .i18n import T  # noqa: E402
 from .ui_curve import CurveEditor  # noqa: E402
 from .ui_kit import Page, ask, ask_text, choose_file, message  # noqa: E402
@@ -63,7 +63,11 @@ class SettingsWindow(Gtk.Window):
         self.global_tab = 0
         self.pointer_tab = 0
         self.set_default_size(1040, 720)
-        self.set_icon_name("input-mouse")
+        icons = appicon.window_icons()
+        if icons:
+            self.set_icon_list(icons)
+        else:
+            self.set_icon_name("input-mouse")
         self.connect("destroy", lambda *_: app.settings_closed())
         self.connect("key-press-event", self._key)
         self._css = Gtk.CssProvider()
@@ -381,8 +385,8 @@ class SettingsWindow(Gtk.Window):
         pg.row(T("種類"), Gtk.Label(label=T(KIND_NAMES.get(p["kind"], "不明")), xalign=0))
         pg.row(T("デバイスキー"), Gtk.Label(label=key, xalign=0, selectable=True))
         ptr = self._pointer()
-        if ptr and ptr.kind in ("touchpad", "touchscreen", "pen"):
-            pg.note(T("タッチパッド・タッチ・ペンはシステムのポインタをそのまま動かします（Windows 版と同じ）。"
+        if ptr and ptr.kind in ("touchscreen", "pen"):
+            pg.note(T("タッチ・ペンはシステムのポインタをそのまま動かします（Windows 版と同じ）。"
                       "ここでは表示と割り当てだけを設定します。"))
         main = Gtk.CheckButton(label=T("このマウスをメイン（システムのポインタ）にする"))
         main.set_active(self.cfg["global"]["mainDevice"] == key)
@@ -923,7 +927,8 @@ class SettingsWindow(Gtk.Window):
             pg.spin(T("明るい部分の半径"), g, "spotlightRadius", 40, 800, 10, unit="px")
             pg.spin(T("周りの暗さ"), g, "spotlightDim", 10, 95, 5, unit="%")
             pg.section(T("拡大鏡"))
-            pg.hotkey(T("ホットキー"), g, "magnifierHotkey", engine=e)
+            pg.hotkey(T("ホットキー"), g, "magnifierHotkey",
+                      T("注意: 表示中は画面を読み取り続けるため、古い PC では動きが重くなることがあります。"), engine=e)
             pg.spin(T("倍率"), g, "magnifierZoom", 125, 800, 25, unit="%")
             pg.spin(T("大きさ"), g, "magnifierSize", 100, 800, 10, unit="px")
         if self._feature("priority"):
@@ -957,6 +962,8 @@ class SettingsWindow(Gtk.Window):
             pg.section(T("ゲームパッド"))
             pg.check(T("ゲームパッドをポインタとして使う"), g, "gamepadEnabled",
                      T("左スティックで移動、右スティックでスクロール、A 左・B 右・X 中・LB 戻る・RB 進む。"))
+            pg.note(T("注意: ゲームの操作中もポインタが動きます。ゲームで使うときはオフにしてください。"
+                      "systemd を使わないディストリビューションでは、コントローラーを読むために input グループへの参加が必要なことがあります。"))
             pg.spin(T("速さ"), g, "gamepadSpeed", 0.1, 5, 0.1, 1, unit="×")
             pg.spin(T("スティックの遊び"), g, "gamepadDeadzone", 0, 80, 1, unit="%")
         if self._feature("keyboard-pairing"):
@@ -1132,6 +1139,8 @@ class SettingsWindow(Gtk.Window):
             pg.spin(T("自動バックアップを残す数"), g, "backupKeep", 0, 100, 1, desc=T("起動時に変更があれば保存します。0 は保存しません。"))
             pg.buttons((T("今すぐバックアップ"), self._backup_now), (T("バックアップから復元…"), self._restore_backup),
                        (T("書き出し…"), self._export), (T("読み込み…"), self._import))
+            pg.check(T("（ベータ）他の OS の設定ファイルも読み込む"), g, "crossOsImport",
+                     desc=T("Windows 版で書き出した設定を読み込めるようにします。ポインタごとの設定は引き継がれません。"))
         if self._feature("diagnostics"):
             pg.section(T("診断レポート"))
             pg.buttons((T("診断レポートを保存…"), self._diagnostics))
@@ -1181,11 +1190,31 @@ class SettingsWindow(Gtk.Window):
         path = choose_file(self, T("設定の読み込み"), patterns=[("JSON", ["*.json"])])
         if path:
             try:
-                cfg = config.Store.read_file(path)
+                raw = config.Store.read_raw(path)
+                cfg = config.normalize_config(raw)
             except (OSError, ValueError) as e:
                 message(self, T("読み込めませんでした: %1", e))
                 return
-            if ask(self, T("今の設定を読み込んだ設定で置き換えますか？"), T("今の設定は自動でバックアップされます。")):
+            # A file of the Windows version: its devices have other names there, so its
+            # pointer settings find no device here. Reading one is a beta feature.
+            other_os = config.settings_platform(raw) == "windows"
+            if other_os and not self.cfg["global"]["crossOsImport"]:
+                message(self, T("これは Windows 版の設定ファイルです。"),
+                        T("他の OS の設定ファイルの読み込みはベータ機能で、今はオフです。使うときは「メンテナンス」ページの"
+                          "「（ベータ）他の OS の設定ファイルも読み込む」をオンにしてください。"))
+                return
+            detail = [T("今の設定は自動でバックアップされます。")]
+            if other_os:
+                detail.append(T("（ベータ）Windows 版の設定ファイルです。全体の設定は引き継がれますが、ポインタごとの設定は"
+                                "機器の名前が OS ごとに違うため、この PC のマウスには当てはまりません。"))
+            # Macros in a file from someone else can type into other programs: say so first
+            # (as the Windows version does).
+            macros, typing = config.macro_counts(cfg)
+            if macros:
+                detail.append(T("このファイルにはマクロが %1 個あり、そのうち %2 個はキー操作や文字の入力を送ります。"
+                                "他の人から受け取ったファイルなら、読み込んだ後に「自動操作」ページで手順を確認してください。",
+                                macros, typing))
+            if ask(self, T("今の設定を読み込んだ設定で置き換えますか？"), "\n\n".join(detail)):
                 self.app.store.backup(max(1, self.cfg["global"]["backupKeep"]), force=True)
                 self.app.replace_config(cfg)
 

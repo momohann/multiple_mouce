@@ -2,11 +2,15 @@
 # MultiMouse for Linux: install for the current user, or remove it.
 #
 #   ./install.sh                      install (or update) into ~/.local/share/multimouse
+#   ./install.sh --yes                the same, installing missing packages without asking first
+#   ./install.sh --no-deps            the same, never installing packages (only listing them)
 #   ./install.sh --uninstall          remove it and undo its changes to the input devices
 #   ./install.sh --uninstall --purge  also delete the settings, logs and cache
 #   ./install.sh --check              only check that the required packages are present
 #
-# Nothing is installed system wide and root is never needed.
+# MultiMouse itself goes into your home folder. Only missing system packages
+# (GTK for Python and a few X libraries) are installed with the system's package
+# manager, after asking, which needs the administrator password (sudo or pkexec).
 
 set -eu
 
@@ -18,7 +22,10 @@ CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 DEST=$DATA_HOME/multimouse
 BIN=$HOME/.local/bin/multimouse
 APPS=$DATA_HOME/applications
-PYTHON=${PYTHON:-python3}
+# The system's Python by default: the packages installed below are for it (not for pyenv, conda ...).
+if [ -z "${PYTHON:-}" ]; then
+    if [ -x /usr/bin/python3 ]; then PYTHON=/usr/bin/python3; else PYTHON=python3; fi
+fi
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -31,13 +38,83 @@ msg() {  # msg "Japanese" "English"
     if ja; then say "$1"; else say "$2"; fi
 }
 
+# The packages MultiMouse needs, for the package manager of this system (Debian / Ubuntu first).
+# Sets PM (apt, dnf, pacman or "") and PKGS.
+package_plan() {
+    PM=""
+    PKGS=""
+    if command -v apt-get >/dev/null 2>&1; then
+        PM=apt
+        PKGS="python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libxi6 libxtst6 libxfixes3 libxrandr2"
+    elif command -v dnf >/dev/null 2>&1; then
+        PM=dnf
+        PKGS="python3 python3-gobject python3-cairo gtk3 libayatana-appindicator-gtk3 libXi libXtst libXfixes libXrandr"
+    elif command -v pacman >/dev/null 2>&1; then
+        PM=pacman
+        PKGS="python python-gobject python-cairo gtk3 libayatana-appindicator libxi libxtst libxfixes libxrandr"
+    fi
+}
+
+show_package_commands() {
+    msg "必要なパッケージを入れてから、もう一度実行してください:" "Install the required packages, then run this again:"
+    say "  Debian / Ubuntu: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libxi6 libxtst6 libxfixes3 libxrandr2"
+    say "  Fedora:          sudo dnf install python3-gobject python3-cairo gtk3 libayatana-appindicator-gtk3 libXi libXtst libXfixes libXrandr"
+    say "  Arch:            sudo pacman -S python-gobject python-cairo gtk3 libayatana-appindicator libxi libxtst libxfixes libxrandr"
+}
+
+# Runs "$@" as root: directly when already root, else with sudo (in a terminal) or pkexec (a password window).
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1 && { [ -t 0 ] || sudo -n true 2>/dev/null; }; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        pkexec "$@"
+    else
+        return 127
+    fi
+}
+
+# Installs the missing packages after asking (yes=1: without asking). Returns non-zero when nothing was installed.
+install_packages() {
+    yes=$1
+    package_plan
+    if [ -z "$PM" ]; then
+        msg "このシステムのパッケージ管理を判別できないため、自動では入れられません。"             "The package manager of this system is not known, so nothing can be installed automatically."
+        return 1
+    fi
+    msg "MultiMouse に必要なパッケージを、システムのパッケージ管理（$PM）で入れます:"         "MultiMouse needs these packages, installed with the system's package manager ($PM):"
+    say "  $PKGS"
+    if [ "$yes" -ne 1 ]; then
+        if [ ! -t 0 ]; then
+            msg "（確認できないため入れません。入れるときは --yes を付けて実行してください）"                 "(Not installed: there is no terminal to ask in. Run this again with --yes to install them.)"
+            return 1
+        fi
+        if ja; then printf '%s' "入れますか？ 管理者のパスワードを求められます。[Y/n] "
+        else printf '%s' "Install them? The administrator password is asked for. [Y/n] "; fi
+        read -r answer || answer=n
+        case $answer in ""|[Yy]*) ;; *) return 1 ;; esac
+    fi
+    case $PM in
+        # stale package lists are refreshed only when the first try fails
+        apt) as_root sh -c "apt-get install -y --no-install-recommends $PKGS || { apt-get update && apt-get install -y --no-install-recommends $PKGS; }" ;;
+        dnf) as_root dnf install -y $PKGS ;;
+        pacman) as_root pacman -S --needed --noconfirm $PKGS ;;
+    esac
+    rc=$?
+    if [ "$rc" -eq 127 ]; then
+        msg "管理者として実行する方法（sudo か pkexec）がありません。" "There is no way to run as administrator (sudo or pkexec)."
+    fi
+    return "$rc"
+}
+
 check() {
     missing=0
     if ! command -v "$PYTHON" >/dev/null 2>&1; then
         msg "Python 3 が見つかりません。" "Python 3 was not found."
         missing=1
-    elif ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 8))'; then
-        msg "Python 3.8 以降が必要です。" "Python 3.8 or later is needed."
+    elif ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
+        msg "Python 3.9 以降が必要です。" "Python 3.9 or later is needed."
         missing=1
     elif ! parts=$("$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); from multimouse import deps; sys.exit(deps.main())' "$SRC" 2>/dev/null); then
         # the same check as when MultiMouse starts (multimouse/deps.py)
@@ -46,10 +123,7 @@ check() {
         missing=1
     fi
     if [ "$missing" -ne 0 ]; then
-        msg "必要なパッケージを入れてから、もう一度実行してください:" "Install the required packages, then run this again:"
-        say "  Debian / Ubuntu: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libxi6 libxtst6 libxfixes3 libxrandr2"
-        say "  Fedora:          sudo dnf install python3-gobject python3-cairo gtk3 libayatana-appindicator-gtk3 libXi libXtst libXfixes libXrandr"
-        say "  Arch:            sudo pacman -S python-gobject python-cairo gtk3 libayatana-appindicator libxi libxtst libxfixes libxrandr"
+        [ "${1:-}" = quiet ] || show_package_commands
         return 1
     fi
     if ! "$PYTHON" -c 'import gi
@@ -63,6 +137,10 @@ except ValueError:
     if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
         msg "注意: 今は Wayland のセッションです。MultiMouse は X11（Xorg）のセッションでだけ動きます。" \
             "Note: this is a Wayland session. MultiMouse runs only in an X11 (Xorg) session."
+        msg "  Ubuntu 24.04: ログイン画面の歯車から「Ubuntu on Xorg」を選んでログインし直す。" \
+            "  Ubuntu 24.04: choose \"Ubuntu on Xorg\" with the gear on the login screen, then log in again."
+        msg "  Ubuntu 25.10 以降: GNOME は X11 で動かないため、Xfce などを入れてログイン画面で選ぶ（sudo apt install xubuntu-desktop）。" \
+            "  Ubuntu 25.10 or later: GNOME has no X11 session; install Xfce or similar and choose it at login (sudo apt install xubuntu-desktop)."
     fi
     return 0
 }
@@ -72,11 +150,12 @@ copy_program() {
     mkdir -p "$DATA_HOME"
     stage=$(mktemp -d "$DATA_HOME/.multimouse-install.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
-    mkdir -p "$stage/multimouse" "$stage/lang" "$stage/help"
+    mkdir -p "$stage/multimouse/icons" "$stage/lang" "$stage/help"
     cp "$SRC"/multimouse/*.py "$stage/multimouse/"
+    cp "$SRC"/multimouse/icons/*.png "$stage/multimouse/icons/" 2>/dev/null || true
     cp "$SRC"/lang/*.txt "$stage/lang/"
     cp "$SRC"/help/*.md "$stage/help/"
-    for f in multimouse.py install.sh README.md version.json; do
+    for f in multimouse.py install.sh README.md LICENSE version.json; do
         [ -f "$SRC/$f" ] && cp "$SRC/$f" "$stage/"
     done
     chmod 755 "$stage/multimouse.py" "$stage/install.sh"
@@ -92,6 +171,8 @@ copy_program() {
 
 write_launchers() {
     mkdir -p "$(dirname "$BIN")" "$APPS"
+    ICON=$DEST/multimouse/icons/multimouse-256.png
+    [ -f "$ICON" ] || ICON=input-mouse
     py=$(command -v "$PYTHON")
     cat > "$BIN.tmp" <<EOF
 #!/bin/sh
@@ -107,7 +188,7 @@ Name=MultiMouse
 Comment=One pointer per mouse
 Comment[ja]=マウスごとに専用のポインタ
 Exec="$BIN" --settings
-Icon=input-mouse
+Icon=$ICON
 Terminal=false
 Categories=Utility;Accessibility;
 Keywords=mouse;pointer;multi;MPX;
@@ -118,7 +199,7 @@ Type=Application
 Name=MultiMouse Help
 Name[ja]=MultiMouse ヘルプ
 Exec="$BIN" --show-help
-Icon=help-browser
+Icon=$ICON
 Terminal=false
 Categories=Utility;Accessibility;
 EOF
@@ -136,7 +217,14 @@ EOF
 }
 
 install_all() {
-    check || exit 1
+    deps=$1
+    if ! check quiet; then
+        if [ "$deps" = never ] || ! install_packages "$([ "$deps" = yes ] && echo 1 || echo 0)" || ! check quiet; then
+            show_package_commands
+            exit 1
+        fi
+        msg "必要なパッケージを入れました。" "The required packages are installed."
+    fi
     running=0
     if [ -x "$BIN" ] && "$BIN" --quit >/dev/null 2>&1; then
         running=1
@@ -194,18 +282,21 @@ uninstall_all() {
 
 mode=install
 purge=0
+deps=ask
 for arg in "$@"; do
     case $arg in
         --uninstall) mode=uninstall ;;
         --purge) purge=1 ;;
         --check) mode=check ;;
-        -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -y|--yes) deps=yes ;;
+        --no-deps) deps=never ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $arg" ;;
     esac
 done
 
 case $mode in
-    install) install_all ;;
+    install) install_all "$deps" ;;
     uninstall) uninstall_all "$purge" ;;
     check) check && msg "必要なものはそろっています。" "Everything needed is present." ;;
 esac
